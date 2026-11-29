@@ -18,6 +18,16 @@ func _on_frame():
 	assert(mp != null, "MultiplayerManager must exist in SceneTree root")
 
 	# =========================================================================
+	# TEST 0: Range accepts both supported ball-speed field names
+	# =========================================================================
+	var range_instance = load("res://Courses/Range/range.gd").new()
+	assert(range_instance._has_valid_shot_speed({"Speed": 42.0}), "Shots with Speed must be accepted")
+	assert(range_instance._has_valid_shot_speed({"BallSpeed": 42.0}), "Shots with BallSpeed must be accepted")
+	assert(range_instance._has_valid_shot_speed({"Speed": 0.0, "BallSpeed": 42.0}), "BallSpeed must be accepted when Speed is zero")
+	assert(not range_instance._has_valid_shot_speed({"Speed": 0.0, "BallSpeed": 0.0}), "Shots without positive speed must be rejected")
+	range_instance.free()
+
+	# =========================================================================
 	# TEST 1: RangeSettings setting definition & default
 	# =========================================================================
 	print("\n--- Test 1: RangeSettings track_club_averages setting ---")
