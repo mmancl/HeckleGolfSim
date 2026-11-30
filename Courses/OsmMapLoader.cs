@@ -21,9 +21,10 @@ public partial class OsmMapLoader : Node
     private static readonly string[] OverpassEndpoints = new[]
     {
         "https://overpass-api.de/api/interpreter",
-        "https://z.overpass-api.de/api/interpreter",
+        "https://overpass.openstreetmap.fr/api/interpreter",
         "https://overpass.kumi.systems/api/interpreter",
-        "https://overpass.private.coffee/api/interpreter"
+        "https://overpass.private.coffee/api/interpreter",
+        "https://z.overpass-api.de/api/interpreter"
     };
     private static readonly System.Net.Http.HttpClient HttpClient = CreateHttpClient();
 
@@ -136,6 +137,7 @@ public partial class OsmMapLoader : Node
 
     private string _generationMessage = "";
     private ElevationMap? _currentElevationMap;
+    private TerrainGridSampler? _unifiedTerrainSampler;
     private double[]? _downloadedSatelliteImageBounds;
     private byte[]? _downloadedCoursePhotoBytes;
     private double _refLat;
@@ -883,20 +885,27 @@ public partial class OsmMapLoader : Node
         var candidatePaths = new List<string>();
         foreach (var slug in slugs)
         {
+            // Check user-cached geometry first (may already include supplemental roads/buildings);
+            // each loaded file is still validated against targetLat/targetLon below.
+            candidatePaths.Add($"user://cached_geometry/{slug}.json.gz");
+            candidatePaths.Add($"user://cached_geometry/{slug}.json");
+
+            bool skipResForDistance = false;
             if (targetLat != 0 || targetLon != 0)
             {
                 if (TryGetCachedCourseCoordinates(slug, out var coordsList) &&
                     !coordsList.Any(c => HaversineDistanceMeters(targetLat, targetLon, c.Lat, c.Lon) <= 25000.0))
                 {
-                    GD.Print($"{LogPrefix} Candidate cached slug '{slug}' is located > 25 km from requested coordinates ({targetLat}, {targetLon}). Skipping.");
-                    continue;
+                    GD.Print($"{LogPrefix} Candidate pre-packaged slug '{slug}' is located > 25 km from requested coordinates ({targetLat}, {targetLon}). Skipping res:// cache.");
+                    skipResForDistance = true;
                 }
             }
 
-            candidatePaths.Add($"res://Courses/CachedGeometry/{slug}.json.gz");
-            candidatePaths.Add($"res://Courses/CachedGeometry/{slug}.json");
-            candidatePaths.Add($"user://cached_geometry/{slug}.json.gz");
-            candidatePaths.Add($"user://cached_geometry/{slug}.json");
+            if (!skipResForDistance)
+            {
+                candidatePaths.Add($"res://Courses/CachedGeometry/{slug}.json.gz");
+                candidatePaths.Add($"res://Courses/CachedGeometry/{slug}.json");
+            }
         }
 
         foreach (var path in candidatePaths)
@@ -1023,7 +1032,7 @@ public partial class OsmMapLoader : Node
         return false;
     }
 
-    private static bool HasSupplementalRoadsAndBuildings(string json)
+    public static bool HasSupplementalRoadsAndBuildings(string json)
     {
         if (string.IsNullOrWhiteSpace(json)) return false;
         if (json.Contains("\"supplemented_roads_buildings\"", StringComparison.Ordinal))
@@ -1037,12 +1046,32 @@ public partial class OsmMapLoader : Node
 
             foreach (var el in elements.EnumerateArray())
             {
-                if (!el.TryGetProperty("tags", out var tags))
+                if (!el.TryGetProperty("tags", out var tags) || tags.ValueKind != JsonValueKind.Object)
                     continue;
-                bool hasGolf = tags.TryGetProperty("golf", out _);
-                if (!hasGolf && (tags.TryGetProperty("building", out _) || tags.TryGetProperty("highway", out _)))
+                if (tags.TryGetProperty("golf", out _))
+                    continue;
+
+                if (tags.TryGetProperty("building", out var bProp))
                 {
-                    return true;
+                    string bVal = (bProp.GetString() ?? "").Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(bVal) && bVal != "no" && bVal != "none" &&
+                        bVal != "ruins" && bVal != "construction" && bVal != "proposed")
+                    {
+                        return true;
+                    }
+                }
+
+                if (tags.TryGetProperty("highway", out var hProp))
+                {
+                    string hVal = (hProp.GetString() ?? "").Trim().ToLowerInvariant();
+                    if (!string.IsNullOrEmpty(hVal) &&
+                        hVal != "path" && hVal != "footway" && hVal != "steps" && hVal != "bridleway" &&
+                        hVal != "cycleway" && hVal != "pedestrian" && hVal != "corridor" && hVal != "proposed" &&
+                        hVal != "construction" && hVal != "abandoned" && hVal != "razed" && hVal != "platform" &&
+                        hVal != "elevator" && hVal != "crossing" && hVal != "street_lamp" && hVal != "stop" && hVal != "give_way")
+                    {
+                        return true;
+                    }
                 }
             }
         }
@@ -1052,39 +1081,160 @@ public partial class OsmMapLoader : Node
         return false;
     }
 
-    private async Task<string> TrySupplementOsmRoadsAndBuildingsAsync(string baseJson, double lat, double lon, string courseName)
+    public bool CheckHasSupplementalRoadsAndBuildings(string json)
+    {
+        return HasSupplementalRoadsAndBuildings(json);
+    }
+
+    /// <summary>
+    /// Computes the Overpass bounding box (south, west, north, east) covering the actual golf course
+    /// elements in baseJson plus surrounding padding (320m) so roads and buildings around every hole
+    /// are included even when the catalog lat/lon is off-center. Falls back to fallbackLat/Lon ± 1400m.
+    /// </summary>
+    public static (double South, double West, double North, double East) ComputeSupplementalQueryBBox(
+        string baseJson, double fallbackLat, double fallbackLon)
+    {
+        double minLat = double.MaxValue, maxLat = double.MinValue;
+        double minLon = double.MaxValue, maxLon = double.MinValue;
+        bool hasFallback = fallbackLat != 0 || fallbackLon != 0;
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(baseJson))
+            {
+                using var doc = JsonDocument.Parse(baseJson);
+                if (doc.RootElement.TryGetProperty("elements", out var elements))
+                {
+                    var nodeCoords = new Dictionary<long, (double Lat, double Lon)>();
+                    var golfNodeIds = new HashSet<long>();
+
+                    foreach (var el in elements.EnumerateArray())
+                    {
+                        string t = el.TryGetProperty("type", out var tp) ? (tp.GetString() ?? "") : "";
+                        if (t == "node")
+                        {
+                            if (el.TryGetProperty("id", out var idp) &&
+                                el.TryGetProperty("lat", out var latp) &&
+                                el.TryGetProperty("lon", out var lonp))
+                            {
+                                nodeCoords[idp.GetInt64()] = (latp.GetDouble(), lonp.GetDouble());
+                            }
+                        }
+                        else if (t == "way" && el.TryGetProperty("tags", out var tags) && tags.ValueKind == JsonValueKind.Object)
+                        {
+                            bool isGolf = tags.TryGetProperty("golf", out _) ||
+                                          (tags.TryGetProperty("leisure", out var lp) &&
+                                           string.Equals(lp.GetString(), "golf_course", StringComparison.OrdinalIgnoreCase));
+                            if (isGolf && el.TryGetProperty("nodes", out var wayNodes))
+                            {
+                                foreach (var nid in wayNodes.EnumerateArray())
+                                {
+                                    golfNodeIds.Add(nid.GetInt64());
+                                }
+                            }
+                        }
+                    }
+
+                    IEnumerable<(double Lat, double Lon)> targetCoords = golfNodeIds.Count > 0
+                        ? golfNodeIds.Where(nodeCoords.ContainsKey).Select(id => nodeCoords[id])
+                        : nodeCoords.Values;
+
+                    foreach (var (nLat, nLon) in targetCoords)
+                    {
+                        if (hasFallback && HaversineDistanceMeters(fallbackLat, fallbackLon, nLat, nLon) > 4500.0)
+                            continue;
+                        if (nLat < minLat) minLat = nLat;
+                        if (nLat > maxLat) maxLat = nLat;
+                        if (nLon < minLon) minLon = nLon;
+                        if (nLon > maxLon) maxLon = nLon;
+                    }
+                }
+            }
+        }
+        catch
+        {
+        }
+
+        if (minLat <= maxLat && minLon <= maxLon)
+        {
+            double midLat = (minLat + maxLat) * 0.5;
+            double padMeters = 320.0;
+            double dLat = padMeters / 111320.0;
+            double cosLat = Math.Max(0.2, Math.Cos(midLat * Math.PI / 180.0));
+            double dLon = padMeters / (111320.0 * cosLat);
+            return (minLat - dLat, minLon - dLon, maxLat + dLat, maxLon + dLon);
+        }
+
+        double fallbackRadiusMeters = 1400.0;
+        double fDLat = fallbackRadiusMeters / 111320.0;
+        double fCosLat = Math.Max(0.2, Math.Cos(fallbackLat * Math.PI / 180.0));
+        double fDLon = fallbackRadiusMeters / (111320.0 * fCosLat);
+        return (fallbackLat - fDLat, fallbackLon - fDLon, fallbackLat + fDLat, fallbackLon + fDLon);
+    }
+
+    public Godot.Collections.Dictionary ComputeSupplementalQueryBBoxForTest(string baseJson, double fallbackLat, double fallbackLon)
+    {
+        var (s, w, n, e) = ComputeSupplementalQueryBBox(baseJson, fallbackLat, fallbackLon);
+        return new Godot.Collections.Dictionary
+        {
+            ["south"] = s,
+            ["west"] = w,
+            ["north"] = n,
+            ["east"] = e
+        };
+    }
+
+    private async Task<string> TrySupplementOsmRoadsAndBuildingsAsync(
+        string baseJson, double lat, double lon, string courseName, int preferredEndpointOffset = 0)
     {
         if (lat == 0 && lon == 0) return baseJson;
         if (HasSupplementalRoadsAndBuildings(baseJson)) return baseJson;
 
-        string latStr = lat.ToString(CultureInfo.InvariantCulture);
-        string lonStr = lon.ToString(CultureInfo.InvariantCulture);
+        var (south, west, north, east) = ComputeSupplementalQueryBBox(baseJson, lat, lon);
+        string sStr = south.ToString("F6", CultureInfo.InvariantCulture);
+        string wStr = west.ToString("F6", CultureInfo.InvariantCulture);
+        string nStr = north.ToString("F6", CultureInfo.InvariantCulture);
+        string eStr = east.ToString("F6", CultureInfo.InvariantCulture);
+        string bboxStr = $"{sStr},{wStr},{nStr},{eStr}";
+
         string supplementQuery = $@"
-        [out:json][timeout:25];
+        [out:json][timeout:30];
         (
-          way(around:1200, {latStr}, {lonStr})[""highway""~""^(residential|service|unclassified|tertiary|secondary|primary|track)$""];
-          way(around:1200, {latStr}, {lonStr})[""building""];
-          relation(around:1200, {latStr}, {lonStr})[""building""];
+          way[""highway""~""^(residential|service|unclassified|tertiary|secondary|primary|track)$""]({bboxStr});
+          way[""building""]({bboxStr});
+          relation[""building""]({bboxStr});
         );
         out body;
         >;
         out skel qt;
         ";
 
-        for (int attempt = 1; attempt <= Math.Min(2, OverpassEndpoints.Length); attempt++)
+        int maxAttempts = OverpassEndpoints.Length;
+        for (int attempt = 1; attempt <= maxAttempts; attempt++)
         {
-            string endpoint = OverpassEndpoints[(attempt - 1) % OverpassEndpoints.Length];
+            string endpoint = OverpassEndpoints[(preferredEndpointOffset + attempt - 1) % OverpassEndpoints.Length];
             try
             {
-                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(30));
+                using var cts = new System.Threading.CancellationTokenSource(TimeSpan.FromSeconds(35));
                 var content = new FormUrlEncodedContent(new[] { new KeyValuePair<string, string>("data", supplementQuery) });
                 var response = await HttpClient.PostAsync(endpoint, content, cts.Token);
                 if (!response.IsSuccessStatusCode)
+                {
+                    GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt}/{maxAttempts} ({endpoint}) returned HTTP {(int)response.StatusCode}; trying next mirror.");
+                    if (attempt < maxAttempts) await Task.Delay(500);
                     continue;
+                }
 
                 string supplementJson = await response.Content.ReadAsStringAsync(cts.Token);
                 if (string.IsNullOrWhiteSpace(supplementJson))
                     continue;
+
+                if (IsOverpassResultTruncated(supplementJson))
+                {
+                    GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt}/{maxAttempts} ({endpoint}) returned truncated/timed-out result; trying next mirror.");
+                    if (attempt < maxAttempts) await Task.Delay(500);
+                    continue;
+                }
 
                 using var baseDoc = JsonDocument.Parse(baseJson);
                 using var suppDoc = JsonDocument.Parse(supplementJson);
@@ -1125,7 +1275,7 @@ public partial class OsmMapLoader : Node
 
                     writer.WriteEndArray();
                     writer.WriteEndObject();
-                    GD.Print($"{LogPrefix} Supplemented cached geometry for '{courseName}' with {addedCount} road/building OSM elements.");
+                    GD.Print($"{LogPrefix} Supplemented cached geometry for '{courseName}' via {endpoint} with {addedCount} road/building OSM elements (bbox {bboxStr}).");
                 }
 
                 string merged = Encoding.UTF8.GetString(ms.ToArray());
@@ -1134,10 +1284,12 @@ public partial class OsmMapLoader : Node
             }
             catch (Exception ex)
             {
-                GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt} skipped: {ex.Message}");
+                GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt}/{maxAttempts} ({endpoint}) skipped: {ex.Message}");
+                if (attempt < maxAttempts) await Task.Delay(500);
             }
         }
 
+        GD.PrintErr($"{LogPrefix} All {maxAttempts} Overpass mirrors failed for supplemental road/building query on '{courseName}'. Proceeding with base geometry.");
         return baseJson;
     }
 
@@ -1217,7 +1369,7 @@ public partial class OsmMapLoader : Node
                             if (ShouldGenerateSurroundingFeatures())
                             {
                                 ReportProgress("Fetching surrounding roads and buildings...");
-                                result = await TrySupplementOsmRoadsAndBuildingsAsync(result, lat, lon, courseName);
+                                result = await TrySupplementOsmRoadsAndBuildingsAsync(result, lat, lon, courseName, preferredEndpointOffset: attempt);
                             }
                             return result;
                         }
@@ -1254,6 +1406,7 @@ public partial class OsmMapLoader : Node
         string location = "")
     {
         _generationMessage = "";
+        _unifiedTerrainSampler = null;
         ReportProgress("Parsing course layout and golf features...");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
@@ -1435,11 +1588,32 @@ public partial class OsmMapLoader : Node
                     if (isSurface)
                     {
                         var chains = AssembleRelationNodeChains(rel, ways, nodes);
+                        var synTagsBase = new Dictionary<string, string>(rel.Tags);
+                        // Preserve tee/color/ref/name metadata from outer member ways when the multipolygon relation omits them
+                        foreach (var member in rel.Members)
+                        {
+                            if (member.Type == "way" && (member.Role == "outer" || string.IsNullOrEmpty(member.Role)))
+                            {
+                                var memberWay = ways.FirstOrDefault(w => w.Id == member.Ref);
+                                if (memberWay != null)
+                                {
+                                    foreach (var tagKey in new[] { "tee", "tees", "golf:tee", "colour", "color", "tee:colour", "tee:color", "golf:tee:colour", "golf:tee:color", "ref", "name", "description" })
+                                    {
+                                        if (memberWay.Tags.TryGetValue(tagKey, out var memberVal) && !string.IsNullOrWhiteSpace(memberVal) &&
+                                            (!synTagsBase.TryGetValue(tagKey, out var existingVal) || string.IsNullOrWhiteSpace(existingVal)))
+                                        {
+                                            synTagsBase[tagKey] = memberVal;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
                         foreach (var chain in chains)
                         {
                             if (chain.Count >= 3)
                             {
-                                var synTags = new Dictionary<string, string>(rel.Tags);
+                                var synTags = new Dictionary<string, string>(synTagsBase);
                                 syntheticWays.Add(new OsmWay(nextSyntheticWayId--, chain, synTags));
                             }
                         }
@@ -1465,7 +1639,9 @@ public partial class OsmMapLoader : Node
                 ways.AddRange(syntheticWays);
             }
 
-            // Copy tags from relations to member ways and nodes
+            // Copy tags from relations to member ways and nodes, and record member roles for tee parsing
+            var wayRoles = new Dictionary<long, string>();
+            var nodeRoles = new Dictionary<long, string>();
             foreach (var rel in relations)
             {
                 // Multipolygon surface relations have already been assembled into synthetic ways above
@@ -1475,47 +1651,69 @@ public partial class OsmMapLoader : Node
                 var relTagsToCopy = new Dictionary<string, string>();
                 foreach (var tag in rel.Tags)
                 {
-                    if (tag.Key == "golf" || tag.Key == "natural" || tag.Key == "landuse" || tag.Key == "leisure" || tag.Key == "ref" || tag.Key == "par" || tag.Key == "handicap" || tag.Key == "name" || tag.Key.StartsWith("dist:", StringComparison.OrdinalIgnoreCase))
+                    if (tag.Key == "golf" || tag.Key == "natural" || tag.Key == "landuse" || tag.Key == "leisure" ||
+                        tag.Key == "ref" || tag.Key == "par" || tag.Key == "handicap" || tag.Key == "name" ||
+                        tag.Key == "tee" || tag.Key == "tees" || tag.Key == "colour" || tag.Key == "color" ||
+                        tag.Key == "tee:colour" || tag.Key == "tee:color" ||
+                        tag.Key.StartsWith("dist:", StringComparison.OrdinalIgnoreCase))
                     {
                         relTagsToCopy[tag.Key] = tag.Value;
                     }
                 }
-                
-                if (relTagsToCopy.Count > 0)
-                {
-                    foreach (var member in rel.Members)
-                    {
-                        if (member.Role == "inner")
-                            continue;
 
+                foreach (var member in rel.Members)
+                {
+                    if (member.Role == "inner")
+                        continue;
+
+                    if (!string.IsNullOrWhiteSpace(member.Role) &&
+                        !member.Role.Equals("outer", StringComparison.OrdinalIgnoreCase))
+                    {
                         if (member.Type == "way")
+                            wayRoles.TryAdd(member.Ref, member.Role);
+                        else if (member.Type == "node")
+                            nodeRoles.TryAdd(member.Ref, member.Role);
+                    }
+
+                    if (relTagsToCopy.Count == 0)
+                        continue;
+
+                    if (member.Type == "way")
+                    {
+                        var targetWay = ways.FirstOrDefault(w => w.Id == member.Ref);
+                        if (targetWay != null)
                         {
-                            var targetWay = ways.FirstOrDefault(w => w.Id == member.Ref);
-                            if (targetWay != null)
+                            foreach (var kvp in relTagsToCopy)
                             {
-                                foreach (var kvp in relTagsToCopy)
-                                {
-                                    // Don't overwrite the 'golf' tag if the way already has one.
-                                    // Relations with golf=hole contain members like fairways, greens,
-                                    // bunkers — overwriting their golf tag breaks feature classification.
-                                    if (kvp.Key == "golf" && targetWay.Tags.ContainsKey("golf"))
-                                        continue;
-                                    if (kvp.Key == "name" && targetWay.Tags.GetValueOrDefault("golf") == "hole")
-                                        continue;
-                                    targetWay.Tags[kvp.Key] = kvp.Value;
-                                }
+                                // Don't overwrite the 'golf' tag if the way already has one.
+                                // Relations with golf=hole contain members like fairways, greens,
+                                // bunkers — overwriting their golf tag breaks feature classification.
+                                if (kvp.Key == "golf" && targetWay.Tags.ContainsKey("golf"))
+                                    continue;
+                                if (kvp.Key == "name" && targetWay.Tags.GetValueOrDefault("golf") == "hole")
+                                    continue;
+                                // Never overwrite a member's own name, ref, or tee/color metadata
+                                if ((kvp.Key == "name" || kvp.Key == "ref" || kvp.Key == "tee" || kvp.Key == "tees" ||
+                                     kvp.Key == "colour" || kvp.Key == "color" || kvp.Key == "tee:colour" || kvp.Key == "tee:color") &&
+                                    targetWay.Tags.TryGetValue(kvp.Key, out var existingVal) && !string.IsNullOrWhiteSpace(existingVal))
+                                    continue;
+                                targetWay.Tags[kvp.Key] = kvp.Value;
                             }
                         }
-                        else if (member.Type == "node")
+                    }
+                    else if (member.Type == "node")
+                    {
+                        if (nodeTags.TryGetValue(member.Ref, out var targetNodeTags))
                         {
-                            if (nodeTags.TryGetValue(member.Ref, out var targetNodeTags))
+                            foreach (var kvp in relTagsToCopy)
                             {
-                                foreach (var kvp in relTagsToCopy)
-                                {
-                                    if (kvp.Key == "golf" && targetNodeTags.ContainsKey("golf"))
-                                        continue;
-                                    targetNodeTags[kvp.Key] = kvp.Value;
-                                }
+                                if (kvp.Key == "golf" && targetNodeTags.ContainsKey("golf"))
+                                    continue;
+                                if ((kvp.Key == "name" || kvp.Key == "ref" || kvp.Key == "tee" || kvp.Key == "tees" ||
+                                     kvp.Key == "colour" || kvp.Key == "color" || kvp.Key == "tee:colour" || kvp.Key == "tee:color") &&
+                                    targetNodeTags.TryGetValue(kvp.Key, out var existingVal) && !string.IsNullOrWhiteSpace(existingVal))
+                                    continue;
+                                targetNodeTags[kvp.Key] = kvp.Value;
                             }
                         }
                     }
@@ -1551,9 +1749,8 @@ public partial class OsmMapLoader : Node
 
             var exclusionPolygons = new List<ExclusionPolygon>();
             var holeInfo = new Dictionary<string, HoleConfig>();
-            var tees = new List<TeeConfig>();
-            var unreferencedTees = new List<(List<string> Colors, Vector2 Location, Vector2[]? Polygon)>();
-            var teeCandidatesByHole = new Dictionary<(string HoleKey, string Color), List<TeeConfig>>();
+            var referencedTees = new List<TeeCandidateInput>();
+            var unreferencedTees = new List<TeeCandidateInput>();
             var lineOfPlayPaths = new List<List<Vector2>>();
             var cartPaths = new List<List<Vector2>>();
 
@@ -1906,7 +2103,8 @@ public partial class OsmMapLoader : Node
                 // Handle golf=tee (can be polygon or small way)
                 if (golfType == "tee")
                 {
-                    var parsedColors = ParseTeeColors(way.Tags);
+                    wayRoles.TryGetValue(way.Id, out var wayRole);
+                    var explicitColors = ParseExplicitTeeColors(way.Tags, wayRole);
                     var center = new Vector2(points.Average(pt => pt.X), points.Average(pt => pt.Y));
                     string teeSubCourse = ExtractSubCourseName(way.Tags);
                     Vector2[]? teePolygon = points.Count >= 3
@@ -1917,24 +2115,43 @@ public partial class OsmMapLoader : Node
                     if (way.Tags.TryGetValue("ref", out refHole) && !string.IsNullOrWhiteSpace(refHole))
                     {
                         var holeRefs = ParseHoleRefs(refHole);
-                        foreach (var hNum in holeRefs)
+                        if (holeRefs.Count > 0)
                         {
-                            foreach (var col in parsedColors)
+                            foreach (var hNum in holeRefs)
                             {
-                                tees.Add(new TeeConfig
+                                referencedTees.Add(new TeeCandidateInput
                                 {
                                     HoleNum = hNum,
-                                    Color = col,
-                                    Location = new float[] { center.X, center.Y },
+                                    ExplicitColors = explicitColors,
+                                    Location = center,
                                     SubCourse = teeSubCourse,
-                                    Polygon = teePolygon
+                                    Polygon = teePolygon,
+                                    IsReferenced = true
                                 });
                             }
+                        }
+                        else
+                        {
+                            unreferencedTees.Add(new TeeCandidateInput
+                            {
+                                ExplicitColors = explicitColors,
+                                Location = center,
+                                SubCourse = teeSubCourse,
+                                Polygon = teePolygon,
+                                IsReferenced = false
+                            });
                         }
                     }
                     else
                     {
-                        unreferencedTees.Add((parsedColors, center, teePolygon));
+                        unreferencedTees.Add(new TeeCandidateInput
+                        {
+                            ExplicitColors = explicitColors,
+                            Location = center,
+                            SubCourse = teeSubCourse,
+                            Polygon = teePolygon,
+                            IsReferenced = false
+                        });
                     }
 
                     // Also render the tee box visually if it has polygon geometry
@@ -2068,167 +2285,54 @@ public partial class OsmMapLoader : Node
                         if (!isPointInMainCourse(nodePos))
                             continue;
 
-                        var parsedColors = ParseTeeColors(kvp.Value);
+                        nodeRoles.TryGetValue(kvp.Key, out var nodeRole);
+                        var explicitColors = ParseExplicitTeeColors(kvp.Value, nodeRole);
                         string teeSubCourse = ExtractSubCourseName(kvp.Value);
 
                         if (kvp.Value.TryGetValue("ref", out string? refHole) && !string.IsNullOrWhiteSpace(refHole))
                         {
                             var holeRefs = ParseHoleRefs(refHole);
-                            foreach (var hNum in holeRefs)
+                            if (holeRefs.Count > 0)
                             {
-                                foreach (var col in parsedColors)
+                                foreach (var hNum in holeRefs)
                                 {
-                                    tees.Add(new TeeConfig
+                                    referencedTees.Add(new TeeCandidateInput
                                     {
                                         HoleNum = hNum,
-                                        Color = col,
-                                        Location = new float[] { tx, tz },
-                                        SubCourse = teeSubCourse
+                                        ExplicitColors = explicitColors,
+                                        Location = nodePos,
+                                        SubCourse = teeSubCourse,
+                                        IsReferenced = true
                                     });
                                 }
+                            }
+                            else
+                            {
+                                unreferencedTees.Add(new TeeCandidateInput
+                                {
+                                    ExplicitColors = explicitColors,
+                                    Location = nodePos,
+                                    SubCourse = teeSubCourse,
+                                    IsReferenced = false
+                                });
                             }
                         }
                         else
                         {
-                            unreferencedTees.Add((parsedColors, nodePos, null));
+                            unreferencedTees.Add(new TeeCandidateInput
+                            {
+                                ExplicitColors = explicitColors,
+                                Location = nodePos,
+                                SubCourse = teeSubCourse,
+                                IsReferenced = false
+                            });
                         }
                     }
                 }
             }
 
-            // Map referenced tees to their respective holes first
-            foreach (var tee in tees)
-            {
-                string? matchedHoleKey = null;
-                float minTeeDist = float.MaxValue;
-
-                foreach (var kp in holeInfo)
-                {
-                    var hole = kp.Value;
-                    bool refMatch = hole.OriginalRef == tee.HoleNum || kp.Key == GetHoleKey(tee.HoleNum);
-                    if (!refMatch) continue;
-
-                    if (!string.IsNullOrEmpty(tee.SubCourse) && !string.IsNullOrEmpty(hole.SubCourse))
-                    {
-                        if (!string.Equals(tee.SubCourse, hole.SubCourse, StringComparison.OrdinalIgnoreCase))
-                            continue;
-                    }
-
-                    if (hole.HolePath != null && hole.HolePath.Count > 0)
-                    {
-                        var hStart = new Vector2(hole.HolePath[0][0], hole.HolePath[0][1]);
-                        float dist = new Vector2(tee.Location[0], tee.Location[1]).DistanceTo(hStart);
-                        if (dist < minTeeDist)
-                        {
-                            minTeeDist = dist;
-                            matchedHoleKey = kp.Key;
-                        }
-                    }
-                    else if (matchedHoleKey == null)
-                    {
-                        matchedHoleKey = kp.Key;
-                    }
-                }
-
-                if (matchedHoleKey != null && holeInfo.TryGetValue(matchedHoleKey, out var matchedHole))
-                {
-                    AddTeeCandidate(teeCandidatesByHole, matchedHoleKey, tee);
-                }
-            }
-
-            // Match unreferenced tee boxes to the closest hole
-            foreach (var unref in unreferencedTees)
-            {
-                string? bestHoleKey = null;
-                float minDistance = float.MaxValue;
-
-                foreach (var kp in holeInfo)
-                {
-                    var hole = kp.Value;
-                    if (hole.HolePath == null || hole.HolePath.Count == 0) continue;
-
-                    Vector2 holeStart = new Vector2(hole.HolePath[0][0], hole.HolePath[0][1]);
-                    float dist = unref.Location.DistanceTo(holeStart);
-
-                    // Referenced tees are staged until distance-based placement is resolved,
-                    // so include those candidates when associating unreferenced tee markers.
-                    foreach (var teeGroup in teeCandidatesByHole)
-                    {
-                        if (!string.Equals(teeGroup.Key.HoleKey, kp.Key, StringComparison.OrdinalIgnoreCase))
-                            continue;
-
-                        foreach (var existingTee in teeGroup.Value)
-                        {
-                            if (existingTee.Location == null || existingTee.Location.Length < 2)
-                                continue;
-                            float teeDistance = GetDistanceToTeeCandidate(
-                                unref.Location,
-                                new Vector2(existingTee.Location[0], existingTee.Location[1]),
-                                existingTee.Polygon);
-                            if (teeDistance < dist)
-                                dist = teeDistance;
-                        }
-                    }
-
-                    if (dist < minDistance)
-                    {
-                        minDistance = dist;
-                        bestHoleKey = kp.Key;
-                    }
-                }
-
-                // Associate if within 150 meters of the hole start / tee area
-                if (bestHoleKey != null && minDistance <= 150f && holeInfo.TryGetValue(bestHoleKey, out var matchedHole))
-                {
-                    foreach (var col in unref.Colors)
-                    {
-                        AddTeeCandidate(teeCandidatesByHole, bestHoleKey, new TeeConfig
-                        {
-                            Color = col,
-                            Location = new[] { unref.Location.X, unref.Location.Y },
-                            Polygon = unref.Polygon
-                        });
-                    }
-                    GD.Print($"{LogPrefix} Matched unreferenced tee ({string.Join("/", unref.Colors)}) at ({unref.Location.X:F1}, {unref.Location.Y:F1}) to {bestHoleKey} (dist: {minDistance:F1}m)");
-                }
-            }
-
-            foreach (var candidateGroup in teeCandidatesByHole)
-            {
-                if (!holeInfo.TryGetValue(candidateGroup.Key.HoleKey, out var hole))
-                    continue;
-
-                var candidates = candidateGroup.Value;
-                var selectedPosition = candidates[^1].Location;
-                if (hole.HolePath.Count > 0 &&
-                    hole.TeeDistancesMeters.TryGetValue(candidateGroup.Key.Color, out float teeDistanceMeters))
-                {
-                    Vector2 distanceTarget = GetPointAtDistanceFromHoleEnd(hole.HolePath, teeDistanceMeters);
-                    float nearestDistance = float.MaxValue;
-                    foreach (var candidate in candidates)
-                    {
-                        Vector2 candidatePosition = new(candidate.Location[0], candidate.Location[1]);
-                        if (candidate.Polygon != null && candidate.Polygon.Length >= 3)
-                        {
-                            candidatePosition = GetClosestPointInPolygon(distanceTarget, candidate.Polygon);
-                        }
-
-                        float distance = candidatePosition.DistanceTo(distanceTarget);
-                        if (distance < nearestDistance)
-                        {
-                            nearestDistance = distance;
-                            selectedPosition = new[] { candidatePosition.X, candidatePosition.Y };
-                        }
-                    }
-                }
-
-                hole.TeeBoxes[candidateGroup.Key.Color] = selectedPosition;
-            }
-
-            foreach (var hole in holeInfo.Values)
-            {
-                ApplyLegacyTeeFallbacks(hole);
-            }
+            // Resolve referenced, unreferenced, uncolored, and distance-tagged tees across all holes
+            ResolveHoleTeeBoxes(holeInfo, referencedTees, unreferencedTees);
 
             // Ensure every hole has tee data
             foreach (var kp in holeInfo)
@@ -3576,7 +3680,8 @@ public partial class OsmMapLoader : Node
 
             if (GenerateCartPaths)
             {
-                cartPaths = MergeCartPaths(cartPaths, 2.0f);
+                cartPaths = MergeCartPaths(cartPaths, 4.5f, 2.0f);
+                cartPaths = SnapCartPathTJunctions(cartPaths, waterPolygons, 3.5f);
                 // Join path pieces that end at one shore and resume on the opposite shore so a bridge can span the water.
                 cartPaths = BridgeCartPathWaterGaps(cartPaths, waterPolygons);
                 for (int pathIndex = 0; pathIndex < cartPaths.Count; pathIndex++)
@@ -6928,78 +7033,115 @@ public partial class OsmMapLoader : Node
         return list;
     }
 
-    public static List<string> ParseTeeColors(Dictionary<string, string> tags, string? role = null)
+    private static readonly string[] KnownTeeColorWords = new[]
+    {
+        "black", "gold", "blue", "white", "red", "green", "orange", "yellow", "silver",
+        "purple", "pink", "brown", "gray", "grey", "bronze", "copper", "teal", "navy", "maroon"
+    };
+
+    private static string CleanTeeColorToken(string raw)
+    {
+        var trimmed = raw.Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            return "";
+        trimmed = System.Text.RegularExpressions.Regex.Replace(
+            trimmed,
+            @"(?i)\s+(?:tee|tees|box|boxes|marker|markers|pad|pads)$",
+            "").Trim();
+        if (string.IsNullOrWhiteSpace(trimmed) ||
+            trimmed.Equals("yes", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("true", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("no", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("false", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("outer", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("inner", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("hole", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("fairway", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.Equals("bunker", StringComparison.OrdinalIgnoreCase))
+        {
+            return "";
+        }
+        return NormalizeTeeColor(trimmed);
+    }
+
+    public static List<string> ParseExplicitTeeColors(Dictionary<string, string> tags, string? role = null)
     {
         var colors = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // 1. Check "tee" tag (e.g. "blue;white", "gold", "red")
-        if (tags.TryGetValue("tee", out var teeVal) && !string.IsNullOrWhiteSpace(teeVal))
+        // 1. Check tee & colour tags (e.g. "blue;white", "white tees", "gold", "red")
+        foreach (var key in new[] { "tee", "tees", "golf:tee", "colour", "color", "tee:colour", "tee:color", "golf:tee:colour", "golf:tee:color" })
         {
-            foreach (var part in teeVal.Split(new[] { ';', ',', '/' }, StringSplitOptions.RemoveEmptyEntries))
+            if (tags.TryGetValue(key, out var val) && !string.IsNullOrWhiteSpace(val))
             {
-                var trimmed = part.Trim();
-                if (!string.IsNullOrWhiteSpace(trimmed) &&
-                    !trimmed.Equals("yes", StringComparison.OrdinalIgnoreCase) &&
-                    !trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
+                foreach (var part in val.Split(new[] { ';', ',', '/', '&' }, StringSplitOptions.RemoveEmptyEntries))
                 {
-                    colors.Add(trimmed);
-                }
-            }
-        }
-
-        // 2. Check "colour", "color", "tee:colour", "tee:color"
-        foreach (var key in new[] { "colour", "color", "tee:colour", "tee:color" })
-        {
-            if (tags.TryGetValue(key, out var colVal) && !string.IsNullOrWhiteSpace(colVal))
-            {
-                foreach (var part in colVal.Split(new[] { ';', ',', '/' }, StringSplitOptions.RemoveEmptyEntries))
-                {
-                    var trimmed = part.Trim();
-                    if (!string.IsNullOrWhiteSpace(trimmed) &&
-                        !trimmed.Equals("yes", StringComparison.OrdinalIgnoreCase) &&
-                        !trimmed.Equals("true", StringComparison.OrdinalIgnoreCase))
+                    var cleaned = CleanTeeColorToken(part);
+                    if (!string.IsNullOrWhiteSpace(cleaned))
                     {
-                        colors.Add(trimmed);
+                        colors.Add(cleaned);
                     }
                 }
             }
         }
 
-        // 3. Check role if provided, e.g. "tee:blue", "white", "tee_white"
+        // 2. Check relation member role if provided, e.g. "tee:blue", "white", "tee_white"
         if (!string.IsNullOrWhiteSpace(role))
         {
-            string roleClean = role.Replace("tee:", "").Replace("tee_", "").Replace("tee", "").Trim();
-            if (!string.IsNullOrWhiteSpace(roleClean) &&
-                !roleClean.Equals("yes", StringComparison.OrdinalIgnoreCase) &&
-                !roleClean.Equals("true", StringComparison.OrdinalIgnoreCase))
+            string roleClean = System.Text.RegularExpressions.Regex.Replace(
+                role,
+                @"(?i)\b(?:tee:|tee_|tee)\b",
+                " ");
+            roleClean = roleClean.Replace("tee:", "", StringComparison.OrdinalIgnoreCase)
+                                 .Replace("tee_", "", StringComparison.OrdinalIgnoreCase)
+                                 .Trim();
+            foreach (var part in roleClean.Split(new[] { ';', ',', '/', '&' }, StringSplitOptions.RemoveEmptyEntries))
             {
-                colors.Add(roleClean);
-            }
-        }
-
-        // 4. Check name if no color found yet (e.g. "White Tee", "Blue Tees", "Gold")
-        if (colors.Count == 0 && tags.TryGetValue("name", out var nameVal) && !string.IsNullOrWhiteSpace(nameVal))
-        {
-            var knownColors = new[] { "black", "gold", "blue", "white", "red", "green", "orange", "yellow", "silver" };
-            foreach (var kc in knownColors)
-            {
-                if (nameVal.IndexOf(kc, StringComparison.OrdinalIgnoreCase) >= 0)
+                var cleaned = CleanTeeColorToken(part);
+                if (!string.IsNullOrWhiteSpace(cleaned))
                 {
-                    colors.Add(kc);
+                    colors.Add(cleaned);
                 }
             }
         }
 
+        // 3. Check name, description, note (and non-numeric ref like ref="White") if no explicit color tag found yet
+        if (colors.Count == 0)
+        {
+            var textKeys = new[] { "name", "description", "note", "ref" };
+            foreach (var textKey in textKeys)
+            {
+                if (!tags.TryGetValue(textKey, out var textVal) || string.IsNullOrWhiteSpace(textVal))
+                    continue;
+                if (textKey == "ref" && textVal.Any(char.IsDigit))
+                    continue;
+
+                foreach (var kc in KnownTeeColorWords)
+                {
+                    if (System.Text.RegularExpressions.Regex.IsMatch(textVal, $@"(?i)\b{kc}\b"))
+                    {
+                        colors.Add(NormalizeTeeColor(kc));
+                    }
+                }
+                if (colors.Count > 0)
+                    break;
+            }
+        }
+
+        return colors
+            .Where(c => !string.IsNullOrWhiteSpace(c))
+            .Select(NormalizeTeeColor)
+            .ToList();
+    }
+
+    public static List<string> ParseTeeColors(Dictionary<string, string> tags, string? role = null)
+    {
+        var colors = ParseExplicitTeeColors(tags, role);
         // Default if still empty:
         if (colors.Count == 0)
         {
             colors.Add("Blue");
         }
-
-        return colors
-            .Where(c => !string.IsNullOrWhiteSpace(c))
-            .Select(c => char.ToUpper(c[0]) + (c.Length > 1 ? c.Substring(1).ToLower() : ""))
-            .ToList();
+        return colors;
     }
 
     private static NoiseTexture2D? _cachedWaterWaveNoiseTex;
@@ -7118,6 +7260,16 @@ public partial class OsmMapLoader : Node
             : char.ToUpperInvariant(trimmed[0]) + trimmed.Substring(1).ToLowerInvariant();
     }
 
+    public class TeeCandidateInput
+    {
+        public string HoleNum { get; set; } = "";
+        public List<string> ExplicitColors { get; set; } = new();
+        public Vector2 Location { get; set; } = Vector2.Zero;
+        public string SubCourse { get; set; } = "";
+        public Vector2[]? Polygon { get; set; }
+        public bool IsReferenced { get; set; } = false;
+    }
+
     private static void AddTeeCandidate(
         Dictionary<(string HoleKey, string Color), List<TeeConfig>> candidatesByHole,
         string holeKey,
@@ -7132,6 +7284,457 @@ public partial class OsmMapLoader : Node
         }
 
         candidates.Add(candidate);
+    }
+
+    private static float GetDistanceToHoleTeeCorridor(Vector2 pt, List<float[]> holePath)
+    {
+        if (holePath == null || holePath.Count == 0)
+            return float.MaxValue;
+
+        var startPt = new Vector2(holePath[0][0], holePath[0][1]);
+        float bestScore = pt.DistanceTo(startPt);
+        if (holePath.Count < 2)
+            return bestScore;
+
+        float totalLength = 0f;
+        for (int i = 1; i < holePath.Count; i++)
+        {
+            var a = new Vector2(holePath[i - 1][0], holePath[i - 1][1]);
+            var b = new Vector2(holePath[i][0], holePath[i][1]);
+            totalLength += a.DistanceTo(b);
+        }
+
+        if (totalLength <= 1f)
+            return bestScore;
+
+        float maxWalk = Math.Min(120f, totalLength * 0.45f);
+        float walked = 0f;
+
+        for (int i = 1; i < holePath.Count && walked < maxWalk; i++)
+        {
+            var a = new Vector2(holePath[i - 1][0], holePath[i - 1][1]);
+            var b = new Vector2(holePath[i][0], holePath[i][1]);
+            var seg = b - a;
+            float segLen = seg.Length();
+            if (segLen <= 0.001f)
+                continue;
+
+            float usableLen = Math.Min(segLen, maxWalk - walked);
+            Vector2 clippedEnd = usableLen < segLen ? a + seg * (usableLen / segLen) : b;
+            Vector2 clippedSeg = clippedEnd - a;
+            float clippedLenSq = clippedSeg.LengthSquared();
+            float t = clippedLenSq <= 0f
+                ? 0f
+                : Mathf.Clamp((pt - a).Dot(clippedSeg) / clippedLenSq, 0f, 1f);
+
+            Vector2 closest = a + clippedSeg * t;
+            float perpDist = pt.DistanceTo(closest);
+            float alongDist = walked + usableLen * t;
+            float score = perpDist + alongDist * 0.15f;
+            if (score < bestScore)
+                bestScore = score;
+
+            walked += usableLen;
+        }
+
+        return bestScore;
+    }
+
+    public static void ResolveHoleTeeBoxes(
+        Dictionary<string, HoleConfig> holeInfo,
+        List<TeeCandidateInput> referencedTees,
+        List<TeeCandidateInput> unreferencedTees)
+    {
+        var coloredCandidatesByHole = new Dictionary<(string HoleKey, string Color), List<TeeCandidateInput>>();
+        var uncoloredByHole = new Dictionary<string, List<TeeCandidateInput>>(StringComparer.OrdinalIgnoreCase);
+        var allHolePolygons = new Dictionary<string, List<Vector2[]>>(StringComparer.OrdinalIgnoreCase);
+        var pendingUnreferenced = new List<TeeCandidateInput>();
+
+        static void RecordTeeForHole(
+            string holeKey,
+            TeeCandidateInput tee,
+            Dictionary<(string HoleKey, string Color), List<TeeCandidateInput>> coloredMap,
+            Dictionary<string, List<TeeCandidateInput>> uncoloredMap,
+            Dictionary<string, List<Vector2[]>> polyMap)
+        {
+            if (tee.Polygon != null && tee.Polygon.Length >= 3)
+            {
+                if (!polyMap.TryGetValue(holeKey, out var polys))
+                {
+                    polys = new List<Vector2[]>();
+                    polyMap[holeKey] = polys;
+                }
+                polys.Add(tee.Polygon);
+            }
+
+            if (tee.ExplicitColors != null && tee.ExplicitColors.Count > 0)
+            {
+                foreach (var rawCol in tee.ExplicitColors)
+                {
+                    string col = NormalizeTeeColor(rawCol);
+                    if (string.IsNullOrWhiteSpace(col))
+                        continue;
+                    var key = (holeKey, col);
+                    if (!coloredMap.TryGetValue(key, out var list))
+                    {
+                        list = new List<TeeCandidateInput>();
+                        coloredMap[key] = list;
+                    }
+                    list.Add(tee);
+                }
+            }
+            else
+            {
+                if (!uncoloredMap.TryGetValue(holeKey, out var list))
+                {
+                    list = new List<TeeCandidateInput>();
+                    uncoloredMap[holeKey] = list;
+                }
+                list.Add(tee);
+            }
+        }
+
+        // 1. Match explicitly referenced tees to their respective holes first
+        foreach (var tee in referencedTees)
+        {
+            string? matchedHoleKey = null;
+            float minTeeDist = float.MaxValue;
+
+            foreach (var kp in holeInfo)
+            {
+                var hole = kp.Value;
+                bool refMatch = hole.OriginalRef == tee.HoleNum || kp.Key == GetHoleKey(tee.HoleNum);
+                if (!refMatch)
+                    continue;
+
+                if (!string.IsNullOrEmpty(tee.SubCourse) && !string.IsNullOrEmpty(hole.SubCourse))
+                {
+                    if (!string.Equals(tee.SubCourse, hole.SubCourse, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
+                if (hole.HolePath != null && hole.HolePath.Count > 0)
+                {
+                    float dist = GetDistanceToHoleTeeCorridor(tee.Location, hole.HolePath);
+                    if (dist < minTeeDist)
+                    {
+                        minTeeDist = dist;
+                        matchedHoleKey = kp.Key;
+                    }
+                }
+                else if (matchedHoleKey == null)
+                {
+                    matchedHoleKey = kp.Key;
+                }
+            }
+
+            if (matchedHoleKey != null && holeInfo.ContainsKey(matchedHoleKey))
+            {
+                RecordTeeForHole(matchedHoleKey, tee, coloredCandidatesByHole, uncoloredByHole, allHolePolygons);
+            }
+            else
+            {
+                // Do not drop tees whose ref tag didn't match a hole number (e.g. ref="White" or ref="1W")
+                pendingUnreferenced.Add(new TeeCandidateInput
+                {
+                    ExplicitColors = tee.ExplicitColors,
+                    Location = tee.Location,
+                    SubCourse = tee.SubCourse,
+                    Polygon = tee.Polygon,
+                    IsReferenced = false
+                });
+            }
+        }
+
+        pendingUnreferenced.AddRange(unreferencedTees);
+
+        // 2. Match unreferenced tees (and unmatched ref tees) to the best hole
+        foreach (var unref in pendingUnreferenced)
+        {
+            string? bestHoleKey = null;
+            float minDistance = float.MaxValue;
+
+            foreach (var kp in holeInfo)
+            {
+                var hole = kp.Value;
+                if (hole.HolePath == null || hole.HolePath.Count == 0)
+                    continue;
+
+                if (!string.IsNullOrEmpty(unref.SubCourse) && !string.IsNullOrEmpty(hole.SubCourse))
+                {
+                    if (!string.Equals(unref.SubCourse, hole.SubCourse, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                }
+
+                float dist = GetDistanceToHoleTeeCorridor(unref.Location, hole.HolePath);
+
+                // If the tee has explicit color(s) and the hole has dist:<color>, check distance to that exact target
+                if (unref.ExplicitColors != null && unref.ExplicitColors.Count > 0 && hole.TeeDistancesMeters.Count > 0)
+                {
+                    foreach (var col in unref.ExplicitColors)
+                    {
+                        if (hole.TeeDistancesMeters.TryGetValue(col, out float teeDistMeters))
+                        {
+                            Vector2 distTarget = GetPointAtDistanceFromHoleEnd(hole.HolePath, teeDistMeters);
+                            float targetDist = GetDistanceToTeeCandidate(distTarget, unref.Location, unref.Polygon);
+                            if (targetDist < dist)
+                                dist = targetDist;
+                        }
+                    }
+                }
+
+                // Also check proximity to already-matched referenced tees on this hole
+                foreach (var teeGroup in coloredCandidatesByHole)
+                {
+                    if (!string.Equals(teeGroup.Key.HoleKey, kp.Key, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    foreach (var existingTee in teeGroup.Value)
+                    {
+                        if (!existingTee.IsReferenced)
+                            continue;
+                        float teeDistance = GetDistanceToTeeCandidate(unref.Location, existingTee.Location, existingTee.Polygon);
+                        if (teeDistance < dist)
+                            dist = teeDistance;
+                    }
+                }
+
+                if (uncoloredByHole.TryGetValue(kp.Key, out var existingUncolored))
+                {
+                    foreach (var existingTee in existingUncolored)
+                    {
+                        if (!existingTee.IsReferenced)
+                            continue;
+                        float teeDistance = GetDistanceToTeeCandidate(unref.Location, existingTee.Location, existingTee.Polygon);
+                        if (teeDistance < dist)
+                            dist = teeDistance;
+                    }
+                }
+
+                if (dist < minDistance)
+                {
+                    minDistance = dist;
+                    bestHoleKey = kp.Key;
+                }
+            }
+
+            // Associate if within 150 meters of the hole start / tee corridor
+            if (bestHoleKey != null && minDistance <= 150f && holeInfo.ContainsKey(bestHoleKey))
+            {
+                RecordTeeForHole(bestHoleKey, unref, coloredCandidatesByHole, uncoloredByHole, allHolePolygons);
+                string colorDesc = (unref.ExplicitColors != null && unref.ExplicitColors.Count > 0)
+                    ? string.Join("/", unref.ExplicitColors)
+                    : "uncolored";
+                GD.Print($"{LogPrefix} Matched unreferenced tee ({colorDesc}) at ({unref.Location.X:F1}, {unref.Location.Y:F1}) to {bestHoleKey} (dist: {minDistance:F1}m)");
+            }
+        }
+
+        // 3. Resolve explicitly colored tee candidates for each (hole, color)
+        foreach (var candidateGroup in coloredCandidatesByHole)
+        {
+            if (!holeInfo.TryGetValue(candidateGroup.Key.HoleKey, out var hole))
+                continue;
+
+            var allCandidates = candidateGroup.Value;
+            // Prefer explicitly referenced tees over proximity-matched unreferenced tees
+            var refCandidates = allCandidates.Where(c => c.IsReferenced).ToList();
+            var candidates = refCandidates.Count > 0 ? refCandidates : allCandidates;
+
+            float[] selectedPosition;
+            if (hole.HolePath != null && hole.HolePath.Count > 0 &&
+                hole.TeeDistancesMeters.TryGetValue(candidateGroup.Key.Color, out float teeDistanceMeters))
+            {
+                Vector2 distanceTarget = GetPointAtDistanceFromHoleEnd(hole.HolePath, teeDistanceMeters);
+                float nearestDistance = float.MaxValue;
+                selectedPosition = new[] { candidates[0].Location.X, candidates[0].Location.Y };
+                foreach (var candidate in candidates)
+                {
+                    Vector2 candidatePosition = candidate.Location;
+                    if (candidate.Polygon != null && candidate.Polygon.Length >= 3)
+                    {
+                        candidatePosition = GetClosestPointInPolygon(distanceTarget, candidate.Polygon);
+                    }
+
+                    float distance = candidatePosition.DistanceTo(distanceTarget);
+                    if (distance < nearestDistance)
+                    {
+                        nearestDistance = distance;
+                        selectedPosition = new[] { candidatePosition.X, candidatePosition.Y };
+                    }
+                }
+            }
+            else if (hole.HolePath != null && hole.HolePath.Count > 0)
+            {
+                // Pick the candidate closest to the hole's tee corridor
+                float bestScore = float.MaxValue;
+                selectedPosition = new[] { candidates[0].Location.X, candidates[0].Location.Y };
+                foreach (var candidate in candidates)
+                {
+                    float score = GetDistanceToHoleTeeCorridor(candidate.Location, hole.HolePath);
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        selectedPosition = new[] { candidate.Location.X, candidate.Location.Y };
+                    }
+                }
+            }
+            else
+            {
+                selectedPosition = new[] { candidates[0].Location.X, candidates[0].Location.Y };
+            }
+
+            hole.TeeBoxes[candidateGroup.Key.Color] = selectedPosition;
+        }
+
+        // 4. Resolve uncolored tees and any remaining dist:<color> tags per hole
+        foreach (var kp in holeInfo)
+        {
+            var holeKey = kp.Key;
+            var hole = kp.Value;
+            uncoloredByHole.TryGetValue(holeKey, out var uncoloredList);
+            allHolePolygons.TryGetValue(holeKey, out var holePolys);
+
+            var usedUncoloredIndices = new HashSet<int>();
+
+            // 4a. Match missing dist:<color> entries to uncolored tee boxes on this hole
+            if (uncoloredList != null && uncoloredList.Count > 0 &&
+                hole.HolePath != null && hole.HolePath.Count > 0 &&
+                hole.TeeDistancesMeters.Count > 0)
+            {
+                foreach (var distKvp in hole.TeeDistancesMeters)
+                {
+                    string color = NormalizeTeeColor(distKvp.Key);
+                    if (string.IsNullOrWhiteSpace(color) || hole.TeeBoxes.ContainsKey(color))
+                        continue;
+
+                    Vector2 distanceTarget = GetPointAtDistanceFromHoleEnd(hole.HolePath, distKvp.Value);
+
+                    int bestIdx = -1;
+                    Vector2 bestPos = Vector2.Zero;
+                    float bestDist = float.MaxValue;
+
+                    // First pass: check all uncolored tees (prefer unused, or allow reusing a large shared polygon if target is within 10m)
+                    for (int i = 0; i < uncoloredList.Count; i++)
+                    {
+                        var candidate = uncoloredList[i];
+                        Vector2 candidatePos = (candidate.Polygon != null && candidate.Polygon.Length >= 3)
+                            ? GetClosestPointInPolygon(distanceTarget, candidate.Polygon)
+                            : candidate.Location;
+                        float d = candidatePos.DistanceTo(distanceTarget);
+
+                        bool isAlreadyUsed = usedUncoloredIndices.Contains(i);
+                        if (isAlreadyUsed)
+                        {
+                            bool isSharedPolygonHit = candidate.Polygon != null && candidate.Polygon.Length >= 3 && d <= 10f;
+                            if (!isSharedPolygonHit)
+                                continue;
+                        }
+
+                        if (d < bestDist)
+                        {
+                            bestDist = d;
+                            bestPos = candidatePos;
+                            bestIdx = i;
+                        }
+                    }
+
+                    if (bestIdx >= 0 && bestDist <= 80f)
+                    {
+                        hole.TeeBoxes[color] = new[] { bestPos.X, bestPos.Y };
+                        usedUncoloredIndices.Add(bestIdx);
+                    }
+                }
+            }
+
+            // 4b. Assign remaining distinct uncolored tees by distance from the pin (back -> front)
+            if (uncoloredList != null && uncoloredList.Count > 0)
+            {
+                Vector2 pin = hole.HoleLocation != null && hole.HoleLocation.Length >= 2
+                    ? new Vector2(hole.HoleLocation[0], hole.HoleLocation[1])
+                    : (hole.HolePath != null && hole.HolePath.Count > 0
+                        ? new Vector2(hole.HolePath[^1][0], hole.HolePath[^1][1])
+                        : Vector2.Zero);
+
+                // Deduplicate unused uncolored tees within 3m of each other
+                var distinctUnused = new List<TeeCandidateInput>();
+                for (int i = 0; i < uncoloredList.Count; i++)
+                {
+                    if (usedUncoloredIndices.Contains(i))
+                        continue;
+                    var cand = uncoloredList[i];
+                    bool duplicate = false;
+                    foreach (var existing in distinctUnused)
+                    {
+                        if (existing.Location.DistanceTo(cand.Location) <= 3.0f)
+                        {
+                            duplicate = true;
+                            break;
+                        }
+                    }
+                    if (!duplicate)
+                        distinctUnused.Add(cand);
+                }
+
+                if (distinctUnused.Count > 0)
+                {
+                    // Sort farthest from pin first (back tee -> front tee)
+                    distinctUnused.Sort((a, b) => b.Location.DistanceTo(pin).CompareTo(a.Location.DistanceTo(pin)));
+
+                    string[] preferredOrder = distinctUnused.Count switch
+                    {
+                        >= 4 => new[] { "Black", "Blue", "White", "Red", "Gold" },
+                        3 => new[] { "Blue", "White", "Red", "Black", "Gold" },
+                        2 => new[] { "Blue", "White", "Red", "Black", "Gold" },
+                        _ => new[] { "Blue", "White", "Red", "Black", "Gold" }
+                    };
+
+                    var availableColors = preferredOrder
+                        .Where(c => !hole.TeeBoxes.ContainsKey(c))
+                        .ToList();
+
+                    int assignCount = Math.Min(distinctUnused.Count, availableColors.Count);
+                    for (int i = 0; i < assignCount; i++)
+                    {
+                        var loc = distinctUnused[i].Location;
+                        hole.TeeBoxes[availableColors[i]] = new[] { loc.X, loc.Y };
+                    }
+                }
+            }
+
+            // 4c. Place any remaining dist:<color> entries that still have no tee box
+            if (hole.HolePath != null && hole.HolePath.Count >= 2 && hole.TeeDistancesMeters.Count > 0)
+            {
+                foreach (var distKvp in hole.TeeDistancesMeters)
+                {
+                    string color = NormalizeTeeColor(distKvp.Key);
+                    if (string.IsNullOrWhiteSpace(color) || hole.TeeBoxes.ContainsKey(color))
+                        continue;
+
+                    Vector2 distanceTarget = GetPointAtDistanceFromHoleEnd(hole.HolePath, distKvp.Value);
+                    Vector2 chosenPos = distanceTarget;
+
+                    // Snap to a nearby tee polygon on this hole if within 20m
+                    if (holePolys != null && holePolys.Count > 0)
+                    {
+                        float nearestPolyDist = 20f;
+                        foreach (var poly in holePolys)
+                        {
+                            Vector2 pt = GetClosestPointInPolygon(distanceTarget, poly);
+                            float d = pt.DistanceTo(distanceTarget);
+                            if (d < nearestPolyDist)
+                            {
+                                nearestPolyDist = d;
+                                chosenPos = pt;
+                            }
+                        }
+                    }
+
+                    hole.TeeBoxes[color] = new[] { chosenPos.X, chosenPos.Y };
+                }
+            }
+
+            // 4d. Apply legacy standard-color fallbacks (Blue/White/Red) for holes without dist:* tags
+            ApplyLegacyTeeFallbacks(hole);
+        }
     }
 
     public static Vector2 GetPointAtDistanceFromHoleEnd(List<float[]> holePath, float distanceMeters)
@@ -7197,7 +7800,7 @@ public partial class OsmMapLoader : Node
     {
         float distance = point.DistanceTo(marker);
         if (polygon != null && polygon.Length >= 3)
-            distance = Math.Min(distance, DistanceToPolygon(point, polygon));
+            distance = Math.Min(distance, DistancePointToPolygonWithInterior(point, polygon));
         return distance;
     }
 
@@ -8429,7 +9032,7 @@ public partial class OsmMapLoader : Node
         CreateCollisionForPolygon(staticBody, uniquePoints, rootNode, exclusionPolygons);
     }
 
-    private static List<List<Vector2>> MergeCartPaths(List<List<Vector2>> paths, float maximumJoinDistance)
+    private static List<List<Vector2>> MergeCartPaths(List<List<Vector2>> paths, float maximumJoinDistance, float unconditionalJoinDistance = 2.0f)
     {
         var merged = paths
             .Where(path => path.Count >= 2)
@@ -8450,10 +9053,10 @@ public partial class OsmMapLoader : Node
                     bool reverseSecond = false;
                     var endpointPairs = new[]
                     {
-                        (First: first[^1], Second: second[0], ReverseFirst: false, ReverseSecond: false),
-                        (First: first[^1], Second: second[^1], ReverseFirst: false, ReverseSecond: true),
-                        (First: first[0], Second: second[0], ReverseFirst: true, ReverseSecond: false),
-                        (First: first[0], Second: second[^1], ReverseFirst: true, ReverseSecond: true)
+                        (First: first[^1], PrevFirst: first[^2], Second: second[0], NextSecond: second[1], ReverseFirst: false, ReverseSecond: false),
+                        (First: first[^1], PrevFirst: first[^2], Second: second[^1], NextSecond: second[^2], ReverseFirst: false, ReverseSecond: true),
+                        (First: first[0], PrevFirst: first[1], Second: second[0], NextSecond: second[1], ReverseFirst: true, ReverseSecond: false),
+                        (First: first[0], PrevFirst: first[1], Second: second[^1], NextSecond: second[^2], ReverseFirst: true, ReverseSecond: true)
                     };
                     var join = endpointPairs
                         .Select(candidate => (Candidate: candidate, Distance: candidate.First.DistanceTo(candidate.Second)))
@@ -8462,6 +9065,21 @@ public partial class OsmMapLoader : Node
                     if (join.Distance > bestDistance)
                     {
                         continue;
+                    }
+
+                    if (join.Distance > unconditionalJoinDistance)
+                    {
+                        Vector2 dirA = join.Candidate.First - join.Candidate.PrevFirst;
+                        Vector2 dirB = join.Candidate.Second - join.Candidate.NextSecond;
+                        Vector2 across = (join.Candidate.Second - join.Candidate.First) / join.Distance;
+                        if (dirA.LengthSquared() < 0.0001f || dirB.LengthSquared() < 0.0001f)
+                        {
+                            continue;
+                        }
+                        if (dirA.Normalized().Dot(across) < 0.35f || dirB.Normalized().Dot(-across) < 0.35f)
+                        {
+                            continue;
+                        }
                     }
 
                     reverseFirst = join.Candidate.ReverseFirst;
@@ -8488,6 +9106,87 @@ public partial class OsmMapLoader : Node
         return merged;
     }
 
+    /// <summary>
+    /// Snaps dangling cart path endpoints onto nearby interior cart path segments to close T-junctions.
+    /// </summary>
+    private static List<List<Vector2>> SnapCartPathTJunctions(List<List<Vector2>> paths, List<Vector2[]> waterPolygons, float maxSnapDist = 3.5f)
+    {
+        var result = paths
+            .Where(path => path.Count >= 2)
+            .Select(path => new List<Vector2>(path))
+            .ToList();
+
+        bool IsWetPoint(Vector2 pt)
+        {
+            if (waterPolygons == null) return false;
+            foreach (var wp in waterPolygons)
+            {
+                if (wp != null && wp.Length >= 3 && Geometry2D.IsPointInPolygon(pt, wp))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        for (int a = 0; a < result.Count; a++)
+        {
+            var pathA = result[a];
+            if (pathA.Count < 2) continue;
+            for (int endIdx = 0; endIdx < 2; endIdx++)
+            {
+                bool atEnd = endIdx == 1;
+                Vector2 pt = atEnd ? pathA[^1] : pathA[0];
+                Vector2 dir = atEnd ? (pathA[^1] - pathA[^2]) : (pathA[0] - pathA[1]);
+                if (dir.LengthSquared() < 0.0001f) continue;
+                Vector2 dirNorm = dir.Normalized();
+
+                float bestDist = maxSnapDist;
+                Vector2 bestProj = Vector2.Zero;
+                bool found = false;
+
+                for (int b = 0; b < result.Count; b++)
+                {
+                    if (b == a) continue;
+                    var pathB = result[b];
+                    for (int j = 0; j < pathB.Count - 1; j++)
+                    {
+                        Vector2 s0 = pathB[j];
+                        Vector2 s1 = pathB[j + 1];
+                        Vector2 seg = s1 - s0;
+                        float segLenSq = seg.LengthSquared();
+                        if (segLenSq < 0.0001f) continue;
+                        float t = Mathf.Clamp((pt - s0).Dot(seg) / segLenSq, 0f, 1f);
+                        Vector2 proj = s0 + seg * t;
+                        float dist = pt.DistanceTo(proj);
+                        if (dist <= 0.05f || dist >= bestDist) continue;
+                        Vector2 toProj = (proj - pt) / dist;
+                        if (dirNorm.Dot(toProj) <= 0.10f) continue;
+                        if (IsWetPoint(pt.Lerp(proj, 0.5f))) continue;
+
+                        bestDist = dist;
+                        bestProj = proj;
+                        found = true;
+                    }
+                }
+
+                if (found)
+                {
+                    if (atEnd)
+                    {
+                        pathA.Add(bestProj);
+                    }
+                    else
+                    {
+                        pathA.Insert(0, bestProj);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
     private static bool IsPointInAnyWater(Vector2 point, List<ExclusionPolygon> exclusions, out float waterLevel)
     {
         waterLevel = float.MinValue;
@@ -8506,10 +9205,10 @@ public partial class OsmMapLoader : Node
     }
 
     /// <summary>
-    /// Finds index ranges [Start, End] of a sampled cart path that cross water. Start/End are the
-    /// last/first dry samples so the bridge deck is anchored on land at both ends.
+    /// Finds index ranges [Start, End] of a sampled cart path that cross water. Start/End are anchored
+    /// up to 2 dry samples onto land so the bridge deck overlaps smoothly onto the shores.
     /// </summary>
-    private static List<(int Start, int End)> FindCartPathBridgeRuns(List<Vector2> samples, List<ExclusionPolygon> exclusions)
+    private static List<(int Start, int End)> FindCartPathBridgeRuns(List<Vector2> samples, List<ExclusionPolygon> exclusions, float halfWidth = 1.25f)
     {
         var runs = new List<(int Start, int End)>();
         int n = samples.Count;
@@ -8518,7 +9217,15 @@ public partial class OsmMapLoader : Node
         bool anyWet = false;
         for (int i = 0; i < n; i++)
         {
-            wet[i] = IsPointInAnyWater(samples[i], exclusions, out _);
+            Vector2 fwd = i == 0
+                ? (samples[1] - samples[0])
+                : (i == n - 1 ? (samples[n - 1] - samples[n - 2]) : (samples[i + 1] - samples[i - 1]));
+            Vector2 perp = fwd.LengthSquared() > 0.0001f
+                ? new Vector2(-fwd.Y, fwd.X).Normalized() * halfWidth
+                : new Vector2(halfWidth, 0f);
+            wet[i] = IsPointInAnyWater(samples[i], exclusions, out _)
+                || IsPointInAnyWater(samples[i] + perp, exclusions, out _)
+                || IsPointInAnyWater(samples[i] - perp, exclusions, out _);
             anyWet |= wet[i];
         }
         if (!anyWet) return runs;
@@ -8536,8 +9243,8 @@ public partial class OsmMapLoader : Node
                 if (wet[scan]) last = scan;
                 scan++;
             }
-            int start = Mathf.Max(0, first - 1);
-            int end = Mathf.Min(n - 1, last + 1);
+            int start = Mathf.Max(0, first - 2);
+            int end = Mathf.Min(n - 1, last + 2);
             if (runs.Count > 0 && start <= runs[^1].End)
             {
                 runs[^1] = (runs[^1].Start, Mathf.Max(runs[^1].End, end));
@@ -8560,7 +9267,7 @@ public partial class OsmMapLoader : Node
         var result = paths.Where(p => p.Count >= 2).Select(p => new List<Vector2>(p)).ToList();
         if (waterPolygons == null || waterPolygons.Count == 0) return result;
         const float maxBridgeLength = 90f;
-        const float minBridgeLength = 2.5f;
+        const float minBridgeLength = 1.5f;
 
         bool IsWet(Vector2 pt)
         {
@@ -8597,7 +9304,7 @@ public partial class OsmMapLoader : Node
                             Vector2 dirB = endB == 1 ? (pb[^1] - pb[^2]) : (pb[0] - pb[1]);
                             Vector2 across = (ptB - ptA) / dist;
                             if (dirA.LengthSquared() < 0.0001f || dirB.LengthSquared() < 0.0001f) continue;
-                            if (dirA.Normalized().Dot(across) < 0.6f || dirB.Normalized().Dot(-across) < 0.6f) continue;
+                            if (dirA.Normalized().Dot(across) < 0.25f || dirB.Normalized().Dot(-across) < 0.25f) continue;
 
                             int samples = Mathf.Max(2, Mathf.CeilToInt(dist));
                             int wetSamples = 0;
@@ -8605,7 +9312,9 @@ public partial class OsmMapLoader : Node
                             {
                                 if (IsWet(ptA.Lerp(ptB, s / (float)samples))) wetSamples++;
                             }
-                            if (wetSamples < 2 || wetSamples < (samples - 1) * 0.5f) continue;
+                            bool enoughWater = (dist < 5.0f && wetSamples >= 1)
+                                || (wetSamples >= 2 && wetSamples >= (samples - 1) * 0.35f);
+                            if (!enoughWater) continue;
 
                             bestDistance = dist;
                             bestA = a; bestB = b; bestAEnd = endA == 1; bestBEnd = endB == 1;
@@ -8661,6 +9370,90 @@ public partial class OsmMapLoader : Node
         }
     }
 
+    private sealed class TerrainGridSampler
+    {
+        public float MinX { get; }
+        public float MaxX { get; }
+        public float MinZ { get; }
+        public float MaxZ { get; }
+        public int Cols { get; }
+        public int Rows { get; }
+        public float[] Heights { get; }
+
+        public TerrainGridSampler(float minX, float maxX, float minZ, float maxZ, int cols, int rows, float[] heights)
+        {
+            MinX = minX;
+            MaxX = maxX;
+            MinZ = minZ;
+            MaxZ = maxZ;
+            Cols = cols;
+            Rows = rows;
+            Heights = heights;
+        }
+
+        public float SampleHeight(float wx, float wz)
+        {
+            float spanX = MaxX - MinX;
+            float spanZ = MaxZ - MinZ;
+            if (Cols < 2 || Rows < 2 || spanX <= 0.001f || spanZ <= 0.001f || Heights.Length != Cols * Rows)
+            {
+                return 0f;
+            }
+
+            float u = Mathf.Clamp((wx - MinX) / spanX, 0f, 1f) * (Cols - 1);
+            float v = Mathf.Clamp((wz - MinZ) / spanZ, 0f, 1f) * (Rows - 1);
+            int c0 = Math.Min((int)MathF.Floor(u), Cols - 2);
+            int r0 = Math.Min((int)MathF.Floor(v), Rows - 2);
+            float tc = u - c0;
+            float tr = v - r0;
+
+            float h00 = Heights[r0 * Cols + c0];
+            float h10 = Heights[r0 * Cols + c0 + 1];
+            float h01 = Heights[(r0 + 1) * Cols + c0];
+            float h11 = Heights[(r0 + 1) * Cols + c0 + 1];
+
+            // Exact barycentric triangle match for UnifiedTerrain diagonal (c0+1, r0)-(c0, r0+1)
+            if (tc + tr <= 1.0f)
+            {
+                return h00 + tc * (h10 - h00) + tr * (h01 - h00);
+            }
+            return h11 + (1.0f - tc) * (h01 - h11) + (1.0f - tr) * (h10 - h11);
+        }
+
+        public Vector3 SampleNormal(float wx, float wz)
+        {
+            const float eps = 0.5f;
+            float hL = SampleHeight(wx - eps, wz);
+            float hR = SampleHeight(wx + eps, wz);
+            float hD = SampleHeight(wx, wz - eps);
+            float hU = SampleHeight(wx, wz + eps);
+            return new Vector3(hL - hR, 2.0f * eps, hD - hU).Normalized();
+        }
+    }
+
+    private float SampleTerrainHeight(float x, float z, List<ExclusionPolygon> exclusions)
+    {
+        if (_unifiedTerrainSampler != null)
+        {
+            return _unifiedTerrainSampler.SampleHeight(x, z);
+        }
+        return GetHeightWithFeatures(x, z, exclusions);
+    }
+
+    private Vector3 SampleTerrainNormal(float x, float z, List<ExclusionPolygon> exclusions)
+    {
+        if (_unifiedTerrainSampler != null)
+        {
+            return _unifiedTerrainSampler.SampleNormal(x, z);
+        }
+        const float eps = 0.5f;
+        float hL = GetHeightWithFeatures(x - eps, z, exclusions);
+        float hR = GetHeightWithFeatures(x + eps, z, exclusions);
+        float hD = GetHeightWithFeatures(x, z - eps, exclusions);
+        float hU = GetHeightWithFeatures(x, z + eps, exclusions);
+        return new Vector3(hL - hR, 2.0f * eps, hD - hU).Normalized();
+    }
+
     /// <summary>
     /// Builds a wooden bridge (planked deck, side beams, railings and pilings) carrying the cart path
     /// over water between sample indices startIndex and endIndex.
@@ -8676,8 +9469,8 @@ public partial class OsmMapLoader : Node
         {
             if (IsPointInAnyWater(samples[i], exclusions, out float wl)) waterLevel = Mathf.Max(waterLevel, wl);
         }
-        float yStart = GetHeightWithFeatures(samples[startIndex].X, samples[startIndex].Y, exclusions) + visualHeightOffset;
-        float yEnd = GetHeightWithFeatures(samples[endIndex].X, samples[endIndex].Y, exclusions) + visualHeightOffset;
+        float yStart = SampleTerrainHeight(samples[startIndex].X, samples[startIndex].Y, exclusions) + visualHeightOffset;
+        float yEnd = SampleTerrainHeight(samples[endIndex].X, samples[endIndex].Y, exclusions) + visualHeightOffset;
         if (waterLevel == float.MinValue) waterLevel = Mathf.Min(yStart, yEnd);
 
         // Cumulative distance along the span for height interpolation
@@ -8694,9 +9487,14 @@ public partial class OsmMapLoader : Node
             float t = cumulative[i] / total;
             float baseY = Mathf.Lerp(yStart, yEnd, t);
             float clearance = Mathf.Max(0f, waterLevel + 0.45f - baseY);
-            float arch = Mathf.Sin(Mathf.Pi * t) * (0.20f + clearance);
+            float arch = Mathf.Pow(Mathf.Sin(Mathf.Pi * t), 1.15f) * (0.18f + clearance);
             Vector2 p = samples[startIndex + i];
-            deck[i] = new Vector3(p.X, baseY + arch, p.Y);
+            float deckY = baseY + arch;
+            if (i > 0 && i < count - 1 && !IsPointInAnyWater(p, exclusions, out _))
+            {
+                deckY = Mathf.Max(deckY, SampleTerrainHeight(p.X, p.Y, exclusions) + visualHeightOffset + 0.015f);
+            }
+            deck[i] = new Vector3(p.X, deckY, p.Y);
         }
 
         const float plankThickness = 0.08f;
@@ -8726,6 +9524,18 @@ public partial class OsmMapLoader : Node
             Vector3 rightDir = fwd.Cross(Vector3.Up);
             if (rightDir.LengthSquared() < 0.0001f) rightDir = Vector3.Right;
             rightDir = rightDir.Normalized();
+
+            // Flush approach sill planks at deck entry & exit so there is no gap onto the gravel ribbon
+            if (i == 0)
+            {
+                AddOrientedBox(st, a + fwd * 0.04f - Vector3.Up * (plankThickness * 0.5f), fwd,
+                    new Vector3(deckHalfWidth * 2f, plankThickness, 0.14f), plankColors[0]);
+            }
+            if (i == count - 2)
+            {
+                AddOrientedBox(st, b - fwd * 0.04f - Vector3.Up * (plankThickness * 0.5f), fwd,
+                    new Vector3(deckHalfWidth * 2f, plankThickness, 0.14f), plankColors[1]);
+            }
 
             // Deck planks (3 per metre-ish segment with thin gaps)
             const int planksPerSegment = 3;
@@ -8794,6 +9604,15 @@ public partial class OsmMapLoader : Node
         mesh.SurfaceSetMaterial(0, material);
 
         var meshInstance = new MeshInstance3D { Name = $"cartbridge_{idSuffix}", Mesh = mesh };
+        Vector2 start2 = samples[startIndex];
+        Vector2 end2 = samples[endIndex];
+        Vector2 startInDir = (samples[startIndex + 1] - start2).Normalized();
+        Vector2 endInDir = (samples[endIndex - 1] - end2).Normalized();
+        meshInstance.SetMeta("bridge_start", start2);
+        meshInstance.SetMeta("bridge_end", end2);
+        meshInstance.SetMeta("bridge_start_dir", startInDir);
+        meshInstance.SetMeta("bridge_end_dir", endInDir);
+        meshInstance.SetMeta("bridge_half_width", pathHalfWidth);
         rootNode.AddChild(meshInstance);
         meshInstance.Owner = rootNode;
 
@@ -8818,9 +9637,12 @@ public partial class OsmMapLoader : Node
         }
 
         const float halfWidth = 1.25f;
-        const float maximumPointSpacing = 0.5f;
-        const float visualHeightOffset = 0.080f;
-        const float collisionHeightOffset = 0.050f;
+        const float maximumPointSpacing = 0.4f;
+        const float centerHeightOffset = 0.034f;
+        const int columns = 5;
+        float[] colUs = { 0.0f, 0.25f, 0.5f, 0.75f, 1.0f };
+        float[] colOffsets = { 0.022f, 0.030f, centerHeightOffset, 0.030f, 0.022f };
+
         var cleanPoints = new List<Vector2>();
         foreach (var point in points)
         {
@@ -8860,26 +9682,53 @@ public partial class OsmMapLoader : Node
                 : previousDirection;
             Vector2 previousNormal = new Vector2(-previousDirection.Y, previousDirection.X);
             Vector2 nextNormal = new Vector2(-nextDirection.Y, nextDirection.X);
-            Vector2 miter = (previousNormal + nextNormal).Normalized();
-            if (miter.LengthSquared() < 0.001f)
-            {
-                miter = nextNormal;
-            }
-            float miterLength = Mathf.Min(halfWidth / Mathf.Max(Mathf.Abs(miter.Dot(nextNormal)), 0.25f), halfWidth * 2.5f);
+            Vector2 miterSum = previousNormal + nextNormal;
+            Vector2 miter = miterSum.LengthSquared() > 0.001f ? miterSum.Normalized() : nextNormal;
+            float miterLength = Mathf.Min(halfWidth / Mathf.Max(Mathf.Abs(miter.Dot(nextNormal)), 0.35f), halfWidth * 1.65f);
             Vector2 offset = miter * miterLength;
             leftEdge[pointIndex] = point + offset;
             rightEdge[pointIndex] = point - offset;
         }
 
-        var vertices = new Vector3[cleanPoints.Count * 2];
+        // Anti-fold clamp across tight bends so edge edges never cross backward
+        for (int pointIndex = 1; pointIndex < cleanPoints.Count; pointIndex++)
+        {
+            Vector2 seg = cleanPoints[pointIndex] - cleanPoints[pointIndex - 1];
+            if (seg.LengthSquared() < 0.0001f) continue;
+            Vector2 segDir = seg.Normalized();
+            Vector2 segNorm = new Vector2(-segDir.Y, segDir.X);
+            if ((leftEdge[pointIndex] - leftEdge[pointIndex - 1]).Dot(segDir) < 0f)
+            {
+                leftEdge[pointIndex] = cleanPoints[pointIndex] + segNorm * halfWidth;
+            }
+            if ((rightEdge[pointIndex] - rightEdge[pointIndex - 1]).Dot(segDir) < 0f)
+            {
+                rightEdge[pointIndex] = cleanPoints[pointIndex] - segNorm * halfWidth;
+            }
+        }
+
+        var vertices = new Vector3[cleanPoints.Count * columns];
         var normals = new Vector3[vertices.Length];
         var uvs = new Vector2[vertices.Length];
-        var indexList = new List<int>((cleanPoints.Count - 1) * 6);
-        var bridgeRuns = FindCartPathBridgeRuns(cleanPoints, exclusions);
+        var indexList = new List<int>((cleanPoints.Count - 1) * (columns - 1) * 6);
+        var bridgeRuns = FindCartPathBridgeRuns(cleanPoints, exclusions, halfWidth);
         var bridgeSegments = new bool[cleanPoints.Count - 1];
         foreach (var run in bridgeRuns)
         {
-            for (int s = run.Start; s < run.End; s++)
+            int skipStart = run.Start;
+            int skipEnd = run.End;
+            if (run.End - run.Start >= 3)
+            {
+                if (!IsPointInAnyWater(cleanPoints[run.Start], exclusions, out _) && !IsPointInAnyWater(cleanPoints[run.Start + 1], exclusions, out _))
+                {
+                    skipStart = run.Start + 1;
+                }
+                if (!IsPointInAnyWater(cleanPoints[run.End - 1], exclusions, out _) && !IsPointInAnyWater(cleanPoints[run.End], exclusions, out _))
+                {
+                    skipEnd = run.End - 1;
+                }
+            }
+            for (int s = skipStart; s < skipEnd; s++)
             {
                 bridgeSegments[s] = true;
             }
@@ -8894,12 +9743,67 @@ public partial class OsmMapLoader : Node
             float v = accumulatedDistance * 0.25f;
             Vector2 left = leftEdge[pointIndex];
             Vector2 right = rightEdge[pointIndex];
-            vertices[pointIndex * 2] = new Vector3(left.X, GetHeightWithFeatures(left.X, left.Y, exclusions) + visualHeightOffset, left.Y);
-            vertices[pointIndex * 2 + 1] = new Vector3(right.X, GetHeightWithFeatures(right.X, right.Y, exclusions) + visualHeightOffset, right.Y);
-            normals[pointIndex * 2] = Vector3.Up;
-            normals[pointIndex * 2 + 1] = Vector3.Up;
-            uvs[pointIndex * 2] = new Vector2(0f, v);
-            uvs[pointIndex * 2 + 1] = new Vector2(1f, v);
+            int rowBase = pointIndex * columns;
+            for (int c = 0; c < columns; c++)
+            {
+                Vector2 pos = left.Lerp(right, colUs[c]);
+                float y = SampleTerrainHeight(pos.X, pos.Y, exclusions) + colOffsets[c];
+                vertices[rowBase + c] = new Vector3(pos.X, y, pos.Y);
+                normals[rowBase + c] = SampleTerrainNormal(pos.X, pos.Y, exclusions);
+                uvs[rowBase + c] = new Vector2(colUs[c], v);
+            }
+        }
+
+        // 2-pass exact convex-crease midpoint clearance lift so terrain triangle ridges cannot slice through the path
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var lifts = new float[vertices.Length];
+            for (int segmentIndex = 0; segmentIndex < cleanPoints.Count - 1; segmentIndex++)
+            {
+                if (bridgeSegments[segmentIndex])
+                {
+                    continue;
+                }
+                int rowA = segmentIndex * columns;
+                int rowB = (segmentIndex + 1) * columns;
+                for (int c = 0; c < columns - 1; c++)
+                {
+                    int i00 = rowA + c;
+                    int i10 = rowA + c + 1;
+                    int i01 = rowB + c;
+                    int i11 = rowB + c + 1;
+
+                    void CheckMid(int ia, int ib, float minClear)
+                    {
+                        Vector3 va = vertices[ia];
+                        Vector3 vb = vertices[ib];
+                        float mx = (va.X + vb.X) * 0.5f;
+                        float mz = (va.Z + vb.Z) * 0.5f;
+                        float my = (va.Y + vb.Y) * 0.5f;
+                        float targetY = SampleTerrainHeight(mx, mz, exclusions) + minClear;
+                        float deficit = targetY - my;
+                        if (deficit > 0f)
+                        {
+                            if (deficit > lifts[ia]) lifts[ia] = deficit;
+                            if (deficit > lifts[ib]) lifts[ib] = deficit;
+                        }
+                    }
+
+                    CheckMid(i00, i01, c == 0 ? 0.018f : 0.024f);
+                    CheckMid(i10, i11, c == columns - 2 ? 0.018f : 0.024f);
+                    CheckMid(i00, i10, 0.022f);
+                    CheckMid(i01, i11, 0.022f);
+                    CheckMid(i00, i11, 0.024f);
+                    CheckMid(i10, i01, 0.024f);
+                }
+            }
+            for (int vi = 0; vi < vertices.Length; vi++)
+            {
+                if (lifts[vi] > 0f)
+                {
+                    vertices[vi].Y += lifts[vi];
+                }
+            }
         }
         for (int segmentIndex = 0; segmentIndex < cleanPoints.Count - 1; segmentIndex++)
         {
@@ -8907,19 +9811,23 @@ public partial class OsmMapLoader : Node
             {
                 continue; // a wooden bridge replaces the ground ribbon over water
             }
-            int vertex = segmentIndex * 2;
-            indexList.Add(vertex);
-            indexList.Add(vertex + 2);
-            indexList.Add(vertex + 1);
-            indexList.Add(vertex + 1);
-            indexList.Add(vertex + 2);
-            indexList.Add(vertex + 3);
+            int rowA = segmentIndex * columns;
+            int rowB = (segmentIndex + 1) * columns;
+            for (int c = 0; c < columns - 1; c++)
+            {
+                indexList.Add(rowA + c);
+                indexList.Add(rowB + c);
+                indexList.Add(rowA + c + 1);
+                indexList.Add(rowA + c + 1);
+                indexList.Add(rowB + c);
+                indexList.Add(rowB + c + 1);
+            }
         }
         var indices = indexList.ToArray();
 
         foreach (var run in bridgeRuns)
         {
-            CreateCartPathBridge(rootNode, cleanPoints, run.Start, run.End, exclusions, $"{pathIndex}_{run.Start}", halfWidth, visualHeightOffset);
+            CreateCartPathBridge(rootNode, cleanPoints, run.Start, run.End, exclusions, $"{pathIndex}_{run.Start}", halfWidth, centerHeightOffset);
         }
         if (indices.Length == 0)
         {
@@ -8967,7 +9875,7 @@ public partial class OsmMapLoader : Node
         staticBody.SetMeta("is_cart_path", true);
         var collisionShape = new CollisionShape3D();
         var collisionFaces = mesh.GetFaces();
-        float collisionOffset = visualHeightOffset - collisionHeightOffset;
+        const float collisionOffset = 0.010f;
         for (int faceIndex = 0; faceIndex < collisionFaces.Length; faceIndex++)
         {
             Vector3 faceVertex = collisionFaces[faceIndex];
@@ -9014,7 +9922,8 @@ public partial class OsmMapLoader : Node
 
         var tris = new List<SubdivisionTriangle>();
         bool isMobile = OS.GetName() == "Android" || OS.GetName() == "iOS";
-        float maxEdge = isMobile ? 8.0f : 5.0f;
+        bool isBunkerBody = staticBody.HasMeta("is_sand") && staticBody.GetMeta("is_sand").AsBool();
+        float maxEdge = isBunkerBody ? 2.0f : (isMobile ? 8.0f : 5.0f);
         float maxEdgeSq = maxEdge * maxEdge;
         while (queue.Count > 0)
         {
@@ -9067,6 +9976,11 @@ public partial class OsmMapLoader : Node
         var colShape = new CollisionShape3D();
         colShape.Shape = concaveShape;
 
+        // Place invisible surface-zone overlay colliders on Layer 4 (bitmask 8) so TerrainStatic
+        // (1:1 visual UnifiedTerrain mesh) is the sole authoritative Layer 1 ground surface.
+        staticBody.CollisionLayer = 8;
+        staticBody.CollisionMask = 0;
+
         staticBody.AddChild(colShape);
         rootNode.AddChild(staticBody);
         staticBody.Owner = rootNode;
@@ -9091,7 +10005,9 @@ public partial class OsmMapLoader : Node
         float baseHeight = GetHeight(x, z);
         var point = new Vector2(x, z);
 
-        float bunkerDepression = 0f;
+        float maxBunkerConcave = 0f;
+        float maxOuterLipFactor = 0f;
+        bool inBunker = false;
         float? waterBedHeight = null;
         bool inWater = false;
 
@@ -9156,32 +10072,24 @@ public partial class OsmMapLoader : Node
             }
             else if (excl.GolfType == "bunker")
             {
+                const float lipRadius = 3.5f;
+                const float bowlRadius = 3.2f;
                 if (inside)
                 {
+                    inBunker = true;
                     float dist = DistanceToPolygon(point, excl.Polygon);
-                    float bowlRadius = 7.0f;
-                    float maxDepth = 1.0f;
-                    if (dist < bowlRadius)
-                    {
-                        float t = dist / bowlRadius;
-                        float smoothT = QuinticSmoothstep(t);
-                        bunkerDepression = Math.Max(bunkerDepression, smoothT * maxDepth);
-                    }
-                    else
-                    {
-                        bunkerDepression = Math.Max(bunkerDepression, maxDepth);
-                    }
+                    float t = Math.Clamp(dist / bowlRadius, 0f, 1f);
+                    float concave = 1f - MathF.Pow(1f - t, 2.2f);
+                    maxBunkerConcave = Math.Max(maxBunkerConcave, concave);
                 }
                 else
                 {
-                    // Raised lip outside bunker boundary: wider and gentler transition
+                    // Raised lush grassy bank outside bunker rim
                     float dist = DistanceToPolygon(point, excl.Polygon);
-                    float lipRadius = 4.0f;
                     if (dist < lipRadius)
                     {
-                        float t = 1.0f - (dist / lipRadius);
-                        float smoothT = QuinticSmoothstep(t);
-                        bunkerDepression = Math.Max(bunkerDepression, -smoothT * 0.12f);
+                        float u = dist / lipRadius;
+                        maxOuterLipFactor = Math.Max(maxOuterLipFactor, 1f - QuinticSmoothstep(u));
                     }
                 }
             }
@@ -9264,7 +10172,15 @@ public partial class OsmMapLoader : Node
         }
 
         float finalBase = (overrideHeight.HasValue ? overrideHeight.Value : baseHeight) + roughMounds;
-        return finalBase - bunkerDepression;
+        const float bunkerLipHeight = 0.28f;
+        const float bunkerMaxDepth = 1.05f;
+        float effectiveLipHeight = bunkerLipHeight * (1f - Math.Clamp(overrideWeight, 0f, 1f));
+        if (inBunker)
+        {
+            float bunkerOffset = effectiveLipHeight - (effectiveLipHeight + bunkerMaxDepth) * maxBunkerConcave;
+            return finalBase + bunkerOffset;
+        }
+        return finalBase + effectiveLipHeight * maxOuterLipFactor;
     }
 
     /// <summary>
@@ -9280,6 +10196,8 @@ public partial class OsmMapLoader : Node
         float worldWidth = maxX - minX;
         float worldDepth = maxZ - minZ;
         float blendRadius = 3.0f; // meters of smooth blending at zone boundaries (widened for gentle transitions)
+        float texelSize = MathF.Max(worldWidth, worldDepth) / MathF.Max(texSize - 1, 1);
+        float bunkerAA = Mathf.Clamp(texelSize * 0.85f, 0.30f, 0.75f);
 
         Parallel.For(0, texSize, py =>
         {
@@ -9296,21 +10214,27 @@ public partial class OsmMapLoader : Node
                 for (int i = 0; i < exclusions.Count; i++)
                 {
                     var excl = exclusions[i];
-                    if (worldX < excl.MinX - blendRadius || worldX > excl.MaxX + blendRadius ||
-                        worldZ < excl.MinY - blendRadius || worldZ > excl.MaxY + blendRadius)
+                    float featureBlend = excl.GolfType == "bunker" ? bunkerAA : blendRadius;
+                    if (worldX < excl.MinX - featureBlend || worldX > excl.MaxX + featureBlend ||
+                        worldZ < excl.MinY - featureBlend || worldZ > excl.MaxY + featureBlend)
                         continue;
 
                     bool inside = PointInPolygon(point, excl.Polygon);
                     float dist = DistanceToPolygon(point, excl.Polygon);
 
                     float weight = 0f;
-                    if (inside)
+                    if (excl.GolfType == "bunker")
+                    {
+                        float signedDist = inside ? dist : -dist;
+                        weight = 0.50f + 0.50f * Math.Clamp(signedDist / bunkerAA, -1.0f, 1.0f);
+                    }
+                    else if (inside)
                     {
                         weight = 1.0f;
                     }
-                    else if (dist < blendRadius)
+                    else if (dist < featureBlend)
                     {
-                        float t = 1.0f - (dist / blendRadius);
+                        float t = 1.0f - (dist / featureBlend);
                         weight = QuinticSmoothstep(t); // C2 quintic smoothstep
                     }
 
@@ -9331,23 +10255,27 @@ public partial class OsmMapLoader : Node
                     }
                 }
 
-                // Priority override: bunker > green/tee > fairway
-                if (bunkerWeight >= 1.0f)
+                // Priority override: bunker > green/tee > fairway, keeping grass weight solid outside the b=0.42 sand cutoff
+                float bunkerOcc = Math.Clamp((bunkerWeight - 0.42f) / 0.58f, 0.0f, 1.0f);
+                if (bunkerOcc >= 1.0f)
                 {
                     greenWeight = 0f;
                     fairwayWeight = 0f;
                 }
-                else if (greenWeight >= 1.0f)
-                {
-                    fairwayWeight = 0f;
-                    bunkerWeight = Math.Min(bunkerWeight, 1.0f - greenWeight);
-                }
                 else
                 {
-                    float baseSum = greenWeight + bunkerWeight;
-                    if (baseSum > 0f)
+                    if (greenWeight >= 1.0f)
                     {
-                        fairwayWeight = Math.Min(fairwayWeight, 1.0f - baseSum);
+                        fairwayWeight = 0f;
+                    }
+                    else
+                    {
+                        fairwayWeight = Math.Min(fairwayWeight, 1.0f - greenWeight);
+                    }
+                    if (bunkerOcc > 0.0f)
+                    {
+                        greenWeight *= (1.0f - bunkerOcc);
+                        fairwayWeight *= (1.0f - bunkerOcc);
                     }
                 }
 
@@ -9518,6 +10446,13 @@ public partial class OsmMapLoader : Node
 
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
+        var terrainHeights = new float[numVertices];
+        for (int i = 0; i < numVertices; i++)
+        {
+            terrainHeights[i] = vertices[i].Y;
+        }
+        _unifiedTerrainSampler = new TerrainGridSampler(minX, maxX, minZ, maxZ, subdivisionsX + 1, subdivisionsZ + 1, terrainHeights);
+
         // Build index buffer (two triangles per grid cell)
         var indicesList = new List<int>(subdivisionsX * subdivisionsZ * 6);
         for (int z = 0; z < subdivisionsZ; z++)
@@ -9605,6 +10540,7 @@ public partial class OsmMapLoader : Node
             Name = "UnifiedTerrain",
             Mesh = arrayMesh
         };
+        groundMesh.SetMeta("concave_bunkers_baked", true);
         root.AddChild(groundMesh);
         groundMesh.Owner = root;
 

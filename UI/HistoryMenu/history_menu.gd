@@ -5,6 +5,15 @@ const HoleShotPathDiagram = preload("res://UI/hole_shot_path_diagram.gd")
 
 @onready var matches_list_vbox = VBoxContainer.new()
 @onready var delete_confirm_dialog = ConfirmationDialog.new()
+@onready var clear_unstarred_confirm_dialog = ConfirmationDialog.new()
+@onready var star_limit_dialog = AcceptDialog.new()
+
+var history_dir_path: String = MultiplayerManager.MATCH_HISTORY_DIR
+var _filter_starred_only: bool = false
+var _filter_all_btn: Button = null
+var _filter_starred_btn: Button = null
+var _limits_info_lbl: Label = null
+var _clear_unstarred_btn: Button = null
 
 var selected_match_to_delete: Dictionary = {}
 var scorecard_overlay: ColorRect
@@ -84,6 +93,52 @@ func _ready() -> void:
 	back_btn.pressed.connect(func(): SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn"))
 	header_hbox.add_child(back_btn)
 	
+	# Filter & Actions Toolbar
+	var toolbar_hbox = HBoxContainer.new()
+	toolbar_hbox.add_theme_constant_override("separation", 12)
+	main_vbox.add_child(toolbar_hbox)
+	
+	_filter_all_btn = Button.new()
+	_filter_all_btn.name = "FilterAllButton"
+	_filter_all_btn.text = "All (0)"
+	_filter_all_btn.custom_minimum_size = Vector2(120, 42)
+	_filter_all_btn.pressed.connect(func():
+		_filter_starred_only = false
+		_render_history_list()
+	)
+	toolbar_hbox.add_child(_filter_all_btn)
+	
+	_filter_starred_btn = Button.new()
+	_filter_starred_btn.name = "FilterStarredButton"
+	_filter_starred_btn.text = "★ Favorited (0)"
+	_filter_starred_btn.custom_minimum_size = Vector2(165, 42)
+	_filter_starred_btn.pressed.connect(func():
+		_filter_starred_only = true
+		_render_history_list()
+	)
+	toolbar_hbox.add_child(_filter_starred_btn)
+	
+	var toolbar_spacer = Control.new()
+	toolbar_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toolbar_hbox.add_child(toolbar_spacer)
+	
+	_limits_info_lbl = Label.new()
+	_limits_info_lbl.name = "LimitsInfoLabel"
+	_limits_info_lbl.text = "Max %d / player  •  ★ Max %d / player" % [MultiplayerManager.MAX_HISTORY_PER_PLAYER, MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER]
+	_limits_info_lbl.add_theme_font_size_override("font_size", 14)
+	_limits_info_lbl.add_theme_color_override("font_color", Color(0.7, 0.78, 0.72))
+	_limits_info_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	toolbar_hbox.add_child(_limits_info_lbl)
+	
+	_clear_unstarred_btn = Button.new()
+	_clear_unstarred_btn.name = "ClearUnstarredButton"
+	_clear_unstarred_btn.text = "Clear Unfavorited"
+	_clear_unstarred_btn.custom_minimum_size = Vector2(180, 42)
+	_clear_unstarred_btn.tooltip_text = "Remove all unfavorited matches. Favorited matches (★) are kept."
+	apply_button_style(_clear_unstarred_btn, Color(0.62, 0.22, 0.22, 0.85))
+	_clear_unstarred_btn.pressed.connect(_on_clear_unstarred_pressed)
+	toolbar_hbox.add_child(_clear_unstarred_btn)
+	
 	# Scrollable area for matches list
 	var scroll_container = ScrollContainer.new()
 	scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -102,6 +157,20 @@ func _ready() -> void:
 	ThemeManager.apply_dialog_style(delete_confirm_dialog)
 	delete_confirm_dialog.confirmed.connect(_confirm_delete_match)
 	add_child(delete_confirm_dialog)
+	
+	# Clear Unfavorited Confirmation Dialog
+	clear_unstarred_confirm_dialog.title = "Clear Unfavorited History"
+	clear_unstarred_confirm_dialog.dialog_text = "Clear all unfavorited matches from history?\n\nFavorited matches (★) will not be cleared."
+	clear_unstarred_confirm_dialog.min_size = Vector2(520, 190)
+	ThemeManager.apply_dialog_style(clear_unstarred_confirm_dialog)
+	clear_unstarred_confirm_dialog.confirmed.connect(_confirm_clear_unstarred)
+	add_child(clear_unstarred_confirm_dialog)
+	
+	# Favorited Limit Alert Dialog
+	star_limit_dialog.title = "Favorited Limit Reached"
+	star_limit_dialog.min_size = Vector2(520, 180)
+	ThemeManager.apply_dialog_style(star_limit_dialog)
+	add_child(star_limit_dialog)
 	
 	# Setup Scorecard overlay
 	_setup_scorecard_overlay()
@@ -133,6 +202,14 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event.is_action_pressed("ui_cancel"):
 		if delete_confirm_dialog != null and delete_confirm_dialog.visible:
 			delete_confirm_dialog.visible = false
+			get_viewport().set_input_as_handled()
+			return
+		if clear_unstarred_confirm_dialog != null and clear_unstarred_confirm_dialog.visible:
+			clear_unstarred_confirm_dialog.visible = false
+			get_viewport().set_input_as_handled()
+			return
+		if star_limit_dialog != null and star_limit_dialog.visible:
+			star_limit_dialog.visible = false
 			get_viewport().set_input_as_handled()
 			return
 		if scorecard_overlay != null and scorecard_overlay.visible:
@@ -210,7 +287,7 @@ func _setup_scorecard_overlay() -> void:
 
 func _load_history() -> Array:
 	var matches = []
-	var dir_path = "user://match_history"
+	var dir_path = history_dir_path
 	if not DirAccess.dir_exists_absolute(dir_path):
 		return matches
 		
@@ -226,6 +303,7 @@ func _load_history() -> Array:
 			var f = FileAccess.open(full_path, FileAccess.READ)
 			if f != null:
 				var text = f.get_as_text().strip_edges()
+				f.close()
 				if not text.is_empty():
 					var json = JSON.parse_string(text)
 					if typeof(json) == TYPE_DICTIONARY:
@@ -239,15 +317,43 @@ func _load_history() -> Array:
 	matches.sort_custom(func(a, b): return a.get("unix_time", 0.0) > b.get("unix_time", 0.0))
 	return matches
 
+func _update_toolbar_state(total_count: int, starred_count: int) -> void:
+	var unstarred_count: int = maxi(0, total_count - starred_count)
+	if _filter_all_btn != null:
+		_filter_all_btn.text = "All (%d)" % total_count
+		apply_button_style(_filter_all_btn, Color(0.22, 0.52, 0.32, 0.92) if not _filter_starred_only else Color(0.18, 0.24, 0.22, 0.8))
+		_filter_all_btn.custom_minimum_size.y = 42
+	if _filter_starred_btn != null:
+		_filter_starred_btn.text = "★ Favorited (%d)" % starred_count
+		apply_button_style(_filter_starred_btn, Color(0.75, 0.58, 0.14, 0.95) if _filter_starred_only else Color(0.18, 0.24, 0.22, 0.8))
+		_filter_starred_btn.custom_minimum_size.y = 42
+	if _clear_unstarred_btn != null:
+		_clear_unstarred_btn.disabled = (unstarred_count == 0)
+		_clear_unstarred_btn.text = "Clear Unfavorited (%d)" % unstarred_count if unstarred_count > 0 else "Clear Unfavorited"
+
 func _render_history_list() -> void:
 	# Clear previous entries
 	for child in matches_list_vbox.get_children():
 		child.queue_free()
 		
 	var history = _load_history()
-	if history.is_empty():
+	var starred_count: int = 0
+	var filtered_history: Array = []
+	for m in history:
+		var is_starred: bool = bool(m.get("starred", false))
+		if is_starred:
+			starred_count += 1
+		if not _filter_starred_only or is_starred:
+			filtered_history.append(m)
+
+	_update_toolbar_state(history.size(), starred_count)
+
+	if filtered_history.is_empty():
 		var empty_lbl = Label.new()
-		empty_lbl.text = "No matches played yet."
+		if history.is_empty():
+			empty_lbl.text = "No matches played yet."
+		else:
+			empty_lbl.text = "No favorited matches yet. Click ☆ Favorite on any match to protect it from being cleared."
 		empty_lbl.add_theme_font_size_override("font_size", 20)
 		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		empty_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -255,19 +361,20 @@ func _render_history_list() -> void:
 		matches_list_vbox.add_child(empty_lbl)
 		return
 		
-	for match_data in history:
+	for match_data in filtered_history:
+		var is_starred: bool = bool(match_data.get("starred", false))
 		var item_panel = PanelContainer.new()
 		var item_style = StyleBoxFlat.new()
-		item_style.bg_color = Color(0.12, 0.16, 0.14, 0.85)
+		item_style.bg_color = Color(0.17, 0.17, 0.12, 0.9) if is_starred else Color(0.12, 0.16, 0.14, 0.85)
 		item_style.corner_radius_top_left = 8
 		item_style.corner_radius_top_right = 8
 		item_style.corner_radius_bottom_left = 8
 		item_style.corner_radius_bottom_right = 8
-		item_style.border_width_left = 1
-		item_style.border_width_right = 1
-		item_style.border_width_top = 1
-		item_style.border_width_bottom = 1
-		item_style.border_color = Color(0.2, 0.3, 0.2, 0.3)
+		item_style.border_width_left = 2 if is_starred else 1
+		item_style.border_width_right = 2 if is_starred else 1
+		item_style.border_width_top = 2 if is_starred else 1
+		item_style.border_width_bottom = 2 if is_starred else 1
+		item_style.border_color = Color(0.95, 0.78, 0.25, 0.65) if is_starred else Color(0.2, 0.3, 0.2, 0.3)
 		item_style.content_margin_left = 20
 		item_style.content_margin_right = 20
 		item_style.content_margin_top = 14
@@ -285,7 +392,15 @@ func _render_history_list() -> void:
 		item_hbox.add_child(info_vbox)
 		
 		var title_hbox = HBoxContainer.new()
+		title_hbox.add_theme_constant_override("separation", 8)
 		info_vbox.add_child(title_hbox)
+		
+		if is_starred:
+			var star_badge = Label.new()
+			star_badge.text = "★"
+			star_badge.add_theme_font_size_override("font_size", 22)
+			star_badge.add_theme_color_override("font_color", Color(1.0, 0.84, 0.25))
+			title_hbox.add_child(star_badge)
 		
 		var course_lbl = Label.new()
 		course_lbl.text = match_data.get("course_title", "Unknown Course")
@@ -335,6 +450,18 @@ func _render_history_list() -> void:
 		btn_hbox.add_theme_constant_override("separation", 12)
 		item_hbox.add_child(btn_hbox)
 		
+		var star_btn = Button.new()
+		star_btn.name = "StarButton"
+		star_btn.text = "★ Favorited" if is_starred else "☆ Favorite"
+		star_btn.custom_minimum_size = Vector2(134, 48)
+		star_btn.tooltip_text = "Unfavorite match (protected from clearing)" if is_starred else "Favorite match to keep it from being cleared (max %d per player)" % MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER
+		apply_button_style(star_btn, Color(0.75, 0.58, 0.14, 0.92) if is_starred else Color(0.24, 0.28, 0.30, 0.85))
+		var m_id_for_star: String = str(match_data.get("match_id", ""))
+		star_btn.pressed.connect(func():
+			_on_toggle_star_match(m_id_for_star, not is_starred)
+		)
+		btn_hbox.add_child(star_btn)
+		
 		if not is_finished:
 			var resume_btn = Button.new()
 			resume_btn.text = "Resume"
@@ -355,22 +482,55 @@ func _render_history_list() -> void:
 		btn_hbox.add_child(card_btn)
 		
 		var delete_btn = Button.new()
+		delete_btn.name = "DeleteButton"
 		delete_btn.text = "Delete"
 		delete_btn.custom_minimum_size = Vector2(100, 48)
 		apply_button_style(delete_btn, Color(0.72, 0.24, 0.24, 0.85)) # Red
-		delete_btn.pressed.connect(func():
-			selected_match_to_delete = match_data
-			delete_confirm_dialog.popup_centered()
-		)
+		if is_starred:
+			delete_btn.disabled = true
+			delete_btn.tooltip_text = "Unfavorite this match first to delete it"
+		else:
+			delete_btn.pressed.connect(func():
+				selected_match_to_delete = match_data
+				delete_confirm_dialog.popup_centered()
+			)
 		btn_hbox.add_child(delete_btn)
+
+func _on_toggle_star_match(match_id: String, target_starred: bool) -> void:
+	var res: Dictionary = MultiplayerManager.set_match_starred(match_id, target_starred, history_dir_path)
+	if not res.get("ok", false):
+		if star_limit_dialog != null:
+			star_limit_dialog.dialog_text = str(res.get("error", "Unable to update favorite status."))
+			star_limit_dialog.popup_centered()
+		return
+	_render_history_list()
+
+func _on_clear_unstarred_pressed() -> void:
+	var history = _load_history()
+	var unstarred_count: int = 0
+	for m in history:
+		if not bool(m.get("starred", false)):
+			unstarred_count += 1
+	if unstarred_count == 0:
+		return
+	clear_unstarred_confirm_dialog.dialog_text = "Clear %d unfavorited match(es) from history?\n\nFavorited matches (★) will not be cleared." % unstarred_count
+	clear_unstarred_confirm_dialog.popup_centered()
+
+func _confirm_clear_unstarred() -> void:
+	MultiplayerManager.clear_unstarred_history(history_dir_path)
+	_render_history_list()
 
 func _confirm_delete_match() -> void:
 	if selected_match_to_delete.is_empty():
 		return
 		
+	if bool(selected_match_to_delete.get("starred", false)):
+		selected_match_to_delete.clear()
+		return
+		
 	var match_id = selected_match_to_delete.get("match_id", "")
 	if not match_id.is_empty():
-		var file_path = "user://match_history".path_join(match_id + ".json")
+		var file_path = history_dir_path.path_join(match_id + ".json")
 		if FileAccess.file_exists(file_path):
 			DirAccess.remove_absolute(file_path)
 			print("[HistoryMenu] Deleted match history file: " + file_path)
@@ -412,8 +572,9 @@ func _show_scorecard(match_data: Dictionary) -> void:
 	card_vbox.add_child(head_hbox)
 	
 	var g_mode = match_data.get("game_mode", "Standard")
+	var star_prefix = "★ " if bool(match_data.get("starred", false)) else ""
 	var title_lbl = Label.new()
-	title_lbl.text = "Scorecard - %s [%s Mode]" % [match_data.get("course_title", "Course"), g_mode]
+	title_lbl.text = "%sScorecard - %s [%s Mode]" % [star_prefix, match_data.get("course_title", "Course"), g_mode]
 	title_lbl.add_theme_font_size_override("font_size", 28)
 	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
 	title_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
@@ -1496,13 +1657,18 @@ func apply_button_style(btn: Button, bg_color: Color) -> void:
 	style_focus.border_width_right = 3
 	style_focus.border_width_bottom = 3
 	
+	var style_disabled = style_normal.duplicate()
+	style_disabled.bg_color = Color(bg_color.r * 0.45, bg_color.g * 0.45, bg_color.b * 0.45, 0.45)
+	
 	btn.add_theme_stylebox_override("normal", style_normal)
 	btn.add_theme_stylebox_override("hover", style_hover)
 	btn.add_theme_stylebox_override("pressed", style_pressed)
 	btn.add_theme_stylebox_override("focus", style_focus)
+	btn.add_theme_stylebox_override("disabled", style_disabled)
 	
 	btn.add_theme_color_override("font_color", Color.WHITE)
 	btn.add_theme_color_override("font_hover_color", Color(0.9, 0.9, 0.9))
+	btn.add_theme_color_override("font_disabled_color", Color(0.55, 0.55, 0.55, 0.7))
 	if not btn.has_theme_font_size_override("font_size"):
 		btn.add_theme_font_size_override("font_size", 16)
 	if btn.custom_minimum_size.y < 48:

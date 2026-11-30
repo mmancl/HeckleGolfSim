@@ -141,6 +141,31 @@ theme_override_font_sizes/font_size = 14
 text = "Offline — showing cached rankings"
 horizontal_alignment = 1
 
+[node name="TimeframeBar" type="MarginContainer" parent="VBoxContainer"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_right = 24
+
+[node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer/TimeframeBar"]
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="TimeframeContainer" type="HBoxContainer" parent="VBoxContainer/TimeframeBar/HBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Spacer" type="Control" parent="VBoxContainer/TimeframeBar/HBoxContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="PeriodHintLabel" type="Label" parent="VBoxContainer/TimeframeBar/HBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.65, 0.78, 0.88, 0.85)
+theme_override_font_sizes/font_size = 13
+text = "All-Time Global Rankings"
+vertical_alignment = 1
+
 [node name="TabsBar" type="MarginContainer" parent="VBoxContainer"]
 layout_mode = 2
 theme_override_constants/margin_left = 24

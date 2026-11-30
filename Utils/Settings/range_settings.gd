@@ -76,7 +76,17 @@ var putting_min_speed_mph := Setting.new(1.5, 0.5, 5.0)
 var putting_max_speed_mph := Setting.new(20.0, 10.0, 30.0)
 var putting_mishit_filter_enabled := Setting.new(true)
 var windowed_fullscreen := Setting.new(true)
-var shot_curve_sensitivity := Setting.new(1.0, 0.5, 2.0)
+var shot_curve_sensitivity := Setting.new(1.0, 0.0, 2.0)
+var physics_air_resistance := Setting.new(1.0, 0.5, 2.0)
+var physics_lift_scale := Setting.new(1.0, 0.5, 2.0)
+var physics_fairway_resistance := Setting.new(1.0, 0.25, 2.5)
+var physics_rough_resistance := Setting.new(1.0, 0.25, 2.5)
+var physics_green_resistance := Setting.new(1.0, 0.25, 2.5)
+var physics_bunker_resistance := Setting.new(1.0, 0.25, 2.5)
+var physics_spinback_scale := Setting.new(1.0, 0.0, 2.5)
+var physics_bounce_scale := Setting.new(1.0, 0.5, 1.5)
+var physics_slope_scale := Setting.new(1.0, 0.0, 2.5)
+var physics_foliage_damping := Setting.new(1.0, 0.0, 2.5)
 var debug_show_suspense_cone := Setting.new(false)
 var debug_show_hit_distance := Setting.new(false)
 var debug_bypass_osm_limit := Setting.new(false)
@@ -165,6 +175,16 @@ func _init():
 		"putting_mishit_filter_enabled": putting_mishit_filter_enabled,
 		"windowed_fullscreen": windowed_fullscreen,
 		"shot_curve_sensitivity": shot_curve_sensitivity,
+		"physics_air_resistance": physics_air_resistance,
+		"physics_lift_scale": physics_lift_scale,
+		"physics_fairway_resistance": physics_fairway_resistance,
+		"physics_rough_resistance": physics_rough_resistance,
+		"physics_green_resistance": physics_green_resistance,
+		"physics_bunker_resistance": physics_bunker_resistance,
+		"physics_spinback_scale": physics_spinback_scale,
+		"physics_bounce_scale": physics_bounce_scale,
+		"physics_slope_scale": physics_slope_scale,
+		"physics_foliage_damping": physics_foliage_damping,
 		"debug_show_suspense_cone": debug_show_suspense_cone,
 		"debug_show_hit_distance": debug_show_hit_distance,
 		"debug_bypass_osm_limit": debug_bypass_osm_limit,
@@ -175,4 +195,39 @@ func _init():
 		"debug_log_path": debug_log_path,
 		"track_club_averages": track_club_averages,
 	})
+
+
+const PHYSICS_SETTING_KEYS: Array[String] = [
+	"physics_air_resistance",
+	"physics_lift_scale",
+	"shot_curve_sensitivity",
+	"physics_fairway_resistance",
+	"physics_rough_resistance",
+	"physics_green_resistance",
+	"physics_bunker_resistance",
+	"physics_spinback_scale",
+	"physics_bounce_scale",
+	"physics_slope_scale",
+	"physics_foliage_damping",
+	"green_speed",
+	"surface_type",
+	"ball_type",
+	"ball_rollout_enabled",
+	"temperature",
+	"altitude",
+	"wind_enabled",
+	"wind_speed",
+	"power_calibration_percent",
+	"foam_ball_boost_enabled",
+	"foam_ball_boost_percent",
+]
+
+
+func reset_physics_defaults() -> void:
+	_block_events = true
+	for key in PHYSICS_SETTING_KEYS:
+		if settings.has(key):
+			settings[key].reset_default()
+	_block_events = false
+	emit_signal("settings_changed")
 

@@ -6,6 +6,8 @@ using HeckleLinks.Courses;
 
 public partial class TestTeeBoxParsing : Node
 {
+    public bool Passed { get; private set; } = false;
+
     public override void _Ready()
     {
         GD.Print("==================================================");
@@ -16,7 +18,13 @@ public partial class TestTeeBoxParsing : Node
         TestParseTeeColors();
         TestTeeDistancesAndPlacement();
         TestLegacyTeeFallbacksWithoutDistances();
+        TestUncoloredTeesWithDistances();
+        TestUncoloredTeesWithoutDistances();
+        TestForwardTeeNotStolenByAdjacentHole();
+        TestReferencedTeePriorityAndUnmatchedRefFallback();
+        TestMissingDistColorPlacedAlongHolePath();
 
+        Passed = true;
         GD.Print("==================================================");
         GD.Print("ALL TEE BOX & COLOR PARSING TESTS PASSED!");
         GD.Print("==================================================");
@@ -90,6 +98,22 @@ public partial class TestTeeBoxParsing : Node
         if (c7.Count != 1 || c7[0] != "Blue")
             throw new Exception($"Expected fallback Blue, got [{string.Join(", ", c7)}]");
 
+        // ParseExplicitTeeColors returns empty for untagged tees
+        var explicitEmpty = OsmMapLoader.ParseExplicitTeeColors(tags7);
+        if (explicitEmpty.Count != 0)
+            throw new Exception($"Expected 0 explicit colors for untagged tee, got [{string.Join(", ", explicitEmpty)}]");
+
+        // Suffix stripping ("White Tees", "Blue & White") and non-numeric ref ("White")
+        var tags8 = new Dictionary<string, string> { { "tee", "White Tees" } };
+        var c8 = OsmMapLoader.ParseExplicitTeeColors(tags8);
+        if (c8.Count != 1 || c8[0] != "White")
+            throw new Exception($"Expected White from 'White Tees', got [{string.Join(", ", c8)}]");
+
+        var tags9 = new Dictionary<string, string> { { "ref", "White" } };
+        var c9 = OsmMapLoader.ParseExplicitTeeColors(tags9);
+        if (c9.Count != 1 || c9[0] != "White")
+            throw new Exception($"Expected White from ref='White', got [{string.Join(", ", c9)}]");
+
         GD.Print("  PASS: ParseTeeColors correctly extracted single and multi-color tees.");
     }
 
@@ -154,5 +178,198 @@ public partial class TestTeeBoxParsing : Node
             throw new Exception("Without dist:* tags, Red should retain the legacy tee closest to the pin.");
 
         GD.Print("  PASS: Legacy standard-color tee fallbacks remain active without dist:* tags.");
+    }
+
+    private static void TestUncoloredTeesWithDistances()
+    {
+        GD.Print("\n--- Test 5: Uncolored golf=tee polygons matched to dist:* tags ---");
+
+        var holeInfo = new Dictionary<string, OsmMapLoader.HoleConfig>
+        {
+            ["Hole 01"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "1",
+                HoleLocation = new[] { 0f, 400f },
+                HolePath = new List<float[]> { new[] { 0f, 0f }, new[] { 0f, 400f } },
+                TeeDistancesMeters = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Blue"] = 380f,
+                    ["White"] = 350f,
+                    ["Red"] = 300f
+                }
+            }
+        };
+
+        var unreferenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            new() { Location = new Vector2(0f, 20f) },  // 380m from pin
+            new() { Location = new Vector2(0f, 50f) },  // 350m from pin
+            new() { Location = new Vector2(0f, 100f) }  // 300m from pin
+        };
+
+        OsmMapLoader.ResolveHoleTeeBoxes(holeInfo, new List<OsmMapLoader.TeeCandidateInput>(), unreferenced);
+        var tees = holeInfo["Hole 01"].TeeBoxes;
+
+        if (!tees.ContainsKey("Blue") || !tees.ContainsKey("White") || !tees.ContainsKey("Red"))
+            throw new Exception($"Expected Blue, White, and Red tees, got [{string.Join(", ", tees.Keys)}]");
+        if (Math.Abs(tees["Blue"][1] - 20f) > 0.1f)
+            throw new Exception($"Expected Blue at y=20, got y={tees["Blue"][1]}");
+        if (Math.Abs(tees["White"][1] - 50f) > 0.1f)
+            throw new Exception($"Expected White at y=50, got y={tees["White"][1]}");
+        if (Math.Abs(tees["Red"][1] - 100f) > 0.1f)
+            throw new Exception($"Expected Red at y=100, got y={tees["Red"][1]}");
+
+        GD.Print("  PASS: Uncolored tee boxes matched accurately to Blue/White/Red distances.");
+    }
+
+    private static void TestUncoloredTeesWithoutDistances()
+    {
+        GD.Print("\n--- Test 6: Multiple uncolored tees without dist:* assigned back-to-front ---");
+
+        var holeInfo = new Dictionary<string, OsmMapLoader.HoleConfig>
+        {
+            ["Hole 01"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "1",
+                HoleLocation = new[] { 0f, 400f },
+                HolePath = new List<float[]> { new[] { 0f, 0f }, new[] { 0f, 400f } }
+            }
+        };
+
+        var unreferenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            new() { Location = new Vector2(0f, 100f) }, // front
+            new() { Location = new Vector2(0f, 10f) },  // back
+            new() { Location = new Vector2(0f, 50f) }   // middle
+        };
+
+        OsmMapLoader.ResolveHoleTeeBoxes(holeInfo, new List<OsmMapLoader.TeeCandidateInput>(), unreferenced);
+        var tees = holeInfo["Hole 01"].TeeBoxes;
+
+        if (Math.Abs(tees["Blue"][1] - 10f) > 0.1f)
+            throw new Exception($"Expected Blue at back tee y=10, got y={tees["Blue"][1]}");
+        if (Math.Abs(tees["White"][1] - 50f) > 0.1f)
+            throw new Exception($"Expected White at middle tee y=50, got y={tees["White"][1]}");
+        if (Math.Abs(tees["Red"][1] - 100f) > 0.1f)
+            throw new Exception($"Expected Red at front tee y=100, got y={tees["Red"][1]}");
+
+        GD.Print("  PASS: Distinct uncolored tees assigned to Blue, White, Red back-to-front.");
+    }
+
+    private static void TestForwardTeeNotStolenByAdjacentHole()
+    {
+        GD.Print("\n--- Test 7: Forward White tee stays with its hole instead of adjacent hole ---");
+
+        var holeInfo = new Dictionary<string, OsmMapLoader.HoleConfig>
+        {
+            ["Hole 01"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "1",
+                HoleLocation = new[] { 0f, 400f },
+                HolePath = new List<float[]> { new[] { 0f, 0f }, new[] { 0f, 400f } }
+            },
+            ["Hole 10"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "10",
+                HoleLocation = new[] { 25f, -350f },
+                HolePath = new List<float[]> { new[] { 25f, 40f }, new[] { 25f, -350f } }
+            }
+        };
+
+        // Hole 1's Blue tee at (0, 0), Hole 1's White tee 40m forward at (0, 40).
+        // Note: (0, 40) is only 25m from Hole 10's start (25, 40), vs 40m from Hole 1's start (0, 0)!
+        var unreferenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            new() { ExplicitColors = new List<string> { "Blue" }, Location = new Vector2(0f, 0f) },
+            new() { ExplicitColors = new List<string> { "White" }, Location = new Vector2(0f, 40f) },
+            new() { ExplicitColors = new List<string> { "Blue" }, Location = new Vector2(25f, 40f) },
+            new() { ExplicitColors = new List<string> { "White" }, Location = new Vector2(25f, 10f) }
+        };
+
+        OsmMapLoader.ResolveHoleTeeBoxes(holeInfo, new List<OsmMapLoader.TeeCandidateInput>(), unreferenced);
+
+        var h1White = holeInfo["Hole 01"].TeeBoxes["White"];
+        if (Math.Abs(h1White[0] - 0f) > 0.1f || Math.Abs(h1White[1] - 40f) > 0.1f)
+            throw new Exception($"Hole 01 White tee was stolen! Expected (0, 40), got ({h1White[0]}, {h1White[1]})");
+
+        var h10White = holeInfo["Hole 10"].TeeBoxes["White"];
+        if (Math.Abs(h10White[0] - 25f) > 0.1f || Math.Abs(h10White[1] - 10f) > 0.1f)
+            throw new Exception($"Hole 10 White tee was overwritten! Expected (25, 10), got ({h10White[0]}, {h10White[1]})");
+
+        GD.Print("  PASS: Forward White tee matched along hole corridor and was not stolen by adjacent hole.");
+    }
+
+    private static void TestReferencedTeePriorityAndUnmatchedRefFallback()
+    {
+        GD.Print("\n--- Test 8: Referenced tee priority & non-numeric ref fallback ---");
+
+        var holeInfo = new Dictionary<string, OsmMapLoader.HoleConfig>
+        {
+            ["Hole 01"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "1",
+                HoleLocation = new[] { 0f, 350f },
+                HolePath = new List<float[]> { new[] { 0f, 0f }, new[] { 0f, 350f } }
+            }
+        };
+
+        var referenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            // Explicit ref="1" Blue tee at (0, 5)
+            new() { HoleNum = "1", ExplicitColors = new List<string> { "Blue" }, Location = new Vector2(0f, 5f), IsReferenced = true },
+            // Non-numeric ref="White" that won't match any hole number, should fall back to proximity instead of being dropped!
+            new() { HoleNum = "White", ExplicitColors = new List<string> { "White" }, Location = new Vector2(0f, 45f), IsReferenced = true }
+        };
+        var unreferenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            // Unreferenced Blue tee nearby should NOT overwrite the explicitly referenced Blue tee
+            new() { ExplicitColors = new List<string> { "Blue" }, Location = new Vector2(5f, 15f), IsReferenced = false }
+        };
+
+        OsmMapLoader.ResolveHoleTeeBoxes(holeInfo, referenced, unreferenced);
+        var tees = holeInfo["Hole 01"].TeeBoxes;
+
+        if (Math.Abs(tees["Blue"][1] - 5f) > 0.1f)
+            throw new Exception($"Referenced Blue tee should take priority over unreferenced one; expected y=5, got y={tees["Blue"][1]}");
+        if (!tees.ContainsKey("White") || Math.Abs(tees["White"][1] - 45f) > 0.1f)
+            throw new Exception($"Tee with unmatched ref='White' should fall back to proximity; expected y=45, got {(tees.ContainsKey("White") ? tees["White"][1].ToString() : "MISSING")}");
+
+        GD.Print("  PASS: Referenced tee took priority and unmatched ref fell back to proximity.");
+    }
+
+    private static void TestMissingDistColorPlacedAlongHolePath()
+    {
+        GD.Print("\n--- Test 9: Missing dist:<color> placed along hole path instead of omitted ---");
+
+        var holeInfo = new Dictionary<string, OsmMapLoader.HoleConfig>
+        {
+            ["Hole 01"] = new OsmMapLoader.HoleConfig
+            {
+                OriginalRef = "1",
+                HoleLocation = new[] { 0f, 400f },
+                HolePath = new List<float[]> { new[] { 0f, 0f }, new[] { 0f, 400f } },
+                TeeDistancesMeters = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["Blue"] = 390f,
+                    ["White"] = 350f
+                }
+            }
+        };
+
+        // Only Blue tee box is mapped in OSM, but dist:white=350m is specified on the hole
+        var referenced = new List<OsmMapLoader.TeeCandidateInput>
+        {
+            new() { HoleNum = "1", ExplicitColors = new List<string> { "Blue" }, Location = new Vector2(0f, 10f), IsReferenced = true }
+        };
+
+        OsmMapLoader.ResolveHoleTeeBoxes(holeInfo, referenced, new List<OsmMapLoader.TeeCandidateInput>());
+        var tees = holeInfo["Hole 01"].TeeBoxes;
+
+        if (!tees.ContainsKey("White"))
+            throw new Exception("White tee specified by dist:white must not be omitted from TeeBoxes!");
+        if (Math.Abs(tees["White"][1] - 50f) > 0.1f)
+            throw new Exception($"Expected White placed along hole path at y=50, got y={tees["White"][1]}");
+
+        GD.Print("  PASS: Missing dist:white tee placed accurately along hole path.");
     }
 }

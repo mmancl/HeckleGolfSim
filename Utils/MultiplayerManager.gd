@@ -1,6 +1,7 @@
 extends Node
 
 const BallTypePhysics = preload("res://Utils/ball_type_physics.gd")
+const ShotAnalyticsEngineScript = preload("res://Utils/shot_analytics_engine.gd")
 
 signal active_player_changed(player: Dictionary)
 signal hole_completed(scores: Array)
@@ -51,7 +52,12 @@ var hole_skins_results: Dictionary = {} # hole_id -> Dictionary
 var hole_ctp_results: Dictionary = {} # hole_id -> Dictionary (winners, min_dist_yds, player_dists)
 
 # History and Save State
+const MATCH_HISTORY_DIR: String = "user://match_history"
+const MAX_HISTORY_PER_PLAYER: int = 50
+const MAX_STARRED_HISTORY_PER_PLAYER: int = 25
+
 var current_match_id: String = ""
+var current_match_starred: bool = false
 var course_title: String = "Course"
 var scene_path: String = ""
 var config_path: String = ""
@@ -240,6 +246,7 @@ func setup_game(player_configs: Array, config_data: Dictionary, p_scene_path: St
 	unix_time = Time.get_unix_time_from_system()
 	formatted_date = Time.get_datetime_string_from_system(false, true)
 	current_match_id = "match_" + str(int(unix_time)) + "_" + str(randi() % 1000)
+	current_match_starred = false
 	
 	print("[MultiplayerManager] Game setup complete. Mode: %s, Players: %d, Holes: %d" % [game_mode, players.size(), hole_ids.size()])
 	save_current_match()
@@ -2236,7 +2243,8 @@ func save_current_match() -> void:
 		"carryover_skins": carryover_skins,
 		"carryover_eligible_players": carryover_eligible_players,
 		"hole_skins_results": hole_skins_results,
-		"hole_ctp_results": hole_ctp_results
+		"hole_ctp_results": hole_ctp_results,
+		"starred": current_match_starred
 	}
 	
 	f.store_string(JSON.stringify(data, "\t", false))
@@ -2246,6 +2254,7 @@ func save_current_match() -> void:
 
 func resume_match(match_data: Dictionary) -> void:
 	current_match_id = match_data.get("match_id", "")
+	current_match_starred = bool(match_data.get("starred", false))
 	course_title = match_data.get("course_title", "")
 	scene_path = match_data.get("scene_path", "")
 	config_path = match_data.get("config_path", "")
@@ -2555,44 +2564,194 @@ func deserialize_players(serialized_array: Array) -> Array[Dictionary]:
 		deserialized.append(dup)
 	return deserialized
 
-func _enforce_history_limit() -> void:
-	var dir_path = "user://match_history"
+func _extract_history_player_keys(match_json: Dictionary) -> Array[String]:
+	var keys: Array[String] = []
+	var seen: Dictionary = {}
+	var players_list = match_json.get("players", [])
+	if typeof(players_list) == TYPE_ARRAY:
+		for p in players_list:
+			if typeof(p) == TYPE_DICTIONARY and not bool(p.get("is_remote", false)):
+				var p_key := str(p.get("name", "")).strip_edges().to_lower()
+				if not p_key.is_empty() and not seen.has(p_key):
+					seen[p_key] = true
+					keys.append(p_key)
+	if keys.is_empty():
+		keys.append("__global__")
+	return keys
+
+
+func _read_history_entries(dir_path: String = MATCH_HISTORY_DIR) -> Array:
+	var entries: Array = []
 	if not DirAccess.dir_exists_absolute(dir_path):
-		return
+		return entries
 	var dir = DirAccess.open(dir_path)
 	if dir == null:
-		return
-	
+		return entries
 	dir.list_dir_begin()
 	var file_name = dir.get_next()
-	var matches_files = []
 	while file_name != "":
 		if not dir.current_is_dir() and file_name.ends_with(".json"):
 			var full_path = dir_path.path_join(file_name)
 			var f = FileAccess.open(full_path, FileAccess.READ)
 			if f != null:
 				var text = f.get_as_text()
+				f.close()
 				var json_parser = JSON.new()
 				if text.strip_edges() != "" and json_parser.parse(text) == OK:
 					var json = json_parser.data
 					if typeof(json) == TYPE_DICTIONARY:
-						var u_time = json.get("unix_time", 0.0)
-						matches_files.append({
+						entries.append({
 							"file_name": file_name,
-							"unix_time": u_time,
-							"full_path": full_path
+							"full_path": full_path,
+							"match_id": str(json.get("match_id", file_name.get_basename())),
+							"unix_time": float(json.get("unix_time", 0.0)),
+							"starred": bool(json.get("starred", false)),
+							"player_keys": _extract_history_player_keys(json),
+							"json": json
 						})
 		file_name = dir.get_next()
 	dir.list_dir_end()
-	
-	# Sort matches by unix_time ascending (oldest first)
-	matches_files.sort_custom(func(a, b): return a["unix_time"] < b["unix_time"])
-	
-	# If we have more than 10, delete the oldest
-	while matches_files.size() > 10:
-		var oldest = matches_files.pop_front()
-		DirAccess.remove_absolute(oldest["full_path"])
-		print("[MultiplayerManager] Removed oldest match history file: %s" % oldest["file_name"])
+	return entries
+
+
+func get_history_counts_by_player(dir_path: String = MATCH_HISTORY_DIR) -> Dictionary:
+	var counts: Dictionary = {}
+	var entries = _read_history_entries(dir_path)
+	for entry in entries:
+		var is_starred: bool = bool(entry["starred"])
+		for p_key in entry["player_keys"]:
+			if not counts.has(p_key):
+				counts[p_key] = {"total": 0, "starred": 0, "unstarred": 0}
+			counts[p_key]["total"] += 1
+			if is_starred:
+				counts[p_key]["starred"] += 1
+			else:
+				counts[p_key]["unstarred"] += 1
+	return counts
+
+
+func get_starred_match_count_for_player(player_name: String, dir_path: String = MATCH_HISTORY_DIR) -> int:
+	var clean_key := player_name.strip_edges().to_lower()
+	if clean_key.is_empty():
+		clean_key = "__global__"
+	var counts = get_history_counts_by_player(dir_path)
+	if counts.has(clean_key):
+		return int(counts[clean_key]["starred"])
+	return 0
+
+
+func set_match_starred(match_id: String, starred: bool, dir_path: String = MATCH_HISTORY_DIR) -> Dictionary:
+	if match_id.strip_edges().is_empty():
+		return {"ok": false, "error": "Invalid match ID."}
+	var file_path = dir_path.path_join(match_id + ".json")
+	if not FileAccess.file_exists(file_path):
+		return {"ok": false, "error": "Match file not found."}
+	var f = FileAccess.open(file_path, FileAccess.READ)
+	if f == null:
+		return {"ok": false, "error": "Unable to read match file."}
+	var text = f.get_as_text()
+	f.close()
+	var json_parser = JSON.new()
+	if text.strip_edges().is_empty() or json_parser.parse(text) != OK or typeof(json_parser.data) != TYPE_DICTIONARY:
+		return {"ok": false, "error": "Match data is corrupted."}
+
+	var json: Dictionary = json_parser.data
+	if bool(json.get("starred", false)) == starred:
+		return {"ok": true, "starred": starred}
+
+	if starred:
+		var player_keys: Array[String] = _extract_history_player_keys(json)
+		var counts = get_history_counts_by_player(dir_path)
+		for p_key in player_keys:
+			var cur_starred: int = int(counts.get(p_key, {}).get("starred", 0))
+			if cur_starred >= MAX_STARRED_HISTORY_PER_PLAYER:
+				var display_name := p_key
+				if p_key == "__global__":
+					display_name = "this profile"
+				else:
+					var players_list = json.get("players", [])
+					if typeof(players_list) == TYPE_ARRAY:
+						for p in players_list:
+							if typeof(p) == TYPE_DICTIONARY and str(p.get("name", "")).strip_edges().to_lower() == p_key:
+								display_name = str(p.get("name", p_key)).strip_edges()
+								break
+				return {
+					"ok": false,
+					"limit_reached": true,
+					"player": display_name,
+					"error": "Favorited limit reached (%d/%d) for %s. Unfavorite another match first." % [MAX_STARRED_HISTORY_PER_PLAYER, MAX_STARRED_HISTORY_PER_PLAYER, display_name]
+				}
+
+	json["starred"] = starred
+	var out_f = FileAccess.open(file_path, FileAccess.WRITE)
+	if out_f == null:
+		return {"ok": false, "error": "Unable to save match file."}
+	out_f.store_string(JSON.stringify(json, "\t", false))
+	out_f.close()
+
+	if match_id == current_match_id:
+		current_match_starred = starred
+
+	_enforce_history_limit(dir_path)
+	return {"ok": true, "starred": starred}
+
+
+func clear_unstarred_history(dir_path: String = MATCH_HISTORY_DIR) -> Dictionary:
+	var deleted: int = 0
+	var kept_starred: int = 0
+	var entries = _read_history_entries(dir_path)
+	for entry in entries:
+		if bool(entry["starred"]):
+			kept_starred += 1
+		else:
+			var err = DirAccess.remove_absolute(entry["full_path"])
+			if err == OK:
+				deleted += 1
+	print("[MultiplayerManager] Cleared %d unstarred match(es), kept %d starred match(es)." % [deleted, kept_starred])
+	return {"deleted": deleted, "kept_starred": kept_starred}
+
+
+func _enforce_history_limit(dir_path: String = MATCH_HISTORY_DIR) -> void:
+	var entries = _read_history_entries(dir_path)
+	if entries.is_empty():
+		return
+
+	var player_matches: Dictionary = {}
+	var keep_paths: Dictionary = {}
+
+	for entry in entries:
+		if bool(entry["starred"]):
+			keep_paths[entry["full_path"]] = true
+		for p_key in entry["player_keys"]:
+			if not player_matches.has(p_key):
+				player_matches[p_key] = []
+			player_matches[p_key].append(entry)
+
+	# For each player, keep all starred matches plus enough most-recent unstarred
+	# matches to reach MAX_HISTORY_PER_PLAYER (50) total per player.
+	for p_key in player_matches.keys():
+		var p_entries: Array = player_matches[p_key]
+		var starred_count: int = 0
+		var unstarred: Array = []
+		for entry in p_entries:
+			if bool(entry["starred"]):
+				starred_count += 1
+			else:
+				unstarred.append(entry)
+
+		var allowed_unstarred: int = maxi(0, MAX_HISTORY_PER_PLAYER - starred_count)
+		unstarred.sort_custom(func(a, b):
+			if a["unix_time"] == b["unix_time"]:
+				return str(a["file_name"]) > str(b["file_name"])
+			return a["unix_time"] > b["unix_time"]
+		)
+		for i in range(mini(allowed_unstarred, unstarred.size())):
+			keep_paths[unstarred[i]["full_path"]] = true
+
+	for entry in entries:
+		if not keep_paths.has(entry["full_path"]):
+			DirAccess.remove_absolute(entry["full_path"])
+			print("[MultiplayerManager] Removed oldest unstarred match history file: %s" % entry["file_name"])
 
 
 func _get_hole_pars() -> Dictionary:
@@ -3024,11 +3183,48 @@ func record_player_longest_putt(player_name: String, putt_ft: float, _is_lm: boo
 	if not stats[target_key].has("_records") or typeof(stats[target_key]["_records"]) != TYPE_DICTIONARY:
 		stats[target_key]["_records"] = {}
 	var cur_longest = float(stats[target_key]["_records"].get("longest_putt_ft", 0.0))
+	var updated_record := false
 	if putt_ft > cur_longest:
 		stats[target_key]["_records"]["longest_putt_ft"] = putt_ft
+		updated_record = true
+	if _update_period_best_record(stats[target_key]["_records"], "longest_putt_ft", putt_ft):
+		updated_record = true
+	if updated_record:
 		save_global_club_stats(stats)
 		if has_node("/root/CloudSync"):
 			get_node("/root/CloudSync").call("mark_profile_dirty", target_key)
+
+
+func _update_period_best_record(records_dict: Dictionary, field_name: String, val: float) -> bool:
+	if val <= 0.0:
+		return false
+	var lb_script = load("res://Utils/Cloud/leaderboard_service.gd")
+	if lb_script == null:
+		return false
+	if not records_dict.has("period_bests") or typeof(records_dict["period_bests"]) != TYPE_DICTIONARY:
+		records_dict["period_bests"] = {}
+	var period_bests: Dictionary = records_dict["period_bests"]
+	var now: int = int(Time.get_unix_time_from_system())
+	var active_keys: Array[String] = [
+		lb_script.get_period_key("daily", now),
+		lb_script.get_period_key("weekly", now),
+		lb_script.get_period_key("monthly", now)
+	]
+	# Prune expired period keys to keep save file compact
+	for existing_k in period_bests.keys().duplicate():
+		if not (str(existing_k) in active_keys):
+			period_bests.erase(existing_k)
+	var changed := false
+	for pkey in active_keys:
+		if pkey.is_empty():
+			continue
+		if not period_bests.has(pkey) or typeof(period_bests[pkey]) != TYPE_DICTIONARY:
+			period_bests[pkey] = {}
+		var cur_val: float = float(period_bests[pkey].get(field_name, 0.0))
+		if val > cur_val:
+			period_bests[pkey][field_name] = snappedf(val, 0.1)
+			changed = true
+	return changed
 
 func get_player_total_shots(player_name: String) -> int:
 	var global_stats = load_global_club_stats()
@@ -3039,10 +3235,22 @@ func get_player_total_shots(player_name: String) -> int:
 				shots_count += global_stats[player_name][clb].size()
 	return shots_count
 
+func _find_primary_player_name_in_list(registered: Array) -> String:
+	for p in registered:
+		if typeof(p) == TYPE_DICTIONARY and str(p.get("link_role", "")) == "primary":
+			var p_name = str(p.get("name", "")).strip_edges()
+			if not p_name.is_empty():
+				return p_name
+	return ""
+
 func get_default_range_profile_name() -> String:
 	var registered = get_registered_players()
 	if registered.is_empty():
 		return "Player 1"
+	
+	var primary_name := _find_primary_player_name_in_list(registered)
+	if not primary_name.is_empty():
+		return primary_name
 	
 	var best_player = ""
 	var max_hits = -1
@@ -3072,6 +3280,10 @@ func get_default_player_name() -> String:
 	var registered = get_registered_players()
 	if registered.is_empty():
 		return "Player 1"
+	
+	var primary_name := _find_primary_player_name_in_list(registered)
+	if not primary_name.is_empty():
+		return primary_name
 	
 	var best_player = ""
 	var max_history_score = -1
@@ -3184,7 +3396,14 @@ func set_player_ball_type(player_name: String, ball_type: String) -> bool:
 
 func get_player_skill_level(player_name: String) -> String:
 	var p = get_registered_player(player_name)
-	return p.get("skill_level", "mid_handicap")
+	var raw: String = str(p.get("skill_level", "mid_handicap")).to_lower().strip_edges()
+	if raw == "beginner":
+		return "high_handicap"
+	if raw == "low_handicap":
+		return "scratch"
+	if raw.is_empty():
+		return "mid_handicap"
+	return raw
 
 func get_player_email(player_name: String) -> String:
 	var p = get_registered_player(player_name)
@@ -3736,6 +3955,8 @@ func record_global_shot(player_name: String, club_name: String, raw_shot: Dictio
 			var current_longest = float(stats[target_key]["_records"].get("longest_drive", 0.0))
 			if shot_total_yds > current_longest:
 				stats[target_key]["_records"]["longest_drive"] = shot_total_yds
+			if shot_total_yds <= 450.0:
+				_update_period_best_record(stats[target_key]["_records"], "longest_drive_yds", shot_total_yds)
 	elif club_code == "Pt":
 		var was_holed = bool(entry.get("holed", raw_shot.get("holed", raw_shot.get("is_holed", false))))
 		if was_holed:
@@ -3744,6 +3965,7 @@ func record_global_shot(player_name: String, club_name: String, raw_shot: Dictio
 				var current_longest_putt = float(stats[target_key]["_records"].get("longest_putt_ft", 0.0))
 				if shot_putt_ft > current_longest_putt:
 					stats[target_key]["_records"]["longest_putt_ft"] = shot_putt_ft
+				_update_period_best_record(stats[target_key]["_records"], "longest_putt_ft", shot_putt_ft)
 
 	# Exclude outlier shots (extreme duffs or sensor glitches) from standard club averages
 	if is_shot_outlier(stats[target_key][club_code], entry, club_code):
@@ -4810,6 +5032,11 @@ func calculate_player_stats(player_name: String) -> Dictionary:
 			stats["single_player_completed"] = maxi(int(stats.get("single_player_completed", 0)), int(clc.get("single_player_completed", 0)))
 			stats["longest_drive"] = maxf(float(stats.get("longest_drive", 0.0)), float(clc.get("longest_drive_yds", clc.get("longest_drive", 0.0))))
 			stats["longest_putt_ft"] = maxf(float(stats.get("longest_putt_ft", 0.0)), float(clc.get("longest_putt_ft", 0.0)))
+			if not stats.get("avg_to_par_valid", false):
+				var clc_par_matches := int(clc.get("par_diff_matches", 0))
+				if clc_par_matches > 0:
+					stats["avg_to_par"] = float(clc.get("par_diff_sum", 0.0)) / float(clc_par_matches)
+					stats["avg_to_par_valid"] = true
 
 			var clc_courses = clc.get("best_courses", {})
 			if typeof(clc_courses) == TYPE_DICTIONARY:
@@ -4862,57 +5089,72 @@ func save_player_swing_issues(data: Dictionary) -> void:
 	if file != null:
 		file.store_string(JSON.stringify(data, "\t"))
 
-func record_player_swing_issues(player_name: String, recommendations: Array) -> void:
-	if player_name.is_empty() or recommendations.is_empty():
+func record_player_swing_issues(player_name: String, recommendations: Array, club_name: String = "") -> void:
+	if player_name.is_empty():
 		return
 	for p in players:
 		if p.get("name", "") == player_name and p.get("is_remote", false):
 			return
-	
-	var canonical_name = get_canonical_player_name(player_name)
-	var date_dict = Time.get_date_dict_from_system()
-	var current_month = "%04d-%02d" % [date_dict.year, date_dict.month]
-	
-	var all_data = load_player_swing_issues()
-	var matching_key = _find_matching_player_key_in_dict(all_data, canonical_name)
-	var target_key = matching_key if not matching_key.is_empty() else canonical_name
-	if not all_data.has(target_key):
+
+	var canonical_name: String = get_canonical_player_name(player_name)
+	var date_dict: Dictionary = Time.get_date_dict_from_system()
+	var current_month: String = "%04d-%02d" % [int(date_dict.year), int(date_dict.month)]
+
+	var all_data: Dictionary = load_player_swing_issues()
+	var matching_key: String = _find_matching_player_key_in_dict(all_data, canonical_name)
+	var target_key: String = matching_key if not matching_key.is_empty() else canonical_name
+	if not all_data.has(target_key) or typeof(all_data[target_key]) != TYPE_DICTIONARY:
 		all_data[target_key] = {
 			"all_time": {},
-			"monthly": {}
+			"monthly": {},
+			"monthly_meta": {}
 		}
-	
-	var p_data = all_data[target_key]
+
+	var p_data: Dictionary = all_data[target_key]
 	if not p_data.has("all_time") or typeof(p_data["all_time"]) != TYPE_DICTIONARY:
 		p_data["all_time"] = {}
 	if not p_data.has("monthly") or typeof(p_data["monthly"]) != TYPE_DICTIONARY:
 		p_data["monthly"] = {}
 	if not p_data["monthly"].has(current_month) or typeof(p_data["monthly"][current_month]) != TYPE_DICTIONARY:
 		p_data["monthly"][current_month] = {}
+	if not p_data.has("monthly_meta") or typeof(p_data["monthly_meta"]) != TYPE_DICTIONARY:
+		p_data["monthly_meta"] = {}
+	if not p_data["monthly_meta"].has(current_month) or typeof(p_data["monthly_meta"][current_month]) != TYPE_DICTIONARY:
+		p_data["monthly_meta"][current_month] = {"analyzed_shots": 0, "by_club": {}}
 
-	var recorded_any := false
+	var month_meta: Dictionary = p_data["monthly_meta"][current_month]
+	month_meta["analyzed_shots"] = int(month_meta.get("analyzed_shots", 0)) + 1
+	var clean_club: String = club_name.strip_edges()
+	if not clean_club.is_empty():
+		if not month_meta.has("by_club") or typeof(month_meta["by_club"]) != TYPE_DICTIONARY:
+			month_meta["by_club"] = {}
+		var by_club: Dictionary = month_meta["by_club"]
+		var club_code: String = ShotAnalyticsEngineScript.GolfSwingAnalyzer._classify_club_discrete(clean_club)
+		by_club[club_code] = int(by_club.get(club_code, 0)) + 1
+
+	var recorded_flaws: bool = false
 	for rec in recommendations:
 		if typeof(rec) != TYPE_DICTIONARY:
 			continue
-		var severity = str(rec.get("severity", ""))
+		var severity: String = str(rec.get("severity", ""))
 		# Skip LOW severity (pro-grade maintenance notes)
 		if severity == "LOW":
 			continue
-			
-		var issue = str(rec.get("issue_type", rec.get("category", "General Flaw")))
-		
-		var cur_at = int(p_data["all_time"].get(issue, 0))
+
+		var issue: String = str(rec.get("issue_type", rec.get("category", "General Flaw")))
+
+		var cur_at: int = int(p_data["all_time"].get(issue, 0))
 		p_data["all_time"][issue] = cur_at + 1
-		
-		var cur_mo = int(p_data["monthly"][current_month].get(issue, 0))
+
+		var cur_mo: int = int(p_data["monthly"][current_month].get(issue, 0))
 		p_data["monthly"][current_month][issue] = cur_mo + 1
-		p_data["updated_at"] = int(Time.get_unix_time_from_system())
-		recorded_any = true
-		
-	if recorded_any:
-		save_player_swing_issues(all_data)
-		if has_node("/root/CloudSync"):
-			get_node("/root/CloudSync").call("mark_profile_dirty", target_key)
+		recorded_flaws = true
+
+	p_data["updated_at"] = int(Time.get_unix_time_from_system())
+	save_player_swing_issues(all_data)
+	if has_node("/root/CloudSync"):
+		get_node("/root/CloudSync").call("mark_profile_dirty", target_key)
+	if recorded_flaws:
 		print("[MultiplayerManager] Recorded swing recommendations for %s (%s)" % [target_key, current_month])
 
 func get_player_swing_issues(player_name: String) -> Dictionary:
@@ -4920,7 +5162,12 @@ func get_player_swing_issues(player_name: String) -> Dictionary:
 	var matching_key = _find_matching_player_key_in_dict(all_data, player_name)
 	if not matching_key.is_empty() and all_data.has(matching_key):
 		return all_data[matching_key]
-	return { "all_time": {}, "monthly": {} }
+	return { "all_time": {}, "monthly": {}, "monthly_meta": {} }
+
+func get_player_swing_issues_meta(player_name: String) -> Dictionary:
+	var p_data: Dictionary = get_player_swing_issues(player_name)
+	var meta: Variant = p_data.get("monthly_meta", {})
+	return meta if meta is Dictionary else {}
 
 func clear_player_swing_issues(player_name: String) -> void:
 	var all_data = load_player_swing_issues()
@@ -4929,7 +5176,8 @@ func clear_player_swing_issues(player_name: String) -> void:
 	all_data[target_key] = {
 		"_cleared_at": int(Time.get_unix_time_from_system()),
 		"all_time": {},
-		"monthly": {}
+		"monthly": {},
+		"monthly_meta": {}
 	}
 	save_player_swing_issues(all_data)
 	if has_node("/root/CloudSync"):
@@ -4964,6 +5212,114 @@ func format_player_swing_issues_summary(player_name: String) -> String:
 		out += "  • %s: %d\n" % [issue_name, int(all_time[issue_name])]
 		
 	return out + "\n"
+
+
+# --- Coaching Goals & Milestone Progression ---
+
+const COACHING_GOALS_PATH = "user://player_coaching_goals.json"
+
+func load_player_coaching_goals() -> Dictionary:
+	if not FileAccess.file_exists(COACHING_GOALS_PATH):
+		return {}
+	var file = FileAccess.open(COACHING_GOALS_PATH, FileAccess.READ)
+	if file == null:
+		return {}
+	var json = JSON.new()
+	var err = json.parse(file.get_as_text())
+	if err == OK and typeof(json.data) == TYPE_DICTIONARY:
+		return json.data
+	return {}
+
+func save_player_coaching_goals(data: Dictionary) -> void:
+	var file = FileAccess.open(COACHING_GOALS_PATH, FileAccess.WRITE)
+	if file != null:
+		file.store_string(JSON.stringify(data, "\t"))
+
+func get_player_coaching_goal(player_name: String) -> Dictionary:
+	if player_name.is_empty():
+		return {}
+	var canonical_name: String = get_canonical_player_name(player_name)
+	var all_goals: Dictionary = load_player_coaching_goals()
+	var matching_key: String = _find_matching_player_key_in_dict(all_goals, canonical_name)
+	if not matching_key.is_empty() and all_goals.has(matching_key) and all_goals[matching_key] is Dictionary:
+		return all_goals[matching_key]
+	return {}
+
+func set_player_coaching_goal(player_name: String, goal: Dictionary) -> void:
+	if player_name.is_empty():
+		return
+	var canonical_name: String = get_canonical_player_name(player_name)
+	var all_goals: Dictionary = load_player_coaching_goals()
+	var matching_key: String = _find_matching_player_key_in_dict(all_goals, canonical_name)
+	var target_key: String = matching_key if not matching_key.is_empty() else canonical_name
+	var clean_goal: Dictionary = goal.duplicate(true)
+	if not clean_goal.has("active_milestone"):
+		clean_goal["active_milestone"] = 1
+	if not clean_goal.has("total_reps"):
+		clean_goal["total_reps"] = 0
+	if not clean_goal.has("passed_reps"):
+		clean_goal["passed_reps"] = 0
+	if not clean_goal.has("streak"):
+		clean_goal["streak"] = 0
+	if not clean_goal.has("block_results") or not (clean_goal["block_results"] is Array):
+		clean_goal["block_results"] = []
+	clean_goal["updated_at"] = int(Time.get_unix_time_from_system())
+	all_goals[target_key] = clean_goal
+	save_player_coaching_goals(all_goals)
+	if has_node("/root/CloudSync"):
+		get_node("/root/CloudSync").call("mark_profile_dirty", target_key)
+
+func record_coaching_goal_shot(player_name: String, shot_data: Dictionary) -> Dictionary:
+	if player_name.is_empty() or shot_data.is_empty():
+		return {}
+	var goal: Dictionary = get_player_coaching_goal(player_name)
+	if goal.is_empty():
+		return {}
+
+	var club_name: String = str(shot_data.get("Club", shot_data.get("club", goal.get("club_key", "Driver"))))
+	var skill_level: String = get_player_skill_level(player_name)
+	var is_lefty: bool = get_player_handedness(player_name) == 1
+	var milestones: Array = goal.get("milestones", []) if goal.get("milestones", null) is Array else []
+	var active_idx: int = clampi(int(goal.get("active_milestone", 1)) - 1, 0, maxi(0, milestones.size() - 1))
+	var target_cfg: Dictionary = {
+		"metric_key": str(goal.get("metric_key", "absOffline")),
+		"direction": str(goal.get("direction", "lower")),
+		"unit": str(goal.get("unit", "")),
+		"target_val": float(goal.get("target_value", 12.0))
+	}
+	if active_idx < milestones.size() and milestones[active_idx] is Dictionary:
+		target_cfg["target_val"] = float((milestones[active_idx] as Dictionary).get("target_val", target_cfg["target_val"]))
+
+	var eval_res: Dictionary = ShotAnalyticsEngineScript.evaluate_drill_shot("active_focus", shot_data, club_name, skill_level, is_lefty, target_cfg)
+	var passed: bool = bool(eval_res.get("passed", false))
+	goal["total_reps"] = int(goal.get("total_reps", 0)) + 1
+	if passed:
+		goal["passed_reps"] = int(goal.get("passed_reps", 0)) + 1
+		goal["streak"] = int(goal.get("streak", 0)) + 1
+	else:
+		goal["streak"] = 0
+
+	var block: Array = goal.get("block_results", []) if goal.get("block_results", null) is Array else []
+	block.append(passed)
+	if block.size() > 10:
+		block = block.slice(block.size() - 10, block.size())
+	goal["block_results"] = block
+
+	if block.size() >= 10:
+		var pass_cnt: int = 0
+		for b in block:
+			if bool(b):
+				pass_cnt += 1
+		var cur_step: int = int(goal.get("active_milestone", 1))
+		var req: int = 8 if cur_step >= 3 else 7
+		if pass_cnt >= req and cur_step < maxi(1, milestones.size()):
+			goal["active_milestone"] = cur_step + 1
+			goal["block_results"] = []
+			eval_res["milestone_advanced"] = true
+
+	set_player_coaching_goal(player_name, goal)
+	eval_res["goal"] = goal
+	return eval_res
 
 
 static func _vec3_from_array(val: Variant) -> Vector3:

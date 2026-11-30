@@ -57,6 +57,11 @@ signal set_session(user: String, dir: String)
 func _ready() -> void:
 	EventBus.connect("club_selected", Callable(self, "_on_event_bus_club_selected"))
 
+	var mp_mgr = get_node_or_null("/root/MultiplayerManager")
+	var default_user := ""
+	if mp_mgr != null and mp_mgr.has_method("get_default_range_profile_name"):
+		default_user = str(mp_mgr.get_default_range_profile_name()).strip_edges()
+
 	if FileAccess.file_exists(session_save_file):
 		var save_file := FileAccess.open(session_save_file, FileAccess.READ)
 		var json_object = JSON.new()
@@ -64,11 +69,13 @@ func _ready() -> void:
 		if error == OK:
 			var save_data = json_object.data
 			session_id = save_data["SessionID"]
-			username = save_data["Username"]
+			username = default_user if not default_user.is_empty() else save_data["Username"]
 			folder_path = save_data["SessionPath"]
 			emit_signal("set_session", username, folder_path)
 
 	else: # Create the save file
+		if not default_user.is_empty():
+			username = default_user
 		var save_file = FileAccess.open(session_save_file, FileAccess.WRITE)
 		var default_save_data := {"SessionID": session_id, "SessionPath": folder_path, "Username": username}
 		save_file.store_string(JSON.stringify(default_save_data))
