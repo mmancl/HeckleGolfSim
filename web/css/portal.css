@@ -47,6 +47,52 @@
   margin-bottom: 2rem;
 }
 
+/* ─── Leaderboard Timeframe Selector ─── */
+.lb-timeframe-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+.lb-timeframe-pills {
+  display: inline-flex;
+  background: var(--card);
+  border: 1px solid var(--card-border);
+  border-radius: 12px;
+  padding: 4px;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.lb-timeframe-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--muted);
+  padding: 0.45rem 1.05rem;
+  border-radius: 8px;
+  font-size: 0.86rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  white-space: nowrap;
+}
+.lb-timeframe-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.05);
+}
+.lb-timeframe-btn.active {
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--blue);
+  border-color: rgba(56, 189, 248, 0.55);
+  box-shadow: 0 2px 10px rgba(56, 189, 248, 0.18);
+}
+.lb-period-hint {
+  font-size: 0.82rem;
+  color: var(--muted);
+  font-weight: 500;
+}
+
 /* ─── Leaderboard Category Tabs ─── */
 .lb-tabs-wrapper {
   overflow-x: auto;

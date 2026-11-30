@@ -856,6 +856,20 @@ func _connect_settings() -> void:
 		GlobalSettings.range_settings.green_speed.setting_changed.connect(_on_green_speed_changed)
 	if GlobalSettings.range_settings.settings.has("ball_visual_scale") and not GlobalSettings.range_settings.ball_visual_scale.setting_changed.is_connected(_on_ball_visual_scale_changed):
 		GlobalSettings.range_settings.ball_visual_scale.setting_changed.connect(_on_ball_visual_scale_changed)
+	for phys_key in [
+		"physics_air_resistance",
+		"physics_lift_scale",
+		"physics_fairway_resistance",
+		"physics_rough_resistance",
+		"physics_green_resistance",
+		"physics_bunker_resistance",
+		"physics_spinback_scale",
+		"physics_slope_scale",
+	]:
+		if GlobalSettings.range_settings.settings.has(phys_key):
+			var phys_setting: Setting = GlobalSettings.range_settings.settings[phys_key]
+			if not phys_setting.setting_changed.is_connected(_on_physics_tuning_changed):
+				phys_setting.setting_changed.connect(_on_physics_tuning_changed)
 	
 	if is_inside_tree() and has_node("/root/EventBus"):
 		var eb = get_node("/root/EventBus")
@@ -927,6 +941,9 @@ func _update_tee_elevation() -> void:
 func _create_physics_params():
 	if params != null:
 		return
+	var eff_drag := _get_effective_drag_scale()
+	var eff_lift := _get_effective_lift_scale()
+	var eff_slope := _get_effective_slope_force_scale()
 	if _physics_params_factory != null:
 		var created_params = _call_openfairway_method(
 			_physics_params_factory,
@@ -935,8 +952,8 @@ func _create_physics_params():
 			[
 				_air_density,
 				_air_viscosity,
-				_drag_scale,
-				_lift_scale,
+				eff_drag,
+				eff_lift,
 				surface_type,
 				floor_normal,
 				rollout_impact_spin_rpm,
@@ -955,8 +972,8 @@ func _create_physics_params():
 				[
 					_air_density,
 					_air_viscosity,
-					_drag_scale,
-					_lift_scale,
+					eff_drag,
+					eff_lift,
 					surface_type,
 					floor_normal,
 					rollout_impact_spin_rpm,
@@ -967,7 +984,7 @@ func _create_physics_params():
 			)
 		if created_params != null:
 			params = created_params
-			_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+			_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", eff_slope)
 			_apply_surface_params()
 			return
 
@@ -976,20 +993,58 @@ func _create_physics_params():
 		return
 	_set_openfairway_property(_params, &"air_density", &"AirDensity", _air_density)
 	_set_openfairway_property(_params, &"air_viscosity", &"AirViscosity", _air_viscosity)
-	_set_openfairway_property(_params, &"drag_scale", &"DragScale", _drag_scale)
-	_set_openfairway_property(_params, &"lift_scale", &"LiftScale", _lift_scale)
+	_set_openfairway_property(_params, &"drag_scale", &"DragScale", eff_drag)
+	_set_openfairway_property(_params, &"lift_scale", &"LiftScale", eff_lift)
 	_set_openfairway_property(_params, &"kinetic_friction", &"KineticFriction", _kinetic_friction)
 	_set_openfairway_property(_params, &"rolling_friction", &"RollingFriction", _rolling_friction)
 	_set_openfairway_property(_params, &"grass_viscosity", &"GrassViscosity", _grass_viscosity)
 	_set_openfairway_property(_params, &"critical_angle", &"CriticalAngle", _critical_angle)
 	_set_openfairway_property(_params, &"floor_normal", &"FloorNormal", floor_normal)
 	_set_openfairway_property(_params, &"rollout_impact_spin", &"RolloutImpactSpin", rollout_impact_spin_rpm)
-	_set_openfairway_property(_params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+	_set_openfairway_property(_params, &"slope_force_scale", &"SlopeForceScale", eff_slope)
 	_set_openfairway_property(_params, &"initial_launch_angle_deg", &"InitialLaunchAngleDeg", 0.0)
 	_set_openfairway_property(_params, &"is_putt", &"IsPutt", false)
 	_set_openfairway_property(_params, &"lateral_curve_scale", &"LateralCurveScale", 1.0)
 	
 	params = _params
+
+
+func _get_physics_setting(key: String, default_val: float = 1.0) -> float:
+	if GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has(key):
+		return float(GlobalSettings.range_settings.settings[key].value)
+	return default_val
+
+
+func _get_effective_drag_scale() -> float:
+	return _drag_scale * _get_physics_setting("physics_air_resistance", 1.0)
+
+
+func _get_effective_lift_scale() -> float:
+	return _lift_scale * _get_physics_setting("physics_lift_scale", 1.0)
+
+
+func _get_effective_slope_force_scale() -> float:
+	return slope_force_scale * _get_physics_setting("physics_slope_scale", 1.0)
+
+
+func _get_surface_resistance_multiplier() -> float:
+	if is_in_sand or surface_type == PhysicsEnums.SurfaceType.BUNKER:
+		return _get_physics_setting("physics_bunker_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.GREEN:
+		return _get_physics_setting("physics_green_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.ROUGH:
+		return _get_physics_setting("physics_rough_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.FAIRWAY or surface_type == PhysicsEnums.SurfaceType.FAIRWAY_SOFT or surface_type == PhysicsEnums.SurfaceType.FIRM:
+		return _get_physics_setting("physics_fairway_resistance", 1.0)
+	return 1.0
+
+
+func _on_physics_tuning_changed(_value) -> void:
+	_apply_surface_params()
+	if params != null:
+		_set_openfairway_property(params, &"drag_scale", &"DragScale", _get_effective_drag_scale())
+		_set_openfairway_property(params, &"lift_scale", &"LiftScale", _get_effective_lift_scale())
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 
 func _on_environment_changed(_value) -> void:
 	_update_environment()
@@ -1099,10 +1154,11 @@ func _apply_surface_params() -> void:
 	
 	# Default friction scale is 1.0 (baseline calibrated to Stimp 10 physics)
 	var default_friction_scale := 1.0
+	var surface_res_mult := _get_surface_resistance_multiplier()
 	
-	_kinetic_friction *= kinetic_speed_mult * default_friction_scale
-	_rolling_friction *= speed_mult * default_friction_scale
-	_grass_viscosity = float(surface_params.get("nu_g", 0.0010)) * _grass_mult
+	_kinetic_friction *= kinetic_speed_mult * default_friction_scale * surface_res_mult
+	_rolling_friction *= speed_mult * default_friction_scale * surface_res_mult
+	_grass_viscosity = float(surface_params.get("nu_g", 0.0010)) * _grass_mult * surface_res_mult
 
 	# In rain, shot rollout is reduced by 60% (2.5x friction multiplier)
 	if RainPhysics.is_rain_active():
@@ -1110,7 +1166,7 @@ func _apply_surface_params() -> void:
 		_rolling_friction *= RainPhysics.RAIN_FRICTION_MULTIPLIER
 		_grass_viscosity *= RainPhysics.RAIN_FRICTION_MULTIPLIER
 	_critical_angle = float(surface_params.get("theta_c", 0.25)) * _critical_mult
-	_spinback_response_scale = float(surface_params.get("spinback_response_scale", 0.69)) * _ball_type_spinback_mult
+	_spinback_response_scale = float(surface_params.get("spinback_response_scale", 0.69)) * _ball_type_spinback_mult * _get_physics_setting("physics_spinback_scale", 1.0)
 	_spinback_theta_boost_max = float(surface_params.get("spinback_theta_boost_max", 0.0))
 	_spinback_spin_start_rpm = float(surface_params.get("spinback_spin_start_rpm", 0.0))
 	_spinback_spin_end_rpm = float(surface_params.get("spinback_spin_end_rpm", 0.0))
@@ -1475,7 +1531,7 @@ func _physics_process(delta: float) -> void:
 		_set_openfairway_property(params, &"grass_viscosity", &"GrassViscosity", _grass_viscosity)
 		_set_openfairway_property(params, &"critical_angle", &"CriticalAngle", _critical_angle)
 		_set_openfairway_property(params, &"surface_type", &"SurfaceType", surface_type)
-		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 		_set_openfairway_property(params, &"is_in_sand", &"IsInSand", is_in_sand or surface_type == PhysicsEnums.SurfaceType.BUNKER)
 		_set_openfairway_property(params, &"is_putt", &"IsPutt", is_putt)
 		_set_openfairway_property(params, &"spinback_response_scale", &"SpinbackResponseScale", _spinback_response_scale)
@@ -1516,7 +1572,7 @@ func _physics_process(delta: float) -> void:
 					var v_rel := v_ball - effective_wind
 					var v_ball_len := v_ball.length()
 					var v_rel_len := v_rel.length()
-					var cd := 0.28
+					var cd := 0.28 * _get_physics_setting("physics_air_resistance", 1.0)
 					var rho := 1.204
 					if params != null:
 						rho = float(_get_openfairway_property(params, &"air_density", &"AirDensity", 1.204))
@@ -1535,9 +1591,11 @@ func _physics_process(delta: float) -> void:
 
 		if _is_in_tree_canopy:
 			_canopy_time += delta
-			var damping_factor := lerpf(FOLIAGE_DAMPING_BASE, FOLIAGE_DAMPING_MAX, clampf(_canopy_time / FOLIAGE_RAMP_DURATION, 0.0, 1.0))
-			velocity *= (1.0 - damping_factor * delta)
-			omega *= (1.0 - damping_factor * delta)
+			var foliage_scale := _get_physics_setting("physics_foliage_damping", 1.0)
+			var damping_factor := lerpf(FOLIAGE_DAMPING_BASE, FOLIAGE_DAMPING_MAX, clampf(_canopy_time / FOLIAGE_RAMP_DURATION, 0.0, 1.0)) * foliage_scale
+			var damp_mult := clampf(1.0 - damping_factor * delta, 0.0, 1.0)
+			velocity *= damp_mult
+			omega *= damp_mult
 			
 			if _leaves_player and not _leaves_player.playing and not _skipping_flight:
 				_leaves_player.play()
@@ -1850,10 +1908,12 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 						velocity = (normal * b_norm * RainPhysics.RAIN_BOUNCE_RETENTION) + (b_tang * RainPhysics.RAIN_BOUNCE_RETENTION)
 
 					# Ball type bounce retention (Soft dampens bounce/rollout, Distance livens bounce/rollout)
-					if not is_putt and absf(_ball_type_bounce_retention - 1.0) > 0.0001:
+					var user_bounce_scale := _get_physics_setting("physics_bounce_scale", 1.0)
+					var combined_bounce_retention := _ball_type_bounce_retention * user_bounce_scale
+					if not is_putt and absf(combined_bounce_retention - 1.0) > 0.0001:
 						var bt_norm := velocity.dot(normal)
 						var bt_tang := velocity - (normal * bt_norm)
-						velocity = (normal * bt_norm * _ball_type_bounce_retention) + (bt_tang * _ball_type_bounce_retention)
+						velocity = (normal * bt_norm * combined_bounce_retention) + (bt_tang * combined_bounce_retention)
 
 				print("  Velocity after bounce: ", velocity, " (%.2f m/s)" % velocity.length())
 				var normal_velocity := velocity.dot(normal)
@@ -2899,19 +2959,22 @@ func hit_from_data(data: Dictionary) -> void:
 		lateral_curve_scale = float(GlobalSettings.range_settings.shot_curve_sensitivity.value)
 
 	if params != null:
+		var eff_drag := _get_effective_drag_scale()
+		var eff_lift := _get_effective_lift_scale()
 		if _physics_params_factory != null:
 			_call_openfairway_method(
 				_physics_params_factory,
 				&"configure_shot",
 				&"ConfigureShot",
-				[params, _air_density, _air_viscosity, _drag_scale, _lift_scale, vla_deg, speed_mph, total_spin, is_putt, lateral_curve_scale]
+				[params, _air_density, _air_viscosity, eff_drag, eff_lift, vla_deg, speed_mph, total_spin, is_putt, lateral_curve_scale]
 			)
 		else:
-			_set_openfairway_property(params, &"drag_scale", &"DragScale", _drag_scale)
-			_set_openfairway_property(params, &"lift_scale", &"LiftScale", _lift_scale)
+			_set_openfairway_property(params, &"drag_scale", &"DragScale", eff_drag)
+			_set_openfairway_property(params, &"lift_scale", &"LiftScale", eff_lift)
 			_set_openfairway_property(params, &"initial_launch_angle_deg", &"InitialLaunchAngleDeg", vla_deg)
 			_set_openfairway_property(params, &"is_putt", &"IsPutt", is_putt)
 			_set_openfairway_property(params, &"lateral_curve_scale", &"LateralCurveScale", lateral_curve_scale)
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 
 	shot_start_pos = position
 	shot_start_pos_global = global_position

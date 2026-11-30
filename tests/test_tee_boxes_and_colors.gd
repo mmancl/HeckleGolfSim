@@ -18,6 +18,7 @@ func _process(_delta: float) -> bool:
 	var csharp_tester = csharp_script.new()
 	assert(csharp_tester != null, "TestTeeBoxParsing must instantiate")
 	root.add_child(csharp_tester)
+	assert(csharp_tester.get("Passed") == true, "TestTeeBoxParsing C# assertions must all pass")
 	print("  PASS: C# OsmMapLoader tests executed successfully.")
 
 	var cart_path_tester_script = load("res://tests/TestCartPathBounce.cs")

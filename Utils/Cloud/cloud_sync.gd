@@ -858,7 +858,7 @@ func _sync_single_profile_impl(player_name: String, cloud_uid: String, is_manual
 		var leaderboard_opt_in = true
 		if auth != null and "leaderboard_opt_in" in auth:
 			leaderboard_opt_in = bool(auth.get("leaderboard_opt_in"))
-		await _sync_public_leaderboard_profile(client, cloud_uid, final_display_name, reg_p.get("avatar", ""), merged.get("records", {}), leaderboard_opt_in, eff_lifetime, merged.get("achievements", {}))
+		await _sync_public_leaderboard_profile(client, cloud_uid, final_display_name, reg_p.get("avatar", ""), merged.get("records", {}), leaderboard_opt_in, eff_lifetime, merged.get("achievements", {}), player_name, merged.get("clubs", {}))
 
 		# Update registry with new rev and cached lifetime stats
 		if mp != null and mp.has_method("get_registered_players"):
@@ -883,7 +883,8 @@ func _sync_single_profile_impl(player_name: String, cloud_uid: String, is_manual
 		var leaderboard_opt_in = true
 		if auth != null and "leaderboard_opt_in" in auth:
 			leaderboard_opt_in = bool(auth.get("leaderboard_opt_in"))
-		await _sync_public_leaderboard_profile(client, cloud_uid, final_display_name, reg_p.get("avatar", ""), cloud_prof.get("records", {}), leaderboard_opt_in, cloud_prof.get("lifetime", {}), local_ach)
+		var local_stats_for_lb = _gather_local_stats_dict(player_name, reg_p)
+		await _sync_public_leaderboard_profile(client, cloud_uid, final_display_name, reg_p.get("avatar", ""), cloud_prof.get("records", local_stats_for_lb.get("records", {})), leaderboard_opt_in, cloud_prof.get("lifetime", {}), local_ach, player_name, local_stats_for_lb.get("clubs", {}))
 
 	# 2. Upload pending matches for this cloud_uid
 	await _upload_pending_matches_for_uid(client, cloud_uid)
@@ -1289,11 +1290,25 @@ func _upload_pending_matches_for_uid(client: FirestoreClient, cloud_uid: String)
 
 # ── REDUNDANT LEADERBOARD WRITE SKIP ─────────────────────────────────────
 
-func _sync_public_leaderboard_profile(client: FirestoreClient, cloud_uid: String, player_name: String, avatar: String, records: Dictionary, opt_in: bool = true, lifetime: Dictionary = {}, achievements: Dictionary = {}) -> void:
+func _sync_public_leaderboard_profile(client: FirestoreClient, cloud_uid: String, player_name: String, avatar: String, records: Dictionary, opt_in: bool = true, lifetime: Dictionary = {}, achievements: Dictionary = {}, local_player_name: String = "", clubs: Dictionary = {}) -> void:
+	var lb_service_script = load("res://Utils/Cloud/leaderboard_service.gd")
+	var now: int = int(Time.get_unix_time_from_system())
+
 	if not opt_in:
+		var removed_any := false
 		if last_pushed_leaderboard.has(cloud_uid):
 			await client.delete_doc("public_profiles/" + cloud_uid)
 			last_pushed_leaderboard.erase(cloud_uid)
+			removed_any = true
+		if lb_service_script != null:
+			for tf_id in ["daily", "weekly", "monthly"]:
+				var pkey: String = lb_service_script.get_period_key(tf_id, now)
+				var cache_k := "%s::%s" % [cloud_uid, pkey]
+				if last_pushed_leaderboard.has(cache_k):
+					await client.delete_doc("leaderboard_periods/%s/entries/%s" % [pkey, cloud_uid])
+					last_pushed_leaderboard.erase(cache_k)
+					removed_any = true
+		if removed_any:
 			_save_sync_state()
 		return
 
@@ -1338,17 +1353,183 @@ func _sync_public_leaderboard_profile(client: FirestoreClient, cloud_uid: String
 				changed = true
 				break
 
-	if not changed:
-		print("[CloudSync] Leaderboard projection unchanged for %s; skipping public_profiles write." % cloud_uid)
-		return
-
-	current_projection["updated_at"] = int(Time.get_unix_time_from_system())
-	var res = await client.set_doc("public_profiles/" + cloud_uid, current_projection)
-	if res.get("ok", false):
-		last_pushed_leaderboard[cloud_uid] = current_projection
-		_save_sync_state()
+	if changed:
+		current_projection["updated_at"] = now
+		var res = await client.set_doc("public_profiles/" + cloud_uid, current_projection)
+		if res.get("ok", false):
+			last_pushed_leaderboard[cloud_uid] = current_projection
+			_save_sync_state()
+		else:
+			print("[CloudSync] Failed to update public leaderboard for %s: %s (status: %s)" % [cloud_uid, res.get("error"), res.get("status")])
 	else:
-		print("[CloudSync] Failed to update public leaderboard for %s: %s (status: %s)" % [cloud_uid, res.get("error"), res.get("status")])
+		print("[CloudSync] Leaderboard projection unchanged for %s; skipping public_profiles write." % cloud_uid)
+
+	# Sync Daily / Weekly / Monthly leaderboard period projections
+	if lb_service_script != null:
+		await _sync_period_leaderboard_profiles(client, lb_service_script, cloud_uid, player_name, avatar, local_player_name, clubs, records, achievements, now)
+
+
+func _sync_period_leaderboard_profiles(client: FirestoreClient, lb_service_script, cloud_uid: String, display_name: String, avatar: String, local_player_name: String, clubs: Dictionary, records: Dictionary, achievements: Dictionary, now: int) -> void:
+	var lookup_name: String = local_player_name if not local_player_name.is_empty() else display_name
+	var month_start: int = lb_service_script.get_period_start_unix("monthly", now)
+	var week_start: int = lb_service_script.get_period_start_unix("weekly", now)
+	var earliest_start: int = mini(month_start, week_start)
+	var recent_matches: Array = _collect_recent_matches_for_player(lookup_name, cloud_uid, earliest_start)
+
+	var state_dirty := false
+	for tf_id in ["daily", "weekly", "monthly"]:
+		var pkey: String = lb_service_script.get_period_key(tf_id, now)
+		if pkey.is_empty():
+			continue
+
+		var pstats: Dictionary = lb_service_script.compute_period_stats(tf_id, recent_matches, clubs, records, achievements, now)
+		if not pstats.get("has_activity", false):
+			continue
+
+		var proj: Dictionary = {
+			"schema_version": 1,
+			"uid": cloud_uid,
+			"period_key": pkey,
+			"period_type": tf_id,
+			"display_name": display_name,
+			"avatar": avatar,
+			"longest_drive_yds": float(pstats.get("longest_drive_yds", 0.0)),
+			"longest_putt_ft": float(pstats.get("longest_putt_ft", 0.0)),
+			"achievements_count": int(pstats.get("achievements_count", 0)),
+			"matches_played": int(pstats.get("matches_played", 0)),
+			"wins": int(pstats.get("wins", 0))
+		}
+		if pstats.has("best_gross_18"):
+			proj["best_gross_18"] = int(pstats["best_gross_18"])
+			proj["best_to_par_18"] = int(pstats["best_to_par_18"])
+		if pstats.has("best_gross_9"):
+			proj["best_gross_9"] = int(pstats["best_gross_9"])
+			proj["best_to_par_9"] = int(pstats["best_to_par_9"])
+
+		var cache_k := "%s::%s" % [cloud_uid, pkey]
+		var last_p = last_pushed_leaderboard.get(cache_k, {})
+		var p_changed := false
+		if last_p.is_empty():
+			p_changed = true
+		else:
+			for k in proj.keys():
+				if proj.get(k) != last_p.get(k):
+					p_changed = true
+					break
+
+		if not p_changed:
+			continue
+
+		proj["updated_at"] = now
+		var doc_path := "leaderboard_periods/%s/entries/%s" % [pkey, cloud_uid]
+		var res = await client.set_doc(doc_path, proj)
+		if res.get("ok", false):
+			last_pushed_leaderboard[cache_k] = proj
+			state_dirty = true
+		else:
+			print("[CloudSync] Failed to update %s leaderboard for %s: %s (status: %s)" % [pkey, cloud_uid, res.get("error"), res.get("status")])
+
+	if state_dirty:
+		_save_sync_state()
+
+
+func _collect_recent_matches_for_player(player_name: String, cloud_uid: String, min_unix_time: int) -> Array:
+	var results: Array = []
+	var seen_ids: Dictionary = {}
+	var clean_target := player_name.strip_edges().to_lower()
+
+	# 1. Include queued pending matches for this cloud_uid
+	for pm in pending_matches:
+		if not (pm is Dictionary):
+			continue
+		if str(pm.get("cloud_uid", "")) != cloud_uid:
+			continue
+		var pt: int = int(pm.get("played_at", pm.get("unix_time", 0)))
+		if pt < min_unix_time:
+			continue
+		var mid := str(pm.get("match_id", ""))
+		if not mid.is_empty():
+			seen_ids[mid] = true
+		results.append(pm)
+
+	# 2. Scan local match_history JSON files newer than min_unix_time
+	var hist_dir := "user://match_history"
+	if not DirAccess.dir_exists_absolute(hist_dir):
+		return results
+	var dir := DirAccess.open(hist_dir)
+	if dir == null:
+		return results
+
+	dir.list_dir_begin()
+	var fname := dir.get_next()
+	while not fname.is_empty():
+		if not dir.current_is_dir() and fname.ends_with(".json"):
+			var fpath := hist_dir + "/" + fname
+			var f := FileAccess.open(fpath, FileAccess.READ)
+			if f != null:
+				var raw_text := f.get_as_text().strip_edges()
+				f.close()
+				if not raw_text.is_empty():
+					var parsed = JSON.parse_string(raw_text)
+					if parsed is Dictionary:
+						var is_practice: bool = bool(parsed.get("practice_mode_active", false))
+						var played_time: int = int(parsed.get("unix_time", parsed.get("timestamp", 0)))
+						if not is_practice and played_time >= min_unix_time:
+							var mid := str(parsed.get("match_id", fname.get_basename()))
+							if not seen_ids.has(mid):
+								var m_players = parsed.get("players", [])
+								if m_players is Array:
+									var is_finished: bool = bool(parsed.get("is_finished", false))
+									var game_mode: String = str(parsed.get("game_mode", "Standard"))
+									var hole_ids = parsed.get("hole_ids", [])
+									var hole_pars = parsed.get("hole_pars", {})
+									var holes_count: int = hole_ids.size() if (hole_ids is Array and hole_ids.size() > 0) else int(parsed.get("holes_count", 18))
+									var total_par := 0
+									if hole_pars is Dictionary:
+										for hid in hole_pars:
+											total_par += int(hole_pars[hid])
+									if total_par <= 0:
+										total_par = holes_count * 4
+									var winner_name := str(parsed.get("winner", "")).strip_edges().to_lower()
+									var is_single_player: bool = (m_players.size() <= 1)
+
+									for p in m_players:
+										if not (p is Dictionary):
+											continue
+										var p_name := str(p.get("name", "")).strip_edges().to_lower()
+										if p_name != clean_target:
+											continue
+										var raw_strokes := 0
+										var hole_scores = p.get("hole_scores", {})
+										if hole_scores is Dictionary:
+											for hid in hole_scores:
+												raw_strokes += int(hole_scores[hid])
+										if raw_strokes <= 0:
+											raw_strokes = int(p.get("total_score", p.get("strokes", 0)))
+										var m_dr := float(p.get("longest_drive_yds", p.get("longest_drive", 0.0)))
+										var m_pt := float(p.get("longest_putt_ft", 0.0))
+										if raw_strokes <= 0 and m_dr <= 0.0 and m_pt <= 0.0:
+											continue
+										var is_winner: bool = is_finished and (not is_single_player) and (not winner_name.is_empty()) and (winner_name == p_name)
+										seen_ids[mid] = true
+										results.append({
+											"match_id": mid,
+											"played_at": played_time,
+											"holes_count": holes_count,
+											"strokes": raw_strokes,
+											"par": total_par,
+											"to_par": raw_strokes - total_par,
+											"is_finished": is_finished,
+											"is_winner": is_winner,
+											"game_mode": game_mode,
+											"mulligans_used": int(p.get("mulligans_used", 0)),
+											"longest_drive_yds": m_dr,
+											"longest_putt_ft": m_pt
+										})
+										break
+		fname = dir.get_next()
+	dir.list_dir_end()
+	return results
 
 
 func _handle_linked_revocation(player_name: String, cloud_uid: String, mp: Node) -> Dictionary:

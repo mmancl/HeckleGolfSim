@@ -26,6 +26,7 @@ import {
   writeBatch
 } from "./firebase-init.js";
 import { checkBudgetStatus, handleWriteError } from "./budget.js";
+import { getPeriodKey, getPeriodStartUnix } from "./leaderboards.js";
 import {
   normalizeShot,
   aggregateAllClubsShots,
@@ -1095,11 +1096,20 @@ function drawShotAnalysisCharts(session) {
 export async function ensurePublicProfileSynced(user, profile) {
   if (!user || !profile) return;
   try {
+    const nowSec = Math.floor(Date.now() / 1000);
     const optIn = profile?.privacy?.leaderboard_opt_in !== false;
     if (!optIn) {
       try {
         await deleteDoc(doc(db, "public_profiles", user.uid));
       } catch {}
+      for (const tfId of ["daily", "weekly", "monthly"]) {
+        const pkey = getPeriodKey(tfId, nowSec);
+        if (pkey) {
+          try {
+            await deleteDoc(doc(db, "leaderboard_periods", pkey, "entries", user.uid));
+          } catch {}
+        }
+      }
       return;
     }
 
@@ -1132,7 +1142,7 @@ export async function ensurePublicProfileSynced(user, profile) {
       achievements_count: Math.min(Math.max(0, isNaN(achCount) ? 0 : achCount), 100),
       matches_played: Math.min(Math.max(0, isNaN(matchesPl) ? 0 : matchesPl), 100000),
       wins: Math.min(Math.max(0, isNaN(wins) ? 0 : wins), 100000),
-      updated_at: Math.floor(Date.now() / 1000)
+      updated_at: nowSec
     };
 
     const bg18 = Number(lt.best_gross_18 ?? rec.best_gross_18);
@@ -1152,14 +1162,117 @@ export async function ensurePublicProfileSynced(user, profile) {
     // Write directly without merge: true to purge any legacy invalid fields
     await setDoc(doc(db, "public_profiles", user.uid), pubData);
 
-    // Clear stale cached leaderboard entries
-    sessionStorage.removeItem("hgs_lb_longest_drive");
-    sessionStorage.removeItem("hgs_lb_longest_putt");
-    sessionStorage.removeItem("hgs_lb_lowest_score_18");
-    sessionStorage.removeItem("hgs_lb_lowest_score_9");
-    sessionStorage.removeItem("hgs_lb_most_wins");
-    sessionStorage.removeItem("hgs_lb_most_matches");
-    sessionStorage.removeItem("hgs_lb_achievements");
+    // Sync Daily / Weekly / Monthly leaderboard period projections from recent matches & achievements
+    try {
+      const earliestStart = Math.min(
+        getPeriodStartUnix("monthly", nowSec),
+        getPeriodStartUnix("weekly", nowSec)
+      );
+      const matchesQ = query(
+        collection(db, "profiles", user.uid, "matches"),
+        where("played_at", ">=", earliestStart)
+      );
+      const matchesSnap = await getDocs(matchesQ);
+      const recentMatches = matchesSnap.docs.map((d) => d.data());
+
+      for (const tfId of ["daily", "weekly", "monthly"]) {
+        const pkey = getPeriodKey(tfId, nowSec);
+        const pStart = getPeriodStartUnix(tfId, nowSec);
+        if (!pkey) continue;
+
+        let pDr = 0;
+        let pPt = 0;
+        let pGames = 0;
+        let pWins = 0;
+        let best18 = null;
+        let best9 = null;
+
+        for (const m of recentMatches) {
+          const playedAt = Number(m.played_at ?? m.unix_time ?? 0);
+          if (playedAt < pStart) continue;
+          const mDr = Math.min(Math.max(0, Number(m.longest_drive_yds ?? 0)), 450.0);
+          if (mDr > pDr) pDr = mDr;
+          const mPt = Math.min(Math.max(0, Number(m.longest_putt_ft ?? 0)), 180.0);
+          if (mPt > pPt) pPt = mPt;
+
+          if (m.is_finished !== false) {
+            pGames += 1;
+            if (m.is_winner === true) pWins += 1;
+            const holes = Number(m.holes_count ?? 0);
+            const mode = String(m.game_mode ?? "Standard");
+            const mulligans = Number(m.mulligans_used ?? 0);
+            const strokes = Math.round(Number(m.strokes ?? 0));
+            const toPar = Math.round(Number(m.to_par ?? 0));
+            if (mode === "Standard" && mulligans === 0) {
+              if (holes === 18 && strokes >= 18 && strokes <= 250 && toPar >= -36 && toPar <= 180) {
+                if (!best18 || toPar < best18.toPar || (toPar === best18.toPar && strokes < best18.gross)) {
+                  best18 = { toPar, gross: strokes };
+                }
+              } else if (holes === 9 && strokes >= 9 && strokes <= 130 && toPar >= -18 && toPar <= 90) {
+                if (!best9 || toPar < best9.toPar || (toPar === best9.toPar && strokes < best9.gross)) {
+                  best9 = { toPar, gross: strokes };
+                }
+              }
+            }
+          }
+        }
+
+        const pb = rec.period_bests?.[pkey];
+        if (pb && typeof pb === "object") {
+          const pbDr = Math.min(Math.max(0, Number(pb.longest_drive_yds ?? 0)), 450.0);
+          if (pbDr > pDr) pDr = pbDr;
+          const pbPt = Math.min(Math.max(0, Number(pb.longest_putt_ft ?? 0)), 180.0);
+          if (pbPt > pPt) pPt = pbPt;
+        }
+
+        let pAch = 0;
+        if (ach.unlocked && typeof ach.unlocked === "object") {
+          for (const entry of Object.values(ach.unlocked)) {
+            if (entry && typeof entry === "object" && Number(entry.unlocked_at ?? 0) >= pStart) {
+              pAch += 1;
+            }
+          }
+        }
+        pAch = Math.min(pAch, 100);
+
+        const hasActivity = pDr > 0 || pPt > 0 || pGames > 0 || pWins > 0 || pAch > 0 || best18 || best9;
+        if (!hasActivity) continue;
+
+        const periodDoc = {
+          schema_version: 1,
+          uid: user.uid,
+          period_key: pkey,
+          period_type: tfId,
+          display_name: displayName,
+          avatar: String(profile.avatar || ""),
+          longest_drive_yds: Number(pDr.toFixed(1)),
+          longest_putt_ft: Number(pPt.toFixed(1)),
+          achievements_count: pAch,
+          matches_played: pGames,
+          wins: pWins,
+          updated_at: nowSec
+        };
+        if (best18) {
+          periodDoc.best_gross_18 = best18.gross;
+          periodDoc.best_to_par_18 = best18.toPar;
+        }
+        if (best9) {
+          periodDoc.best_gross_9 = best9.gross;
+          periodDoc.best_to_par_9 = best9.toPar;
+        }
+        await setDoc(doc(db, "leaderboard_periods", pkey, "entries", user.uid), periodDoc);
+      }
+    } catch (periodErr) {
+      console.warn("[Portal] Period leaderboard sync notice:", periodErr);
+    }
+
+    // Clear stale cached leaderboard entries across all timeframes & categories
+    for (let i = sessionStorage.length - 1; i >= 0; i--) {
+      const k = sessionStorage.key(i);
+      if (k && k.startsWith("hgs_lb_")) {
+        sessionStorage.removeItem(k);
+      }
+    }
   } catch (err) {
     console.warn("[Portal] Public leaderboard projection sync warning:", err);
   }

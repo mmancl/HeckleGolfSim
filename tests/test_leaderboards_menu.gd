@@ -30,6 +30,7 @@ func _run_all_tests() -> void:
 	await _test_1_formatting_and_tie_breaking()
 	await _test_2_cache_ttl_and_force_refresh()
 	await _test_3_main_menu_and_leaderboards_navigation()
+	await _test_4_timeframes_and_period_stats()
 
 	print("\n=======================================================")
 	print("   ALL WORK PACKAGE 05 UNIT TESTS PASSED SUCCESSFULLY! ")
@@ -100,10 +101,12 @@ func _test_1_formatting_and_tie_breaking() -> void:
 
 class MockFirestoreClient extends RefCounted:
 	var query_count: int = 0
+	var last_collection_id: String = ""
 	var mock_documents: Array = []
 
-	func run_query(_coll_id: String, _where: Array = [], _order: Array = [], _limit: int = 25, _auth: bool = false) -> Dictionary:
+	func run_query(coll_id: String, _where: Array = [], _order: Array = [], _limit: int = 25, _auth: bool = false) -> Dictionary:
 		query_count += 1
+		last_collection_id = coll_id
 		return {
 			"ok": true,
 			"status": 200,
@@ -220,6 +223,16 @@ func _test_3_main_menu_and_leaderboards_navigation() -> void:
 	await process_frame
 	await process_frame
 
+	# Verify 4 timeframe tabs created (Daily, Weekly, Monthly, All Time)
+	assert(lb_menu._timeframe_buttons.size() == 4, "Must have exactly 4 timeframe tabs, got %d" % lb_menu._timeframe_buttons.size())
+	assert(lb_menu.active_timeframe_id == "all_time", "Initial timeframe must be all_time")
+	lb_menu._select_timeframe_index(0)
+	await process_frame
+	assert(lb_menu.active_timeframe_id == "daily", "Switched timeframe must be daily")
+	lb_menu._select_timeframe_index(3)
+	await process_frame
+	assert(lb_menu.active_timeframe_id == "all_time", "Switched timeframe back to all_time")
+
 	# Verify 7 tabs created
 	assert(lb_menu._tab_buttons.size() == 7, "Must have exactly 7 category tabs, got %d" % lb_menu._tab_buttons.size())
 
@@ -255,3 +268,82 @@ func _test_3_main_menu_and_leaderboards_navigation() -> void:
 	await process_frame
 
 	print("  PASS: Main menu 8 tiles and leaderboards controller navigation verified.")
+
+
+# ── TEST 4: DAILY / WEEKLY / MONTHLY / ALL TIME ──────────────────────────
+
+func _test_4_timeframes_and_period_stats() -> void:
+	print("\n--- Test 4: Daily / Weekly / Monthly / All Time ---")
+
+	# Fixed timestamp: 2026-11-29 15:30:00 UTC (Sunday of ISO week 2026-W48)
+	var fixed_t: int = int(Time.get_unix_time_from_datetime_dict({
+		"year": 2026, "month": 11, "day": 29, "hour": 15, "minute": 30, "second": 0
+	}))
+
+	assert(LeaderboardService.get_period_key("daily", fixed_t) == "daily_2026-11-29", "Daily key mismatch")
+	assert(LeaderboardService.get_period_key("weekly", fixed_t) == "weekly_2026-W48", "Weekly key mismatch: got %s" % LeaderboardService.get_period_key("weekly", fixed_t))
+	assert(LeaderboardService.get_period_key("monthly", fixed_t) == "monthly_2026-11", "Monthly key mismatch")
+	assert(LeaderboardService.get_period_key("all_time", fixed_t) == "", "All time key must be empty")
+
+	assert(LeaderboardService.get_collection_path("all_time", fixed_t) == "public_profiles", "All time collection path mismatch")
+	assert(LeaderboardService.get_collection_path("daily", fixed_t) == "leaderboard_periods/daily_2026-11-29/entries", "Daily collection path mismatch")
+	assert(LeaderboardService.get_collection_path("weekly", fixed_t) == "leaderboard_periods/weekly_2026-W48/entries", "Weekly collection path mismatch")
+	assert(LeaderboardService.get_collection_path("monthly", fixed_t) == "leaderboard_periods/monthly_2026-11/entries", "Monthly collection path mismatch")
+
+	# Period stats aggregation across daily / weekly / monthly boundaries
+	var today_t := fixed_t - 3600 # 2026-11-29 14:30 UTC (Daily + Weekly + Monthly)
+	var week_t := fixed_t - 3 * 86400 # 2026-11-26 (Weekly + Monthly, NOT Daily)
+	var month_t := fixed_t - 15 * 86400 # 2026-11-14 (Monthly only)
+	var old_t := fixed_t - 45 * 86400 # 2026-10-15 (Excluded from all)
+
+	var sample_matches: Array = [
+		{"match_id": "m1", "played_at": today_t, "holes_count": 18, "strokes": 70, "to_par": -2, "is_finished": true, "is_winner": true, "game_mode": "Standard", "mulligans_used": 0, "longest_drive_yds": 285.0, "longest_putt_ft": 22.5},
+		{"match_id": "m2", "played_at": week_t, "holes_count": 18, "strokes": 68, "to_par": -4, "is_finished": true, "is_winner": false, "game_mode": "Standard", "mulligans_used": 0, "longest_drive_yds": 310.0, "longest_putt_ft": 18.0},
+		{"match_id": "m3", "played_at": month_t, "holes_count": 9, "strokes": 34, "to_par": -2, "is_finished": true, "is_winner": true, "game_mode": "Standard", "mulligans_used": 0, "longest_drive_yds": 325.0, "longest_putt_ft": 40.0},
+		{"match_id": "m4", "played_at": old_t, "holes_count": 18, "strokes": 65, "to_par": -7, "is_finished": true, "is_winner": true, "game_mode": "Standard", "mulligans_used": 0, "longest_drive_yds": 350.0, "longest_putt_ft": 60.0}
+	]
+	var sample_ach: Dictionary = {
+		"unlocked": {
+			"ach_today": {"unlocked_at": today_t},
+			"ach_week": {"unlocked_at": week_t},
+			"ach_old": {"unlocked_at": old_t}
+		}
+	}
+
+	var daily_stats := LeaderboardService.compute_period_stats("daily", sample_matches, {}, {}, sample_ach, fixed_t)
+	assert(daily_stats["matches_played"] == 1, "Daily matches_played must be 1")
+	assert(daily_stats["wins"] == 1, "Daily wins must be 1")
+	assert(is_equal_approx(daily_stats["longest_drive_yds"], 285.0), "Daily longest drive must be 285.0")
+	assert(daily_stats["best_to_par_18"] == -2 and daily_stats["best_gross_18"] == 70, "Daily best 18H must be -2 (70)")
+	assert(daily_stats["achievements_count"] == 1, "Daily achievements must be 1")
+
+	var weekly_stats := LeaderboardService.compute_period_stats("weekly", sample_matches, {}, {}, sample_ach, fixed_t)
+	assert(weekly_stats["matches_played"] == 2, "Weekly matches_played must be 2")
+	assert(weekly_stats["wins"] == 1, "Weekly wins must be 1")
+	assert(is_equal_approx(weekly_stats["longest_drive_yds"], 310.0), "Weekly longest drive must be 310.0")
+	assert(weekly_stats["best_to_par_18"] == -4 and weekly_stats["best_gross_18"] == 68, "Weekly best 18H must be -4 (68)")
+	assert(weekly_stats["achievements_count"] == 2, "Weekly achievements must be 2")
+
+	var monthly_stats := LeaderboardService.compute_period_stats("monthly", sample_matches, {}, {}, sample_ach, fixed_t)
+	assert(monthly_stats["matches_played"] == 3, "Monthly matches_played must be 3")
+	assert(monthly_stats["wins"] == 2, "Monthly wins must be 2")
+	assert(is_equal_approx(monthly_stats["longest_drive_yds"], 325.0), "Monthly longest drive must be 325.0")
+	assert(monthly_stats["best_to_par_9"] == -2 and monthly_stats["best_gross_9"] == 34, "Monthly best 9H must be -2 (34)")
+	assert(monthly_stats["achievements_count"] == 2, "Monthly achievements must be 2")
+
+	# Verify per-timeframe query routing & separate cache entries
+	var mock_fs := MockFirestoreClient.new()
+	mock_fs.mock_documents = [{"uid": "u1", "display_name": "Alice", "longest_drive_yds": 300.0}]
+	var svc := LeaderboardService.new(mock_fs)
+	svc.clear_cache(true)
+
+	var r_all = await svc.fetch_category("longest_drive", false, "all_time")
+	assert(r_all["ok"] == true and mock_fs.last_collection_id == "public_profiles", "all_time must query public_profiles")
+	var r_day = await svc.fetch_category("longest_drive", false, "daily")
+	assert(r_day["ok"] == true and mock_fs.last_collection_id.begins_with("leaderboard_periods/daily_"), "daily must query daily period subcollection")
+	assert(mock_fs.query_count == 2, "daily must not collide with all_time cache")
+	var r_day_cached = await svc.fetch_category("longest_drive", false, "daily")
+	assert(r_day_cached["from_cache"] == true and mock_fs.query_count == 2, "second daily fetch must hit cache")
+	svc.clear_cache(true)
+
+	print("  PASS: Daily/Weekly/Monthly/All Time period keys, aggregation, and routing verified.")

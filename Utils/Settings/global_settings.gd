@@ -196,6 +196,15 @@ func resett_defaults():
 	emit_signal("settings_changed")
 
 
+func reset_physics_defaults() -> void:
+	range_settings.reset_physics_defaults()
+	wind_initialized_for_round = false
+	current_wind_speed_mph = 0.0
+	emit_signal("wind_changed", current_wind_speed_mph, current_wind_direction_rad)
+	save_settings()
+	emit_signal("settings_changed")
+
+
 func load_settings() -> void:
 	var config = ConfigFile.new()
 	var err = config.load("user://global_settings.cfg")

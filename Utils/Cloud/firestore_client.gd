@@ -290,7 +290,14 @@ func list_docs(collection_path: String, page_size: int = 50, require_auth: bool 
 
 
 func run_query(collection_id: String, where_filters: Array = [], order_by: Array = [], limit: int = 25, require_auth: bool = false) -> Dictionary:
-	var url := "%s:runQuery" % base_url
+	var query_collection := collection_id.trim_prefix("/").trim_suffix("/")
+	var parent_path := ""
+	var last_slash := query_collection.rfind("/")
+	if last_slash != -1:
+		parent_path = query_collection.substr(0, last_slash)
+		query_collection = query_collection.substr(last_slash + 1)
+
+	var url := "%s/%s:runQuery" % [base_url, parent_path] if not parent_path.is_empty() else "%s:runQuery" % base_url
 	var query_params: Array[String] = []
 
 	var token := await _get_auth_token()
@@ -320,7 +327,7 @@ func run_query(collection_id: String, where_filters: Array = [], order_by: Array
 		headers.append("Authorization: Bearer %s" % token)
 
 	var structured_query := {
-		"from": [{"collectionId": collection_id}],
+		"from": [{"collectionId": query_collection}],
 		"limit": limit
 	}
 	if where_filters.size() > 0:

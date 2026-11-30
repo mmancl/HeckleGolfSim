@@ -365,8 +365,29 @@ func _simulate_click(target: String) -> void:
 			(btn as Control).grab_focus()
 		if btn.has_signal("pressed"):
 			btn.pressed.emit()
-	else:
-		print(LOG_PREFIX, " Target button not found in tree: '", target, "'")
+		return
+	if _select_tab_by_target(root, target):
+		return
+	print(LOG_PREFIX, " Target button or tab not found in tree: '", target, "'")
+
+
+func _select_tab_by_target(node: Node, target: String) -> bool:
+	if node is TabContainer:
+		var tc := node as TabContainer
+		if tc.is_visible_in_tree():
+			var lower_target := target.strip_edges().to_lower()
+			for i in range(tc.get_tab_count()):
+				var title := tc.get_tab_title(i).strip_edges().to_lower()
+				var tab_ctrl := tc.get_tab_control(i)
+				var ctrl_name := tab_ctrl.name.to_lower() if tab_ctrl != null else ""
+				if title == lower_target or lower_target in title or ctrl_name == lower_target:
+					print(LOG_PREFIX, " Selecting TabContainer tab ", i, ": '", tc.get_tab_title(i), "'")
+					tc.current_tab = i
+					return true
+	for child in node.get_children():
+		if _select_tab_by_target(child, target):
+			return true
+	return false
 
 func _find_button_by_target(node: Node, target: String) -> BaseButton:
 	if node is BaseButton:

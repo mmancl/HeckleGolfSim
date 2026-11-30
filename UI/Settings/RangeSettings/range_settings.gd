@@ -43,6 +43,8 @@ var _wind_slider : HSlider = null
 var _wind_slider_lbl : Label = null
 var _fullscreen_check : CheckButton = null
 var _units_label : Label = null
+var _physics_ui_sync_callbacks : Array[Callable] = []
+var _physics_reset_status_lbl : Label = null
 
 const SQUARE_UI_LOG_PREFIX := "[SquareUI]"
 const SQUARE_CLUBS := {
@@ -324,106 +326,24 @@ func _ready() -> void:
 	_setup_square_monitor_section()
 	_setup_tcp_monitor_section()
 	_setup_hecklelinks_announcer_section()
+	_setup_physics_section()
 	_setup_keybindings_section()
 	_setup_developer_debugging_section()
-
-	# Wind Simulation toggle in Gameplay tab
-	var wind_toggle_row = _create_toggle_setting_row("Wind Simulation", "wind_enabled")
 
 	if units_row != null:
 		units_row.get_parent().remove_child(units_row)
 	if auto_reset_row != null:
 		auto_reset_row.get_parent().remove_child(auto_reset_row)
-	var gameplay_top_toggles = _create_toggle_grid([units_row, auto_reset_row, wind_toggle_row], 3)
+	var gameplay_top_toggles = _create_toggle_grid([units_row, auto_reset_row], 3)
 	gameplay_vbox.add_child(gameplay_top_toggles)
 	gameplay_vbox.move_child(gameplay_top_toggles, 0)
 
-	var wind_slider_container = VBoxContainer.new()
-	wind_slider_container.name = "WindSliderContainer"
-	wind_slider_container.add_theme_constant_override("separation", 6)
-	wind_slider_container.visible = bool(GlobalSettings.range_settings.wind_enabled.value)
-
-	var wind_slider_row = HBoxContainer.new()
-	wind_slider_row.name = "WindSliderRow"
-	wind_slider_row.custom_minimum_size = Vector2(0, 52)
-	wind_slider_row.add_theme_constant_override("separation", 10)
-
-	_wind_slider_lbl = Label.new()
-	var init_spd: float = GlobalSettings.current_wind_speed_mph
-	if init_spd <= 0.0:
-		_wind_slider_lbl.text = "Wind Speed: 0 MPH (Calm)"
-	else:
-		_wind_slider_lbl.text = "Wind Speed: %d MPH" % int(init_spd)
-	_wind_slider_lbl.add_theme_font_size_override("font_size", 19)
-	_wind_slider_lbl.custom_minimum_size = Vector2(300, 0)
-	_wind_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	wind_slider_row.add_child(_wind_slider_lbl)
-
-	var wind_minus_btn = Button.new()
-	wind_minus_btn.text = "－"
-	wind_minus_btn.custom_minimum_size = Vector2(48, 48)
-	wind_minus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(wind_minus_btn, 8)
-	wind_slider_row.add_child(wind_minus_btn)
-
-	_wind_slider = HSlider.new()
-	_wind_slider.name = "WindSpeedSlider"
-	_wind_slider.min_value = 0.0
-	_wind_slider.max_value = 35.0
-	_wind_slider.step = 1.0
-	_wind_slider.value = init_spd
-	_wind_slider.custom_minimum_size = Vector2(180, 48)
-	_wind_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wind_slider_row.add_child(_wind_slider)
-
-	var wind_plus_btn = Button.new()
-	wind_plus_btn.text = "＋"
-	wind_plus_btn.custom_minimum_size = Vector2(48, 48)
-	wind_plus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(wind_plus_btn, 8)
-	wind_slider_row.add_child(wind_plus_btn)
-
-	wind_slider_container.add_child(wind_slider_row)
-
-	_wind_slider.value_changed.connect(func(val: float):
-		GlobalSettings.set_wind_speed_mph(val)
-		if _wind_slider_lbl != null:
-			if val <= 0.0:
-				_wind_slider_lbl.text = "Wind Speed: 0 MPH (Calm)"
-			else:
-				_wind_slider_lbl.text = "Wind Speed: %d MPH" % int(val)
-	)
-
-	wind_minus_btn.pressed.connect(func():
-		_wind_slider.value = clamp(_wind_slider.value - 1.0, _wind_slider.min_value, _wind_slider.max_value)
-	)
-	wind_plus_btn.pressed.connect(func():
-		_wind_slider.value = clamp(_wind_slider.value + 1.0, _wind_slider.min_value, _wind_slider.max_value)
-	)
-
-	for child in wind_toggle_row.get_children():
-		if child is CheckButton:
-			child.toggled.connect(func(toggled_on: bool):
-				wind_slider_container.visible = toggled_on
-				if toggled_on:
-					_sync_wind_slider()
-			)
-			break
-
-	if not GlobalSettings.wind_changed.is_connected(_on_global_wind_changed):
-		GlobalSettings.wind_changed.connect(_on_global_wind_changed)
-
-	gameplay_vbox.add_child(wind_slider_container)
-	gameplay_vbox.move_child(wind_slider_container, 1)
-
-	# Group top gameplay numeric range items into a 2-column grid
+	# Group remaining gameplay numeric range items (Ball Reset Timer & Tracer Count) into a 2-column grid
 	var ball_reset_row = gameplay_vbox.get_node_or_null("BallResetTimer") as HBoxContainer
-	var temp_row = gameplay_vbox.get_node_or_null("Temperature") as HBoxContainer
-	var alt_row = gameplay_vbox.get_node_or_null("Altitude") as HBoxContainer
 	var tracer_row = gameplay_vbox.get_node_or_null("TracerCount") as HBoxContainer
 
-	if ball_reset_row != null and temp_row != null and alt_row != null and tracer_row != null:
-		var numeric_rows = [ball_reset_row, temp_row, alt_row, tracer_row]
+	if ball_reset_row != null and tracer_row != null:
+		var numeric_rows = [ball_reset_row, tracer_row]
 		for r in numeric_rows:
 			r.get_parent().remove_child(r)
 			r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -438,277 +358,7 @@ func _ready() -> void:
 
 		var gameplay_spin_grid = _create_range_grid(numeric_rows, 2)
 		gameplay_vbox.add_child(gameplay_spin_grid)
-		gameplay_vbox.move_child(gameplay_spin_grid, 2)
-
-	# Foam Ball Boost Mode section in Gameplay tab
-	var foam_sep = HSeparator.new()
-	gameplay_vbox.add_child(foam_sep)
-	
-	var foam_title = Label.new()
-	foam_title.text = "Foam Ball Boost Mode"
-	foam_title.add_theme_font_size_override("font_size", 22)
-	foam_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
-	gameplay_vbox.add_child(foam_title)
-
-	var foam_desc = Label.new()
-	foam_desc.text = "Compensates for the reduced launch velocity of foam practice balls by scaling ball speed from the launch monitor before calculating flight and stats."
-	foam_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	foam_desc.add_theme_font_size_override("font_size", 16)
-	foam_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	gameplay_vbox.add_child(foam_desc)
-
-	var foam_toggle_row = _create_toggle_setting_row("Enable Foam Ball Boost", "foam_ball_boost_enabled")
-	gameplay_vbox.add_child(_create_toggle_grid([foam_toggle_row], 3))
-	
-	var foam_slider_container = VBoxContainer.new()
-	foam_slider_container.name = "FoamBoostSliderContainer"
-	foam_slider_container.add_theme_constant_override("separation", 6)
-	foam_slider_container.visible = bool(GlobalSettings.range_settings.foam_ball_boost_enabled.value)
-	
-	var boost_setting = GlobalSettings.range_settings.foam_ball_boost_percent
-	var foam_slider_row = HBoxContainer.new()
-	foam_slider_row.name = "FoamBoostSliderRow"
-	foam_slider_row.custom_minimum_size = Vector2(0, 52)
-	foam_slider_row.add_theme_constant_override("separation", 10)
-	foam_slider_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	
-	var foam_slider_lbl = Label.new()
-	foam_slider_lbl.text = "Boost Amount: %.0f%%" % boost_setting.value
-	foam_slider_lbl.add_theme_font_size_override("font_size", 18)
-	foam_slider_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foam_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	foam_slider_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	foam_slider_lbl.tooltip_text = "Boost Amount"
-	foam_slider_row.add_child(foam_slider_lbl)
-	
-	var minus_btn = Button.new()
-	minus_btn.text = "－"
-	minus_btn.custom_minimum_size = Vector2(48, 48)
-	minus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(minus_btn, 8)
-	foam_slider_row.add_child(minus_btn)
-	
-	var slider = HSlider.new()
-	slider.name = "HSlider"
-	slider.min_value = 0.0
-	slider.max_value = 100.0
-	slider.step = 1.0
-	slider.value = boost_setting.value
-	slider.custom_minimum_size = Vector2(140, 48)
-	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	foam_slider_row.add_child(slider)
-	
-	var plus_btn = Button.new()
-	plus_btn.text = "＋"
-	plus_btn.custom_minimum_size = Vector2(48, 48)
-	plus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(plus_btn, 8)
-	foam_slider_row.add_child(plus_btn)
-	
-	var foam_grid = _create_range_grid([foam_slider_row], 2)
-	foam_slider_container.add_child(foam_grid)
-	
-	# Breakdown preview label showing exact scaling for each club category
-	var preview_lbl = Label.new()
-	preview_lbl.add_theme_font_size_override("font_size", 16)
-	preview_lbl.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
-	
-	var update_preview = func(pct: float):
-		var woods_pct = pct * 1.0
-		var irons_pct = pct * 0.75
-		var wedges_pct = pct * 0.50
-		preview_lbl.text = "Scaling: Woods/Driver: +%.1f%% (100%%) | Hybrids/Irons: +%.1f%% (75%%) | Wedges: +%.1f%% (50%%) | Putter: +0%%" % [
-			woods_pct, irons_pct, wedges_pct
-		]
-	
-	update_preview.call(boost_setting.value)
-	foam_slider_container.add_child(preview_lbl)
-	
-	slider.value_changed.connect(func(val: float):
-		boost_setting.set_value(val)
-		foam_slider_lbl.text = "Boost Amount: %.0f%%" % val
-		update_preview.call(val)
-	)
-	
-	minus_btn.pressed.connect(func():
-		slider.value = clamp(slider.value - 1.0, slider.min_value, slider.max_value)
-	)
-	plus_btn.pressed.connect(func():
-		slider.value = clamp(slider.value + 1.0, slider.min_value, slider.max_value)
-	)
-	
-	for child in foam_toggle_row.get_children():
-		if child is CheckButton:
-			child.toggled.connect(func(toggled_on: bool):
-				foam_slider_container.visible = toggled_on
-			)
-			break
-	
-	gameplay_vbox.add_child(foam_slider_container)
-
-	# Shot Shape Sensitivity section in Gameplay tab
-	var curve_sep = HSeparator.new()
-	gameplay_vbox.add_child(curve_sep)
-
-	var curve_title = Label.new()
-	curve_title.text = "Shot Shape Sensitivity (Slice / Hook)"
-	curve_title.add_theme_font_size_override("font_size", 22)
-	curve_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
-	gameplay_vbox.add_child(curve_title)
-
-	var curve_desc = Label.new()
-	curve_desc.text = "Adjusts flight curvature produced by spin axis tilt (fades, slices, draws, hooks). 1.0x is calibrated to TrackMan/PGA Tour radar dispersion (~60 yards on a 20° driver slice)."
-	curve_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	curve_desc.add_theme_font_size_override("font_size", 16)
-	curve_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	gameplay_vbox.add_child(curve_desc)
-
-	var curve_slider_container = VBoxContainer.new()
-	curve_slider_container.name = "ShotShapeSensitivityContainer"
-	curve_slider_container.add_theme_constant_override("separation", 6)
-
-	var curve_setting = GlobalSettings.range_settings.shot_curve_sensitivity
-	var curve_slider_row = HBoxContainer.new()
-	curve_slider_row.name = "ShotShapeSensitivityRow"
-	curve_slider_row.custom_minimum_size = Vector2(0, 52)
-	curve_slider_row.add_theme_constant_override("separation", 10)
-	curve_slider_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-	var curve_slider_lbl = Label.new()
-	curve_slider_lbl.text = "Curvature: %.2fx" % curve_setting.value
-	curve_slider_lbl.add_theme_font_size_override("font_size", 18)
-	curve_slider_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	curve_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	curve_slider_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	curve_slider_lbl.tooltip_text = "Shot Shape Sensitivity"
-	curve_slider_row.add_child(curve_slider_lbl)
-
-	var curve_minus_btn = Button.new()
-	curve_minus_btn.text = "－"
-	curve_minus_btn.custom_minimum_size = Vector2(48, 48)
-	curve_minus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(curve_minus_btn, 8)
-	curve_slider_row.add_child(curve_minus_btn)
-
-	var curve_slider = HSlider.new()
-	curve_slider.name = "ShotCurveSensitivitySlider"
-	curve_slider.min_value = 0.5
-	curve_slider.max_value = 2.0
-	curve_slider.step = 0.05
-	curve_slider.value = curve_setting.value
-	curve_slider.custom_minimum_size = Vector2(140, 48)
-	curve_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	curve_slider_row.add_child(curve_slider)
-
-	var curve_plus_btn = Button.new()
-	curve_plus_btn.text = "＋"
-	curve_plus_btn.custom_minimum_size = Vector2(48, 48)
-	curve_plus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(curve_plus_btn, 8)
-	curve_slider_row.add_child(curve_plus_btn)
-
-	var curve_grid = _create_range_grid([curve_slider_row], 2)
-	curve_slider_container.add_child(curve_grid)
-
-	curve_slider.value_changed.connect(func(val: float):
-		curve_setting.set_value(val)
-		curve_slider_lbl.text = "Curvature: %.2fx" % val
-	)
-
-	curve_minus_btn.pressed.connect(func():
-		curve_slider.value = clamp(curve_slider.value - 0.05, curve_slider.min_value, curve_slider.max_value)
-	)
-	curve_plus_btn.pressed.connect(func():
-		curve_slider.value = clamp(curve_slider.value + 0.05, curve_slider.min_value, curve_slider.max_value)
-	)
-
-	gameplay_vbox.add_child(curve_slider_container)
-
-	# Power Calibration section in Gameplay tab
-	var power_sep = HSeparator.new()
-	gameplay_vbox.add_child(power_sep)
-
-	var power_title = Label.new()
-	power_title.text = "Power Calibration"
-	power_title.add_theme_font_size_override("font_size", 22)
-	power_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
-	gameplay_vbox.add_child(power_title)
-
-	var power_desc = Label.new()
-	power_desc.text = "Fine-tune launch monitor ball speed from -10% to +10% if your monitor reads consistently high or low (0% = default)."
-	power_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	power_desc.add_theme_font_size_override("font_size", 16)
-	power_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	gameplay_vbox.add_child(power_desc)
-
-	var power_slider_container = VBoxContainer.new()
-	power_slider_container.name = "PowerCalibrationContainer"
-	power_slider_container.add_theme_constant_override("separation", 6)
-
-	var power_setting = GlobalSettings.range_settings.power_calibration_percent
-	var power_slider_row = HBoxContainer.new()
-	power_slider_row.name = "PowerCalibrationRow"
-	power_slider_row.custom_minimum_size = Vector2(0, 52)
-	power_slider_row.add_theme_constant_override("separation", 10)
-	power_slider_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
-	var format_power_label = func(val: float) -> String:
-		if is_zero_approx(val):
-			return "Power Adjust: 0%"
-		return "Power Adjust: %+.0f%%" % val
-
-	var power_slider_lbl = Label.new()
-	power_slider_lbl.name = "PowerCalibrationLabel"
-	power_slider_lbl.text = format_power_label.call(float(power_setting.value))
-	power_slider_lbl.add_theme_font_size_override("font_size", 18)
-	power_slider_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	power_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	power_slider_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	power_slider_lbl.tooltip_text = "Power Calibration"
-	power_slider_row.add_child(power_slider_lbl)
-
-	var power_minus_btn = Button.new()
-	power_minus_btn.name = "PowerCalibrationMinusBtn"
-	power_minus_btn.text = "－"
-	power_minus_btn.custom_minimum_size = Vector2(48, 48)
-	power_minus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(power_minus_btn, 8)
-	power_slider_row.add_child(power_minus_btn)
-
-	var power_slider = HSlider.new()
-	power_slider.name = "PowerCalibrationSlider"
-	power_slider.min_value = -10.0
-	power_slider.max_value = 10.0
-	power_slider.step = 1.0
-	power_slider.value = float(power_setting.value)
-	power_slider.custom_minimum_size = Vector2(140, 48)
-	power_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	power_slider_row.add_child(power_slider)
-
-	var power_plus_btn = Button.new()
-	power_plus_btn.name = "PowerCalibrationPlusBtn"
-	power_plus_btn.text = "＋"
-	power_plus_btn.custom_minimum_size = Vector2(48, 48)
-	power_plus_btn.add_theme_font_size_override("font_size", 20)
-	ThemeManager.apply_nav_button_style(power_plus_btn, 8)
-	power_slider_row.add_child(power_plus_btn)
-
-	var power_grid = _create_range_grid([power_slider_row], 2)
-	power_slider_container.add_child(power_grid)
-
-	power_slider.value_changed.connect(func(val: float):
-		power_setting.set_value(val)
-		power_slider_lbl.text = format_power_label.call(val)
-	)
-
-	power_minus_btn.pressed.connect(func():
-		power_slider.value = clamp(power_slider.value - 1.0, power_slider.min_value, power_slider.max_value)
-	)
-	power_plus_btn.pressed.connect(func():
-		power_slider.value = clamp(power_slider.value + 1.0, power_slider.min_value, power_slider.max_value)
-	)
-
-	gameplay_vbox.add_child(power_slider_container)
+		gameplay_vbox.move_child(gameplay_spin_grid, 1)
 
 	# Create and insert Gimme Range configuration settings rows in the Gameplay tab
 	var gimme_sep = HSeparator.new()
@@ -751,7 +401,6 @@ func _ready() -> void:
 	var minigame_music_toggle = _create_toggle_setting_row("Minigame Music Soundtrack", "minigame_music_enabled")
 	var suspense_toggle = _create_toggle_setting_row("Course Play Suspense", "tension_effects_enabled")
 	var shot_analysis_toggle = _create_toggle_setting_row("Shot Analysis Suggestions", "shot_analysis_enabled")
-	var ball_rollout_toggle = _create_toggle_setting_row("Ball Rollout", "ball_rollout_enabled")
 	var track_averages_toggle = _create_toggle_setting_row("Track Club Distances & Averages", "track_club_averages")
 
 	var audio_toggles_grid = _create_toggle_grid([
@@ -762,17 +411,9 @@ func _ready() -> void:
 		minigame_music_toggle,
 		suspense_toggle,
 		shot_analysis_toggle,
-		ball_rollout_toggle,
 		track_averages_toggle
 	], 3)
 	gameplay_vbox.add_child(audio_toggles_grid)
-
-	var gs_sep = HSeparator.new()
-	gameplay_vbox.add_child(gs_sep)
-	
-	var green_speed_row = _create_slider_setting_row("Green Speed", "green_speed", 5.0, 16.0, 0.5)
-	var green_speed_grid = _create_range_grid([green_speed_row], 2)
-	gameplay_vbox.add_child(green_speed_grid)
 
 
 	# Create and insert camera configuration settings rows in the Camera tab
@@ -920,7 +561,9 @@ func _on_settings_opened() -> void:
 	if now - _last_opened_msec < 500:
 		return
 	_last_opened_msec = now
-	_sync_wind_slider()
+	_sync_all_physics_controls()
+	if _physics_reset_status_lbl != null:
+		_physics_reset_status_lbl.text = ""
 	_sync_fullscreen_toggle()
 	_refresh_keybinding_buttons()
 	if has_node("/root/AnnouncerEngine"):
@@ -2813,6 +2456,667 @@ func _focus_first_in_current_tab() -> void:
 	var cur_tab = tab_container.get_current_tab_control()
 	if cur_tab != null:
 		KeybindingManager.focus_first_control(cur_tab)
+
+
+func _create_physics_section_card(title_text: String, desc_text: String) -> Dictionary:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_card_panel_style(card, true, 10, 16, 14, 16, 14)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 12)
+	card.add_child(vbox)
+
+	var title := Label.new()
+	title.text = title_text
+	title.add_theme_font_size_override("font_size", 21)
+	title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
+	vbox.add_child(title)
+
+	if not desc_text.is_empty():
+		var desc := Label.new()
+		desc.text = desc_text
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 15)
+		desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		vbox.add_child(desc)
+
+	return {"card": card, "vbox": vbox}
+
+
+func _create_physics_multiplier_row(
+	label_prefix: String,
+	setting_name: String,
+	min_val: float,
+	max_val: float,
+	step: float,
+	description: String = "",
+	slider_node_name: String = "",
+	value_format: String = "%.2fx"
+) -> VBoxContainer:
+	var wrapper := VBoxContainer.new()
+	wrapper.name = setting_name + "_Container"
+	wrapper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrapper.add_theme_constant_override("separation", 2)
+
+	var row := HBoxContainer.new()
+	row.name = setting_name + "_Row"
+	row.custom_minimum_size = Vector2(0, 52)
+	row.add_theme_constant_override("separation", 10)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var setting: Setting = GlobalSettings.range_settings.settings[setting_name]
+
+	var label := Label.new()
+	label.name = setting_name + "_Label"
+	label.text = ("%s: " + value_format) % [label_prefix, float(setting.value)]
+	label.add_theme_font_size_override("font_size", 18)
+	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	label.tooltip_text = description if not description.is_empty() else label_prefix
+	row.add_child(label)
+
+	var minus_btn := Button.new()
+	minus_btn.text = "－"
+	minus_btn.custom_minimum_size = Vector2(48, 48)
+	minus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(minus_btn, 8)
+	row.add_child(minus_btn)
+
+	var slider := HSlider.new()
+	slider.name = slider_node_name if not slider_node_name.is_empty() else (setting_name + "_Slider")
+	slider.min_value = min_val
+	slider.max_value = max_val
+	slider.step = step
+	slider.value = float(setting.value)
+	slider.custom_minimum_size = Vector2(140, 48)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(slider)
+
+	var plus_btn := Button.new()
+	plus_btn.text = "＋"
+	plus_btn.custom_minimum_size = Vector2(48, 48)
+	plus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(plus_btn, 8)
+	row.add_child(plus_btn)
+
+	slider.value_changed.connect(func(val: float):
+		setting.set_value(val)
+		label.text = ("%s: " + value_format) % [label_prefix, val]
+		if _physics_reset_status_lbl != null:
+			_physics_reset_status_lbl.text = ""
+	)
+	minus_btn.pressed.connect(func():
+		slider.value = clamp(snappedf(slider.value - step, step), slider.min_value, slider.max_value)
+	)
+	plus_btn.pressed.connect(func():
+		slider.value = clamp(snappedf(slider.value + step, step), slider.min_value, slider.max_value)
+	)
+
+	_physics_ui_sync_callbacks.append(func():
+		var cur_val := float(setting.value)
+		slider.set_value_no_signal(cur_val)
+		label.text = ("%s: " + value_format) % [label_prefix, cur_val]
+	)
+
+	wrapper.add_child(row)
+
+	if not description.is_empty():
+		var hint := Label.new()
+		hint.text = description
+		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint.add_theme_font_size_override("font_size", 14)
+		hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		wrapper.add_child(hint)
+
+	return wrapper
+
+
+func _sync_all_physics_controls() -> void:
+	for cb in _physics_ui_sync_callbacks:
+		if cb.is_valid():
+			cb.call()
+	_sync_wind_slider()
+
+
+func _setup_physics_section() -> void:
+	var tab_container = get_node_or_null("MarginContainer/VBoxContainer/TabContainer")
+	if tab_container == null:
+		return
+
+	_physics_ui_sync_callbacks.clear()
+
+	var scroll: ScrollContainer = tab_container.get_node_or_null("Physics")
+	if scroll == null:
+		scroll = ScrollContainer.new()
+		scroll.name = "Physics"
+		scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		scroll.follow_focus = true
+		scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		tab_container.add_child(scroll)
+		var t_idx = scroll.get_index()
+		tab_container.set_tab_title(t_idx, "⚡ Physics")
+
+	for c in scroll.get_children():
+		c.queue_free()
+
+	ThemeManager.apply_scroll_container_style(scroll, 28)
+
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_left", 16)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_right", _get_tab_scroll_margin_right(scroll))
+	margin.add_theme_constant_override("margin_bottom", 16)
+	scroll.add_child(margin)
+
+	var root := VBoxContainer.new()
+	root.name = "PhysicsVBox"
+	root.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	root.add_theme_constant_override("separation", 16)
+	margin.add_child(root)
+
+	# --- Header & Reset to Defaults Card ---
+	var header_card := PanelContainer.new()
+	header_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_card_panel_style(header_card, true, 10, 16, 14, 16, 14)
+
+	var header_hbox := HBoxContainer.new()
+	header_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_hbox.add_theme_constant_override("separation", 16)
+	header_card.add_child(header_hbox)
+
+	var header_text_vbox := VBoxContainer.new()
+	header_text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	header_text_vbox.add_theme_constant_override("separation", 6)
+	header_hbox.add_child(header_text_vbox)
+
+	var header_title := Label.new()
+	header_title.text = "Ball & Course Physics Tuning"
+	header_title.add_theme_font_size_override("font_size", 23)
+	header_title.add_theme_color_override("font_color", Color(0.85, 0.96, 0.88))
+	header_text_vbox.add_child(header_title)
+
+	var header_desc := Label.new()
+	header_desc.text = "Adjust aerodynamics, side spin, turf resistances, bounce, slope gravity, wind, and ball calibration. All tuning multipliers default to 1.00x for realistic calibrated physics."
+	header_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	header_desc.add_theme_font_size_override("font_size", 15)
+	header_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	header_text_vbox.add_child(header_desc)
+
+	_physics_reset_status_lbl = Label.new()
+	_physics_reset_status_lbl.name = "PhysicsResetStatusLabel"
+	_physics_reset_status_lbl.text = ""
+	_physics_reset_status_lbl.add_theme_font_size_override("font_size", 15)
+	_physics_reset_status_lbl.add_theme_color_override("font_color", Color(0.55, 0.95, 0.65))
+	header_text_vbox.add_child(_physics_reset_status_lbl)
+
+	var reset_physics_btn := Button.new()
+	reset_physics_btn.name = "ResetPhysicsDefaultsButton"
+	reset_physics_btn.text = "↺ Reset Physics to Defaults"
+	reset_physics_btn.custom_minimum_size = Vector2(260, 52)
+	reset_physics_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	reset_physics_btn.add_theme_font_size_override("font_size", 18)
+	ThemeManager.apply_danger_button_style(reset_physics_btn, 8)
+	reset_physics_btn.pressed.connect(func():
+		GlobalSettings.reset_physics_defaults()
+		_sync_all_physics_controls()
+		if _physics_reset_status_lbl != null:
+			_physics_reset_status_lbl.text = "✓ All physics settings reset to defaults."
+	)
+	header_hbox.add_child(reset_physics_btn)
+	root.add_child(header_card)
+
+	# --- Section 1: Aerodynamics & Spin ---
+	var aero_sec = _create_physics_section_card(
+		"Aerodynamics & Spin",
+		"Tune in-flight air drag, backspin lift, side-spin curvature, and tree canopy drag."
+	)
+	var aero_vbox: VBoxContainer = aero_sec["vbox"]
+	var air_res_row = _create_physics_multiplier_row(
+		"Air Resistance (Drag)", "physics_air_resistance", 0.50, 2.00, 0.05,
+		"Higher values increase air drag and shorten carry; lower values make shots fly farther."
+	)
+	var lift_row = _create_physics_multiplier_row(
+		"Lift / Backspin Carry", "physics_lift_scale", 0.50, 2.00, 0.05,
+		"Controls vertical Magnus lift from backspin (higher = taller apex and more float)."
+	)
+	var side_spin_row = _create_physics_multiplier_row(
+		"Side Spin Effect (Slice / Hook)", "shot_curve_sensitivity", 0.00, 2.00, 0.05,
+		"Scales left/right curve from spin axis tilt (0.00x = straight, 1.00x = TrackMan calibrated).",
+		"ShotCurveSensitivitySlider"
+	)
+	var foliage_row = _create_physics_multiplier_row(
+		"Tree Foliage Damping", "physics_foliage_damping", 0.00, 2.50, 0.05,
+		"Controls how much tree leaves slow down the ball (0.00x = no leaf drag)."
+	)
+	aero_vbox.add_child(_create_range_grid([air_res_row, lift_row, side_spin_row, foliage_row], 2))
+	root.add_child(aero_sec["card"])
+
+	# --- Section 2: Surface Resistances & Turf Physics ---
+	var surf_sec = _create_physics_section_card(
+		"Surface Resistances & Turf",
+		"Fine-tune ground friction for each surface type, green speed, bounce firmness, spinback, and slope break."
+	)
+	var surf_vbox: VBoxContainer = surf_sec["vbox"]
+	var fairway_res_row = _create_physics_multiplier_row(
+		"Fairway Resistance", "physics_fairway_resistance", 0.25, 2.50, 0.05,
+		"Higher = softer fairway with less rollout; lower = firmer fairway with longer rollout."
+	)
+	var rough_res_row = _create_physics_multiplier_row(
+		"Rough Resistance", "physics_rough_resistance", 0.25, 2.50, 0.05,
+		"Controls grass friction and stopping power in the rough."
+	)
+	var green_res_row = _create_physics_multiplier_row(
+		"Green Resistance", "physics_green_resistance", 0.25, 2.50, 0.05,
+		"Fine-tunes rolling & sliding friction on putting greens."
+	)
+	var bunker_res_row = _create_physics_multiplier_row(
+		"Bunker / Sand Resistance", "physics_bunker_resistance", 0.25, 2.50, 0.05,
+		"Controls how quickly the ball slows down in sand bunkers."
+	)
+	var green_speed_row = _create_physics_multiplier_row(
+		"Green Speed (Stimp)", "green_speed", 5.0, 16.0, 0.5,
+		"Stimpmeter rating for greens (default 10.0; higher = faster putts).",
+		"GreenSpeedSlider",
+		"%.1f"
+	)
+	var spinback_row = _create_physics_multiplier_row(
+		"Spinback / Check Response", "physics_spinback_scale", 0.00, 2.50, 0.05,
+		"Scales how strongly high-spin approach shots check up or zip back on impact."
+	)
+	var bounce_row = _create_physics_multiplier_row(
+		"Bounce / Turf Firmness", "physics_bounce_scale", 0.50, 1.50, 0.05,
+		"Higher = livelier, firmer bounces; lower = softer, deadened landings."
+	)
+	var slope_row = _create_physics_multiplier_row(
+		"Slope / Break Gravity", "physics_slope_scale", 0.00, 2.50, 0.05,
+		"Controls how strongly terrain and green slopes pull rolling balls (0.00x = flat break)."
+	)
+	surf_vbox.add_child(_create_range_grid([
+		fairway_res_row,
+		rough_res_row,
+		green_res_row,
+		bunker_res_row,
+		green_speed_row,
+		spinback_row,
+		bounce_row,
+		slope_row
+	], 2))
+
+	var ball_rollout_toggle = _create_toggle_setting_row("Ball Rollout", "ball_rollout_enabled")
+	var rollout_check = _find_check_button(ball_rollout_toggle)
+	if rollout_check != null:
+		_physics_ui_sync_callbacks.append(func():
+			rollout_check.set_pressed_no_signal(bool(GlobalSettings.range_settings.ball_rollout_enabled.value))
+		)
+	surf_vbox.add_child(_create_toggle_grid([ball_rollout_toggle], 3))
+
+	# Move existing Range Surface Type row from GameplayVBox into Surface card
+	var gameplay_vbox = get_node_or_null("MarginContainer/VBoxContainer/TabContainer/Gameplay/MarginContainer/GameplayVBox")
+	if gameplay_vbox != null:
+		var surface_row = gameplay_vbox.get_node_or_null("SurfaceType") as HBoxContainer
+		if surface_row != null:
+			surface_row.get_parent().remove_child(surface_row)
+			surface_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			surf_vbox.add_child(surface_row)
+			_physics_ui_sync_callbacks.append(func():
+				if surface_option != null:
+					var s_id: int = int(GlobalSettings.range_settings.surface_type.value)
+					var s_idx := surface_option.get_item_index(s_id)
+					if s_idx >= 0:
+						surface_option.select(s_idx)
+			)
+
+	root.add_child(surf_sec["card"])
+
+	# --- Section 3: Environment & Wind ---
+	var env_sec = _create_physics_section_card(
+		"Environment & Wind",
+		"Configure wind simulation, temperature, and elevation altitude affecting air density."
+	)
+	var env_vbox: VBoxContainer = env_sec["vbox"]
+
+	var wind_toggle_row = _create_toggle_setting_row("Wind Simulation", "wind_enabled")
+	env_vbox.add_child(_create_toggle_grid([wind_toggle_row], 3))
+
+	var wind_slider_container = VBoxContainer.new()
+	wind_slider_container.name = "WindSliderContainer"
+	wind_slider_container.add_theme_constant_override("separation", 6)
+	wind_slider_container.visible = bool(GlobalSettings.range_settings.wind_enabled.value)
+
+	var wind_slider_row = HBoxContainer.new()
+	wind_slider_row.name = "WindSliderRow"
+	wind_slider_row.custom_minimum_size = Vector2(0, 52)
+	wind_slider_row.add_theme_constant_override("separation", 10)
+
+	_wind_slider_lbl = Label.new()
+	var init_spd: float = GlobalSettings.current_wind_speed_mph
+	if init_spd <= 0.0:
+		_wind_slider_lbl.text = "Wind Speed: 0 MPH (Calm)"
+	else:
+		_wind_slider_lbl.text = "Wind Speed: %d MPH" % int(init_spd)
+	_wind_slider_lbl.add_theme_font_size_override("font_size", 19)
+	_wind_slider_lbl.custom_minimum_size = Vector2(300, 0)
+	_wind_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	wind_slider_row.add_child(_wind_slider_lbl)
+
+	var wind_minus_btn = Button.new()
+	wind_minus_btn.text = "－"
+	wind_minus_btn.custom_minimum_size = Vector2(48, 48)
+	wind_minus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(wind_minus_btn, 8)
+	wind_slider_row.add_child(wind_minus_btn)
+
+	_wind_slider = HSlider.new()
+	_wind_slider.name = "WindSpeedSlider"
+	_wind_slider.min_value = 0.0
+	_wind_slider.max_value = 35.0
+	_wind_slider.step = 1.0
+	_wind_slider.value = init_spd
+	_wind_slider.custom_minimum_size = Vector2(180, 48)
+	_wind_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wind_slider_row.add_child(_wind_slider)
+
+	var wind_plus_btn = Button.new()
+	wind_plus_btn.text = "＋"
+	wind_plus_btn.custom_minimum_size = Vector2(48, 48)
+	wind_plus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(wind_plus_btn, 8)
+	wind_slider_row.add_child(wind_plus_btn)
+
+	wind_slider_container.add_child(wind_slider_row)
+
+	_wind_slider.value_changed.connect(func(val: float):
+		GlobalSettings.set_wind_speed_mph(val)
+		if _wind_slider_lbl != null:
+			if val <= 0.0:
+				_wind_slider_lbl.text = "Wind Speed: 0 MPH (Calm)"
+			else:
+				_wind_slider_lbl.text = "Wind Speed: %d MPH" % int(val)
+	)
+	wind_minus_btn.pressed.connect(func():
+		_wind_slider.value = clamp(_wind_slider.value - 1.0, _wind_slider.min_value, _wind_slider.max_value)
+	)
+	wind_plus_btn.pressed.connect(func():
+		_wind_slider.value = clamp(_wind_slider.value + 1.0, _wind_slider.min_value, _wind_slider.max_value)
+	)
+
+	var wind_check = _find_check_button(wind_toggle_row)
+	if wind_check != null:
+		wind_check.toggled.connect(func(toggled_on: bool):
+			wind_slider_container.visible = toggled_on
+			if toggled_on:
+				_sync_wind_slider()
+		)
+		_physics_ui_sync_callbacks.append(func():
+			var w_on := bool(GlobalSettings.range_settings.wind_enabled.value)
+			wind_check.set_pressed_no_signal(w_on)
+			wind_slider_container.visible = w_on
+		)
+
+	if not GlobalSettings.wind_changed.is_connected(_on_global_wind_changed):
+		GlobalSettings.wind_changed.connect(_on_global_wind_changed)
+
+	env_vbox.add_child(wind_slider_container)
+
+	# Move Temperature & Altitude rows from GameplayVBox into Environment card
+	if gameplay_vbox != null:
+		var temp_row = gameplay_vbox.get_node_or_null("Temperature") as HBoxContainer
+		var alt_row = gameplay_vbox.get_node_or_null("Altitude") as HBoxContainer
+		var env_spin_rows: Array = []
+		for r in [temp_row, alt_row]:
+			if r != null:
+				r.get_parent().remove_child(r)
+				r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				var lbl = r.get_node_or_null("Label")
+				if lbl != null:
+					lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+				var ctrl = r.get_node_or_null("Control3")
+				if ctrl != null:
+					r.remove_child(ctrl)
+					ctrl.queue_free()
+				env_spin_rows.append(r)
+		if not env_spin_rows.is_empty():
+			env_vbox.add_child(_create_range_grid(env_spin_rows, 2))
+		_physics_ui_sync_callbacks.append(func():
+			if temperature_spin_box != null:
+				temperature_spin_box.set_value_no_signal(float(GlobalSettings.range_settings.temperature.value))
+			if altitude_spin_box != null:
+				altitude_spin_box.set_value_no_signal(float(GlobalSettings.range_settings.altitude.value))
+		)
+
+	root.add_child(env_sec["card"])
+
+	# --- Section 4: Ball & Launch Calibration ---
+	var ball_sec = _create_physics_section_card(
+		"Ball & Launch Calibration",
+		"Select golf ball physics profile, fine-tune launch monitor power, and configure foam practice ball boost."
+	)
+	var ball_vbox: VBoxContainer = ball_sec["vbox"]
+
+	# Move BallType row from GameplayVBox
+	if gameplay_vbox != null:
+		var ball_type_row = gameplay_vbox.get_node_or_null("BallType") as HBoxContainer
+		if ball_type_row != null:
+			ball_type_row.get_parent().remove_child(ball_type_row)
+			ball_type_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			ball_vbox.add_child(ball_type_row)
+			_physics_ui_sync_callbacks.append(func():
+				if ball_type_option != null:
+					var b_id: int = int(GlobalSettings.range_settings.ball_type.value)
+					if b_id >= 0 and b_id < ball_type_option.item_count:
+						ball_type_option.select(b_id)
+			)
+
+	# Power Calibration (moved from Gameplay)
+	var power_sep = HSeparator.new()
+	ball_vbox.add_child(power_sep)
+
+	var power_title = Label.new()
+	power_title.text = "Power Calibration"
+	power_title.add_theme_font_size_override("font_size", 19)
+	power_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
+	ball_vbox.add_child(power_title)
+
+	var power_desc = Label.new()
+	power_desc.text = "Fine-tune launch monitor ball speed from -10% to +10% if your monitor reads consistently high or low (0% = default)."
+	power_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	power_desc.add_theme_font_size_override("font_size", 15)
+	power_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	ball_vbox.add_child(power_desc)
+
+	var power_slider_container = VBoxContainer.new()
+	power_slider_container.name = "PowerCalibrationContainer"
+	power_slider_container.add_theme_constant_override("separation", 6)
+
+	var power_setting = GlobalSettings.range_settings.power_calibration_percent
+	var power_slider_row = HBoxContainer.new()
+	power_slider_row.name = "PowerCalibrationRow"
+	power_slider_row.custom_minimum_size = Vector2(0, 52)
+	power_slider_row.add_theme_constant_override("separation", 10)
+	power_slider_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var format_power_label = func(val: float) -> String:
+		if is_zero_approx(val):
+			return "Power Adjust: 0%"
+		return "Power Adjust: %+.0f%%" % val
+
+	var power_slider_lbl = Label.new()
+	power_slider_lbl.name = "PowerCalibrationLabel"
+	power_slider_lbl.text = format_power_label.call(float(power_setting.value))
+	power_slider_lbl.add_theme_font_size_override("font_size", 18)
+	power_slider_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	power_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	power_slider_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	power_slider_lbl.tooltip_text = "Power Calibration"
+	power_slider_row.add_child(power_slider_lbl)
+
+	var power_minus_btn = Button.new()
+	power_minus_btn.name = "PowerCalibrationMinusBtn"
+	power_minus_btn.text = "－"
+	power_minus_btn.custom_minimum_size = Vector2(48, 48)
+	power_minus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(power_minus_btn, 8)
+	power_slider_row.add_child(power_minus_btn)
+
+	var power_slider = HSlider.new()
+	power_slider.name = "PowerCalibrationSlider"
+	power_slider.min_value = -10.0
+	power_slider.max_value = 10.0
+	power_slider.step = 1.0
+	power_slider.value = float(power_setting.value)
+	power_slider.custom_minimum_size = Vector2(140, 48)
+	power_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	power_slider_row.add_child(power_slider)
+
+	var power_plus_btn = Button.new()
+	power_plus_btn.name = "PowerCalibrationPlusBtn"
+	power_plus_btn.text = "＋"
+	power_plus_btn.custom_minimum_size = Vector2(48, 48)
+	power_plus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(power_plus_btn, 8)
+	power_slider_row.add_child(power_plus_btn)
+
+	var power_grid = _create_range_grid([power_slider_row], 2)
+	power_slider_container.add_child(power_grid)
+
+	power_slider.value_changed.connect(func(val: float):
+		power_setting.set_value(val)
+		power_slider_lbl.text = format_power_label.call(val)
+	)
+	power_minus_btn.pressed.connect(func():
+		power_slider.value = clamp(power_slider.value - 1.0, power_slider.min_value, power_slider.max_value)
+	)
+	power_plus_btn.pressed.connect(func():
+		power_slider.value = clamp(power_slider.value + 1.0, power_slider.min_value, power_slider.max_value)
+	)
+	_physics_ui_sync_callbacks.append(func():
+		var p_val := float(power_setting.value)
+		power_slider.set_value_no_signal(p_val)
+		power_slider_lbl.text = format_power_label.call(p_val)
+	)
+
+	ball_vbox.add_child(power_slider_container)
+
+	# Foam Ball Boost Mode (moved from Gameplay)
+	var foam_sep = HSeparator.new()
+	ball_vbox.add_child(foam_sep)
+
+	var foam_title = Label.new()
+	foam_title.text = "Foam Ball Boost Mode"
+	foam_title.add_theme_font_size_override("font_size", 19)
+	foam_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
+	ball_vbox.add_child(foam_title)
+
+	var foam_desc = Label.new()
+	foam_desc.text = "Compensates for the reduced launch velocity of foam practice balls by scaling ball speed from the launch monitor before calculating flight and stats."
+	foam_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	foam_desc.add_theme_font_size_override("font_size", 15)
+	foam_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	ball_vbox.add_child(foam_desc)
+
+	var foam_toggle_row = _create_toggle_setting_row("Enable Foam Ball Boost", "foam_ball_boost_enabled")
+	ball_vbox.add_child(_create_toggle_grid([foam_toggle_row], 3))
+
+	var foam_slider_container = VBoxContainer.new()
+	foam_slider_container.name = "FoamBoostSliderContainer"
+	foam_slider_container.add_theme_constant_override("separation", 6)
+	foam_slider_container.visible = bool(GlobalSettings.range_settings.foam_ball_boost_enabled.value)
+
+	var boost_setting = GlobalSettings.range_settings.foam_ball_boost_percent
+	var foam_slider_row = HBoxContainer.new()
+	foam_slider_row.name = "FoamBoostSliderRow"
+	foam_slider_row.custom_minimum_size = Vector2(0, 52)
+	foam_slider_row.add_theme_constant_override("separation", 10)
+	foam_slider_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+	var foam_slider_lbl = Label.new()
+	foam_slider_lbl.text = "Boost Amount: %.0f%%" % boost_setting.value
+	foam_slider_lbl.add_theme_font_size_override("font_size", 18)
+	foam_slider_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foam_slider_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	foam_slider_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	foam_slider_lbl.tooltip_text = "Boost Amount"
+	foam_slider_row.add_child(foam_slider_lbl)
+
+	var minus_btn = Button.new()
+	minus_btn.text = "－"
+	minus_btn.custom_minimum_size = Vector2(48, 48)
+	minus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(minus_btn, 8)
+	foam_slider_row.add_child(minus_btn)
+
+	var slider = HSlider.new()
+	slider.name = "HSlider"
+	slider.min_value = 0.0
+	slider.max_value = 100.0
+	slider.step = 1.0
+	slider.value = boost_setting.value
+	slider.custom_minimum_size = Vector2(140, 48)
+	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	foam_slider_row.add_child(slider)
+
+	var plus_btn = Button.new()
+	plus_btn.text = "＋"
+	plus_btn.custom_minimum_size = Vector2(48, 48)
+	plus_btn.add_theme_font_size_override("font_size", 20)
+	ThemeManager.apply_nav_button_style(plus_btn, 8)
+	foam_slider_row.add_child(plus_btn)
+
+	var foam_grid = _create_range_grid([foam_slider_row], 2)
+	foam_slider_container.add_child(foam_grid)
+
+	var preview_lbl = Label.new()
+	preview_lbl.add_theme_font_size_override("font_size", 16)
+	preview_lbl.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+
+	var update_preview = func(pct: float):
+		var woods_pct = pct * 1.0
+		var irons_pct = pct * 0.75
+		var wedges_pct = pct * 0.50
+		preview_lbl.text = "Scaling: Woods/Driver: +%.1f%% (100%%) | Hybrids/Irons: +%.1f%% (75%%) | Wedges: +%.1f%% (50%%) | Putter: +0%%" % [
+			woods_pct, irons_pct, wedges_pct
+		]
+
+	update_preview.call(boost_setting.value)
+	foam_slider_container.add_child(preview_lbl)
+
+	slider.value_changed.connect(func(val: float):
+		boost_setting.set_value(val)
+		foam_slider_lbl.text = "Boost Amount: %.0f%%" % val
+		update_preview.call(val)
+	)
+	minus_btn.pressed.connect(func():
+		slider.value = clamp(slider.value - 1.0, slider.min_value, slider.max_value)
+	)
+	plus_btn.pressed.connect(func():
+		slider.value = clamp(slider.value + 1.0, slider.min_value, slider.max_value)
+	)
+
+	var foam_check = _find_check_button(foam_toggle_row)
+	if foam_check != null:
+		foam_check.toggled.connect(func(toggled_on: bool):
+			foam_slider_container.visible = toggled_on
+		)
+		_physics_ui_sync_callbacks.append(func():
+			var f_on := bool(GlobalSettings.range_settings.foam_ball_boost_enabled.value)
+			var b_val := float(boost_setting.value)
+			foam_check.set_pressed_no_signal(f_on)
+			foam_slider_container.visible = f_on
+			slider.set_value_no_signal(b_val)
+			foam_slider_lbl.text = "Boost Amount: %.0f%%" % b_val
+			update_preview.call(b_val)
+		)
+
+	ball_vbox.add_child(foam_slider_container)
+	root.add_child(ball_sec["card"])
 
 
 func _setup_keybindings_section() -> void:
