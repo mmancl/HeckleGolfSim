@@ -215,7 +215,7 @@ while (-not $proc.HasExited -or $outTask -or $errTask) {
                     $hadOutput = $true
                     Write-Host $line
                     $cleanLine = $line -replace '\x1b\[[0-9;]*[a-zA-Z]', ''
-                    if (($cleanLine -match 'DONE' -and $cleanLine -match 'savepack') -or ($cleanLine -match '\[\s*DONE\s*\]\s*savepack')) {
+                    if ($cleanLine -cmatch '^\s*\[\s*DONE\s*\]\s*savepack\b') {
                         $savepackDone = $true
                         if (-not $doneTimer) {
                             $doneTimer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -236,7 +236,7 @@ while (-not $proc.HasExited -or $outTask -or $errTask) {
                     $hadOutput = $true
                     Write-Host $errLine -ForegroundColor Yellow
                     $cleanErr = $errLine -replace '\x1b\[[0-9;]*[a-zA-Z]', ''
-                    if ($cleanErr -match 'shutdown_adb_on_exit') {
+                    if ($cleanErr -match 'shutdown_adb_on_exit' -and $savepackDone) {
                         Write-Host "[WATCHDOG] Engine shutdown sequence reached (shutdown_adb_on_exit)." -ForegroundColor Cyan
                         if (-not $doneTimer) {
                             $doneTimer = [System.Diagnostics.Stopwatch]::StartNew()
@@ -270,8 +270,8 @@ while (-not $proc.HasExited -or $outTask -or $errTask) {
         }
     }
 
-    # If savepack is done (or engine entered exit shutdown) and grace period elapsed, force exit
-    if ($doneTimer -and ($doneTimer.Elapsed.TotalSeconds -ge $gracePeriodSeconds)) {
+    # If savepack is done (or engine entered exit shutdown), files exist on disk, and grace period elapsed, force exit
+    if ($doneTimer -and $filesOnDisk -and ($doneTimer.Elapsed.TotalSeconds -ge $gracePeriodSeconds)) {
         Write-Host "Export package files generated successfully on disk. Engine teardown finalized ($([int]$doneTimer.Elapsed.TotalSeconds)s elapsed). Finalizing Godot process..." -ForegroundColor Gray
         $exportComplete = $true
         break

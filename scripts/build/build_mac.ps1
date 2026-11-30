@@ -219,7 +219,7 @@ while (-not $proc.HasExited -or $outTask -or $errTask) {
                     $cleanLine = $line -replace '\x1b\[[0-9;]*[a-zA-Z]', ''
                     # IMPORTANT: For macOS, export ONLY finishes on [DONE] export!
                     # [DONE] savepack is merely step 1 (packing assets); Godot still has to compile universal binaries and make the zip!
-                    if (($cleanLine -match 'DONE' -and $cleanLine -match 'export') -or ($cleanLine -match '\[\s*DONE\s*\]\s*export')) {
+                    if ($cleanLine -cmatch '^\s*\[\s*DONE\s*\]\s*export\b') {
                         $exportDone = $true
                         if (-not $doneTimer) {
                             $doneTimer = [System.Diagnostics.Stopwatch]::StartNew()
