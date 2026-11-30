@@ -33,6 +33,8 @@
 - Fixed an issue where surrounding roads and houses could be missing when downloading courses (such as Westridge Golf Course): improved OpenStreetMap mirror fallback and query coverage so roads, houses, and buildings around the entire course download reliably and stay cached on re-downloads.
 - Fixed an issue where the golf hole cup and ball could occasionally appear floating above the turf on sloped greens, undulating tees, or downloaded/custom courses: the ball and hole now always snap directly to the rendered course ground surface, and hole cups sit flush with the slope of the green while keeping the flagstick standing straight up.
 - Fixed an issue on downloaded courses where tee box colors (such as White or Red tees) could be missing on certain holes or place you at the Blue tees instead: improved course tee box detection so untagged tee pads match each hole's yardages and back-to-front layout, forward tees stay matched to their own hole instead of nearby holes, and tee box labels and colors are preserved accurately (re-download affected courses to pick up the updated tee locations).
+- Range shots now count toward club distance and average tracking whether the launch monitor reports ball speed as "Speed" or "BallSpeed."
+- Range target distance no longer causes valid full-distance shots to be mistaken for partial swings and dropped from club averages.
 
 ### Shot Data Analysis & Tee-Shot View
 - Open a movable Shot Data Analysis window from beside the Stats button. Review launch monitor readings in editable player-and-club groups, rename or create groups, move shots between groups, and exclude individual shots from group averages.

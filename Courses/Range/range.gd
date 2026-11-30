@@ -2233,6 +2233,10 @@ func cancel_pending_shot_transition() -> void:
 	_shot_sequence_id += 1
 	_shot_transition_active = false
 
+func _has_valid_shot_speed(shot_data: Dictionary) -> bool:
+	return float(shot_data.get("Speed", 0.0)) > 0.0 or float(shot_data.get("BallSpeed", 0.0)) > 0.0
+
+
 func _on_golf_ball_rest(_ball_data) -> void:
 	_shot_sequence_id += 1
 	var this_shot_seq = _shot_sequence_id
@@ -2251,7 +2255,7 @@ func _on_golf_ball_rest(_ball_data) -> void:
 	_update_ball_display(true)
 	
 	# Add valid shots to history to compute average stats
-	if raw_ball_data.get("Speed", 0.0) > 0.0:
+	if _has_valid_shot_speed(raw_ball_data):
 		if GlobalSettings.is_chipping_minigame:
 			var final_pos = $Player.ball.global_position
 			var target_pos = chipping_island_positions[selected_chipping_target_idx]
@@ -2345,7 +2349,7 @@ func _on_golf_ball_rest(_ball_data) -> void:
 			var prev_longest_drive = -1.0
 			if mp_mgr != null and not p_name.is_empty():
 				prev_longest_drive = mp_mgr.get_player_longest_drive(p_name)
-			var recorded = _record_global_shot(p_name, club_name, raw_ball_data)
+			var recorded = _record_global_shot(p_name, club_name, raw_ball_data, is_driving_range)
 			raw_ball_data["recorded_in_averages"] = recorded
 			if not recorded and has_node("RangeUI"):
 				$RangeUI.call("show_mishit_alert", "⚠️ Miss-hit excluded from club averages")
@@ -5645,10 +5649,10 @@ func _save_global_stats(stats: Dictionary) -> void:
 	get_node("/root/MultiplayerManager").save_global_club_stats(stats)
 
 
-func _record_global_shot(player_name: String, club_name: String, raw_shot: Dictionary) -> bool:
+func _record_global_shot(player_name: String, club_name: String, raw_shot: Dictionary, is_driving_range_shot: bool = false) -> bool:
 	var mp = get_node_or_null("/root/MultiplayerManager")
 	if mp != null and mp.has_method("record_global_shot"):
-		return mp.record_global_shot(player_name, club_name, raw_shot)
+		return mp.record_global_shot(player_name, club_name, raw_shot, is_driving_range_shot)
 	return false
 
 
