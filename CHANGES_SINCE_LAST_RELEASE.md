@@ -6,6 +6,7 @@
 - Made **Swing Analysis & Recommendations** issues on the Online Player Profile interactive: you can now select any issue from Current Month, All-Time, Prior Months history, or the issue dropdown to view what is happening, how it affects ball flight, step-by-step fix instructions, recommended practice drills, and video tutorials.
 
 ### Improvements
+- Updated default player selection in the **Driving Range** and **Course Play** setup (as well as minigames and training) to default to the player profile tied to this device's **Primary Cloud Profile**, automatically falling back to the player with the most recorded hits when no primary cloud profile is set.
 - Upgraded the **Closest to Pin** minigame to match the **Driving Range** on High graphics: added dynamic **Sky3D** sky, sun lighting, and atmospheric haze; replaced the legacy tee box with the natural outdoor **driving range hitting bays**; and enabled the High-fidelity realistic turf shader, swaying 3D trees, and desktop lighting/shadows.
 - Upgraded the **Putting Practice** minigame to use High-fidelity graphics: dynamic **Sky3D** sky and lighting, realistic volumetric **3D trees**, championship bentgrass green mowing stripes with full PBR textures, lush rough grass shading, and a 360° distant mountain backdrop with extended surrounding terrain.
 - Updated **Putting Practice** hole markers so flags appear in all non-target holes while the active hole you are putting toward has its flag removed and is highlighted by the glowing target ring.

@@ -3235,10 +3235,22 @@ func get_player_total_shots(player_name: String) -> int:
 				shots_count += global_stats[player_name][clb].size()
 	return shots_count
 
+func _find_primary_player_name_in_list(registered: Array) -> String:
+	for p in registered:
+		if typeof(p) == TYPE_DICTIONARY and str(p.get("link_role", "")) == "primary":
+			var p_name = str(p.get("name", "")).strip_edges()
+			if not p_name.is_empty():
+				return p_name
+	return ""
+
 func get_default_range_profile_name() -> String:
 	var registered = get_registered_players()
 	if registered.is_empty():
 		return "Player 1"
+	
+	var primary_name := _find_primary_player_name_in_list(registered)
+	if not primary_name.is_empty():
+		return primary_name
 	
 	var best_player = ""
 	var max_hits = -1
@@ -3268,6 +3280,10 @@ func get_default_player_name() -> String:
 	var registered = get_registered_players()
 	if registered.is_empty():
 		return "Player 1"
+	
+	var primary_name := _find_primary_player_name_in_list(registered)
+	if not primary_name.is_empty():
+		return primary_name
 	
 	var best_player = ""
 	var max_history_score = -1

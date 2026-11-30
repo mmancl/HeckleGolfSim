@@ -357,7 +357,7 @@ func _ready() -> void:
 	var green_speed_selector = _create_green_speed_selector()
 	right_vbox.add_child(green_speed_selector)
 	
-	# Add default initial player (player with biggest play history, first in list, or 'Player 1' fallback)
+	# Add default initial player (primary cloud profile, player with biggest play history, first in list, or 'Player 1' fallback)
 	var default_player = MultiplayerManager.get_default_player_name()
 	var def_tee = MultiplayerManager.get_player_preferred_tee(default_player)
 	if def_tee.is_empty():
