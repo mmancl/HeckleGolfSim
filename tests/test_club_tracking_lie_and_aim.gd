@@ -57,6 +57,18 @@ func _on_frame():
 	assert(not recorded_89, "Shot aiming 89 yards (< 90 threshold) must NOT be recorded")
 	print("  PASS: Shot aiming 89 yds (more than 10 yds below avg) was excluded.")
 
+	# Driving-range aim markers don't indicate partial swings; use measured distance instead.
+	var range_shot_95_yds_aimed_at_50 = {
+		"TotalDistance": 95.0 / 1.09361,
+		"CarryDistance": 90.0 / 1.09361,
+		"AimDistanceYards": 50.0
+	}
+	var recorded_range_shot = mp.record_global_shot(test_player, "Pw", range_shot_95_yds_aimed_at_50, true)
+	assert(recorded_range_shot, "A full-distance range shot must be recorded even when aimed at a closer target")
+	assert(mp.get_player_club_stats(test_player)["Pw"].size() == 1, "The range shot must be stored in PW stats")
+	mp.clear_player_club_shot_data(test_player, "Pw")
+	print("  PASS: Range aim distance no longer blocks valid measured club distances.")
+
 	# Case C: PW average is 100 yds, golfer aims at 95 yds (within 10 yds of average)
 	var shot_95_yds_aim = {
 		"TotalDistance": 98.0 / 1.09361,

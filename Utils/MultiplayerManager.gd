@@ -3489,7 +3489,7 @@ func set_club_averages_tracking_enabled(enabled: bool) -> void:
 			gs.save_settings()
 	emit_signal("club_averages_tracking_toggled", enabled)
 
-func record_global_shot(player_name: String, club_name: String, raw_shot: Dictionary) -> bool:
+func record_global_shot(player_name: String, club_name: String, raw_shot: Dictionary, is_driving_range_shot: bool = false) -> bool:
 	if not is_club_averages_tracking_enabled():
 		print("[MultiplayerManager] Club distances and averages tracking is disabled. Skipping record_global_shot for %s (%s)." % [player_name, club_name])
 		return false
@@ -3529,7 +3529,7 @@ func record_global_shot(player_name: String, club_name: String, raw_shot: Dictio
 			if aim_pos != Vector3.ZERO and start_pos != Vector3.ZERO and not aim_pos.is_equal_approx(start_pos):
 				aim_dist_yds = start_pos.distance_to(aim_pos) * 1.09361
 
-	if club_code != "Pt" and aim_dist_yds > 0.0:
+	if not is_driving_range_shot and club_code != "Pt" and aim_dist_yds > 0.0:
 		var avg_dist_yds = get_player_club_average_distance_yards(target_key, club_code)
 		if aim_dist_yds < (avg_dist_yds - 10.0):
 			print("[MultiplayerManager] Aiming distance (%.1f yds) is more than 10 yards less than %s average (%.1f yds). Assuming partial swing: skipping club distance/average tracking." % [
