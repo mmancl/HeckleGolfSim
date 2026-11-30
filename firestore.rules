@@ -183,6 +183,32 @@ service cloud.firestore {
       allow delete: if isOwner(uid);
     }
 
+    // 4b. Timeframe-scoped public leaderboards (Daily / Weekly / Monthly)
+    match /leaderboard_periods/{periodKey}/entries/{uid} {
+      allow read: if true;
+      allow create, update: if isCloudActive()
+        && isOwnerOrDelegate(uid)
+        && request.resource.data.schema_version == 1
+        && request.resource.data.uid == uid
+        && request.resource.data.period_key == periodKey
+        && request.resource.data.period_type in ['daily', 'weekly', 'monthly']
+        && request.resource.data.display_name is string
+        && request.resource.data.display_name.size() >= 1
+        && request.resource.data.display_name.size() <= 40
+        && !('email' in request.resource.data)
+        && validRangeOrAbsent(request.resource.data, 'longest_drive_yds', 0.0, 450.0)
+        && validRangeOrAbsent(request.resource.data, 'longest_putt_ft', 0.0, 180.0)
+        && validRangeOrAbsent(request.resource.data, 'best_gross_18', 18, 250)
+        && validRangeOrAbsent(request.resource.data, 'best_to_par_18', -36, 180)
+        && validRangeOrAbsent(request.resource.data, 'best_gross_9', 9, 130)
+        && validRangeOrAbsent(request.resource.data, 'best_to_par_9', -18, 90)
+        && validRangeOrAbsent(request.resource.data, 'achievements_count', 0, 100)
+        && validRangeOrAbsent(request.resource.data, 'matches_played', 0, 100000)
+        && validRangeOrAbsent(request.resource.data, 'wins', 0, 100000)
+        && validRangeOrAbsent(request.resource.data, 'hole_in_ones', 0, 1000);
+      allow delete: if isOwner(uid);
+    }
+
     // 5. Tournaments and Tournament Entries
     match /tournaments/{tournamentId} {
       allow read: if isSignedIn();

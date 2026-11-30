@@ -16,6 +16,8 @@ const TouchScrollHelper = preload("res://Utils/touch_scroll_helper.gd")
 @onready var _status_label: Label = $VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/RightHBox/StatusLabel
 @onready var _budget_banner: BudgetPausedBanner = $VBoxContainer/BudgetPausedBanner
 @onready var _offline_banner: PanelContainer = $VBoxContainer/OfflineBanner
+@onready var _timeframe_container: HBoxContainer = $VBoxContainer/TimeframeBar/HBoxContainer/TimeframeContainer
+@onready var _period_hint_label: Label = $VBoxContainer/TimeframeBar/HBoxContainer/PeriodHintLabel
 @onready var _tabs_container: HBoxContainer = $VBoxContainer/TabsBar/ScrollContainer/TabsContainer
 @onready var _scroll_container: ScrollContainer = $VBoxContainer/TableArea/ScrollContainer
 @onready var _rows_container: VBoxContainer = $VBoxContainer/TableArea/ScrollContainer/RowsContainer
@@ -27,6 +29,9 @@ const TouchScrollHelper = preload("res://Utils/touch_scroll_helper.gd")
 @onready var _pb_player_label: Label = $VBoxContainer/BottomStripContainer/PersonalBestStrip/MarginContainer/HBoxContainer/PlayerNameLabel
 
 var leaderboard_service: LeaderboardService = null
+var active_timeframe_id: String = "all_time"
+var _active_timeframe_index: int = 3
+var _timeframe_buttons: Array[Button] = []
 var active_category_id: String = "longest_drive"
 var _active_tab_index: int = 0
 var _tab_buttons: Array[Button] = []
@@ -44,6 +49,7 @@ func _ready() -> void:
 	_setup_table_scroll()
 	_connect_signals()
 
+	_render_timeframe_tabs()
 	_render_category_tabs()
 	_load_current_category(false)
 	_update_personal_best_strip()
@@ -166,6 +172,104 @@ func _on_account_pressed() -> void:
 		add_child(modal)
 
 
+func _render_timeframe_tabs() -> void:
+	if _timeframe_container == null:
+		return
+
+	for child in _timeframe_container.get_children():
+		_timeframe_container.remove_child(child)
+		child.queue_free()
+
+	_timeframe_buttons.clear()
+	var tfs := LeaderboardService.get_timeframes()
+
+	for i in range(tfs.size()):
+		var tf_def: Dictionary = tfs[i]
+		var tf_id: String = tf_def.get("id", "")
+		if tf_id == active_timeframe_id:
+			_active_timeframe_index = i
+		var btn := Button.new()
+		btn.name = "Timeframe_%s" % tf_id
+		btn.text = tf_def.get("title", tf_id)
+		btn.focus_mode = Control.FOCUS_ALL
+		btn.custom_minimum_size = Vector2(110, 38)
+
+		var idx := i
+		btn.pressed.connect(func():
+			_select_timeframe_index(idx)
+		)
+
+		_timeframe_container.add_child(btn)
+		_timeframe_buttons.append(btn)
+
+	_update_timeframe_styles()
+	_update_period_hint_label()
+
+
+func _select_timeframe_index(index: int) -> void:
+	if index < 0 or index >= _timeframe_buttons.size():
+		return
+	_active_timeframe_index = index
+	var tfs := LeaderboardService.get_timeframes()
+	if index < tfs.size():
+		active_timeframe_id = tfs[index].get("id", "all_time")
+	_update_timeframe_styles()
+	_update_period_hint_label()
+	_load_current_category(false)
+	_update_personal_best_strip()
+
+
+func _update_timeframe_styles() -> void:
+	for i in range(_timeframe_buttons.size()):
+		var btn := _timeframe_buttons[i]
+		var is_active := (i == _active_timeframe_index)
+
+		var style := StyleBoxFlat.new()
+		style.set_corner_radius_all(8)
+		style.content_margin_left = 16.0
+		style.content_margin_right = 16.0
+		style.content_margin_top = 6.0
+		style.content_margin_bottom = 6.0
+
+		if is_active:
+			style.bg_color = Color(0.10, 0.50, 0.32, 0.95)
+			style.border_color = Color(0.28, 0.88, 0.52, 1.0)
+			style.set_border_width_all(2)
+			btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+		else:
+			style.bg_color = Color(0.08, 0.12, 0.18, 0.75)
+			style.border_color = Color(0.24, 0.40, 0.55, 0.4)
+			style.set_border_width_all(1)
+			btn.add_theme_color_override("font_color", Color(0.80, 0.85, 0.90, 0.85))
+
+		var hover_style := style.duplicate() as StyleBoxFlat
+		hover_style.border_color = Color(0.28, 0.88, 0.52, 0.85)
+
+		var focus_style := style.duplicate() as StyleBoxFlat
+		focus_style.border_color = Color(0.95, 0.82, 0.25, 1.0)
+		focus_style.set_border_width_all(2)
+
+		btn.add_theme_stylebox_override("normal", style)
+		btn.add_theme_stylebox_override("hover", hover_style)
+		btn.add_theme_stylebox_override("pressed", style)
+		btn.add_theme_stylebox_override("focus", focus_style)
+
+
+func _update_period_hint_label() -> void:
+	if _period_hint_label == null:
+		return
+	var pkey := LeaderboardService.get_period_key(active_timeframe_id)
+	match active_timeframe_id:
+		"daily":
+			_period_hint_label.text = "Daily Rankings • %s (UTC)" % pkey.trim_prefix("daily_")
+		"weekly":
+			_period_hint_label.text = "Weekly Rankings • %s (UTC)" % pkey.trim_prefix("weekly_")
+		"monthly":
+			_period_hint_label.text = "Monthly Rankings • %s (UTC)" % pkey.trim_prefix("monthly_")
+		_:
+			_period_hint_label.text = "All-Time Global Rankings"
+
+
 func _render_category_tabs() -> void:
 	if _tabs_container == null:
 		return
@@ -255,7 +359,7 @@ func _load_current_category(force_refresh: bool = false) -> void:
 	if _empty_label != null:
 		_empty_label.visible = false
 
-	var result: Dictionary = await leaderboard_service.fetch_category(active_category_id, force_refresh)
+	var result: Dictionary = await leaderboard_service.fetch_category(active_category_id, force_refresh, active_timeframe_id)
 
 	if _loading_indicator != null:
 		_loading_indicator.visible = false
@@ -319,7 +423,12 @@ func _render_leaderboard_rows(entries: Array, _from_cache: bool) -> void:
 	if entries.is_empty():
 		if _empty_label != null:
 			_empty_label.visible = true
-			_empty_label.text = "No scores posted yet in this category."
+			var tf_def := LeaderboardService.get_timeframe_def(active_timeframe_id)
+			var tf_label: String = tf_def.get("short_label", "All Time")
+			if active_timeframe_id == "all_time":
+				_empty_label.text = "No scores posted yet in this category."
+			else:
+				_empty_label.text = "No scores posted yet for %s in this category." % tf_label
 		return
 
 	if _empty_label != null:
@@ -488,9 +597,17 @@ func _update_personal_best_strip() -> void:
 	var primary_player := _get_local_primary_player()
 	var player_name: String = primary_player.get("name", "Local Golfer")
 	if _pb_player_label != null:
-		_pb_player_label.text = "YOUR RECORD (%s):" % player_name
+		match active_timeframe_id:
+			"daily":
+				_pb_player_label.text = "YOUR DAILY BEST (%s):" % player_name
+			"weekly":
+				_pb_player_label.text = "YOUR WEEKLY BEST (%s):" % player_name
+			"monthly":
+				_pb_player_label.text = "YOUR MONTHLY BEST (%s):" % player_name
+			_:
+				_pb_player_label.text = "YOUR RECORD (%s):" % player_name
 
-	var stat_str := _get_local_player_stat(primary_player, active_category_id)
+	var stat_str := _get_local_player_stat(primary_player, active_category_id, active_timeframe_id)
 	if _pb_stat_label != null:
 		_pb_stat_label.text = stat_str
 
@@ -518,12 +635,51 @@ func _get_local_primary_player() -> Dictionary:
 	return {}
 
 
-func _get_local_player_stat(player: Dictionary, category_id: String) -> String:
+func _get_local_player_stat(player: Dictionary, category_id: String, timeframe_id: String = "all_time") -> String:
 	var cat_def := LeaderboardService.get_category_def(category_id)
 	if cat_def.is_empty():
 		return "--"
 
 	var player_name: String = player.get("name", "")
+
+	if timeframe_id != "all_time":
+		var clubs: Dictionary = {}
+		var records: Dictionary = {}
+		var achievements: Dictionary = {}
+		if has_node("/root/MultiplayerManager"):
+			var mp = get_node("/root/MultiplayerManager")
+			if mp.has_method("load_global_club_stats"):
+				var all_stats = mp.load_global_club_stats()
+				if all_stats is Dictionary:
+					var p_stats = all_stats.get(player_name, {})
+					if p_stats is Dictionary:
+						records = p_stats.get("_records", {}) if p_stats.get("_records") is Dictionary else {}
+						clubs = p_stats
+		if has_node("/root/AchievementManager"):
+			var ach_mgr = get_node("/root/AchievementManager")
+			if ach_mgr.has_method("get_unlocked_achievements"):
+				var unl = ach_mgr.get_unlocked_achievements(player_name)
+				if unl is Dictionary:
+					achievements = {"unlocked": unl}
+
+		var recent_matches: Array = []
+		if has_node("/root/CloudSync"):
+			var cs = get_node("/root/CloudSync")
+			if cs.has_method("_collect_recent_matches_for_player"):
+				var period_start := LeaderboardService.get_period_start_unix(timeframe_id)
+				var uid := str(player.get("cloud_uid", ""))
+				recent_matches = cs._collect_recent_matches_for_player(player_name, uid, period_start)
+
+		var pstats := LeaderboardService.compute_period_stats(timeframe_id, recent_matches, clubs, records, achievements)
+		var field_name: String = cat_def.get("field", "")
+		var val = pstats.get(field_name, null)
+		var unit: String = cat_def.get("unit", "")
+		if val == null:
+			return "--"
+		if unit in ["yds", "ft", "count", "games", "wins"] and float(val) <= 0.0:
+			return "--"
+		return LeaderboardService.format_metric_value(cat_def, pstats)
+
 	var stat_val: Variant = null
 
 	if category_id == "longest_drive" and has_node("/root/MultiplayerManager"):
@@ -575,14 +731,25 @@ func _update_controller_focus_navigation() -> void:
 		if bottom != null:
 			btn.focus_neighbor_bottom = bottom.get_path()
 
+	var first_tf: Control = _timeframe_buttons[0] if _timeframe_buttons.size() > 0 else null
+	var active_tf: Control = _timeframe_buttons[_active_timeframe_index] if (_active_timeframe_index < _timeframe_buttons.size()) else first_tf
 	var first_tab: Control = _tab_buttons[0] if _tab_buttons.size() > 0 else null
 	var active_tab: Control = _tab_buttons[_active_tab_index] if (_active_tab_index < _tab_buttons.size()) else first_tab
-	var last_tab: Control = _tab_buttons[_tab_buttons.size() - 1] if _tab_buttons.size() > 0 else null
 
 	# Header bar connections
-	set_btn_neighbors.call(_back_button, _account_button, _refresh_button, active_tab, active_tab)
-	set_btn_neighbors.call(_refresh_button, _back_button, _account_button, active_tab, active_tab)
-	set_btn_neighbors.call(_account_button, _refresh_button, _back_button, active_tab, active_tab)
+	var below_header: Control = active_tf if active_tf != null else active_tab
+	set_btn_neighbors.call(_back_button, _account_button, _refresh_button, active_tab, below_header)
+	set_btn_neighbors.call(_refresh_button, _back_button, _account_button, active_tab, below_header)
+	set_btn_neighbors.call(_account_button, _refresh_button, _back_button, active_tab, below_header)
+
+	# Timeframe Tabs
+	for t_idx in range(_timeframe_buttons.size()):
+		var tf_btn := _timeframe_buttons[t_idx]
+		var left_n := _timeframe_buttons[(t_idx - 1 + _timeframe_buttons.size()) % _timeframe_buttons.size()]
+		var right_n := _timeframe_buttons[(t_idx + 1) % _timeframe_buttons.size()]
+		var top_n := _back_button if (t_idx < 2) else (_refresh_button if t_idx == 2 else _account_button)
+		var bottom_n := active_tab if active_tab != null else _account_button
+		set_btn_neighbors.call(tf_btn, left_n, right_n, top_n, bottom_n)
 
 	# Category Tabs
 	var first_row: Control = _row_buttons[0] if _row_buttons.size() > 0 else null
@@ -591,7 +758,7 @@ func _update_controller_focus_navigation() -> void:
 		var tab := _tab_buttons[i]
 		var left_neighbor := _tab_buttons[(i - 1 + _tab_buttons.size()) % _tab_buttons.size()]
 		var right_neighbor := _tab_buttons[(i + 1) % _tab_buttons.size()]
-		var top_neighbor := _back_button if (i < 3) else (_refresh_button if (i < 5) else _account_button)
+		var top_neighbor: Control = active_tf if active_tf != null else (_back_button if (i < 3) else (_refresh_button if (i < 5) else _account_button))
 		var bottom_neighbor := first_row if (first_row != null) else _account_button
 
 		set_btn_neighbors.call(tab, left_neighbor, right_neighbor, top_neighbor, bottom_neighbor)

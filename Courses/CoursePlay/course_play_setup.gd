@@ -357,7 +357,7 @@ func _ready() -> void:
 	var green_speed_selector = _create_green_speed_selector()
 	right_vbox.add_child(green_speed_selector)
 	
-	# Add default initial player (player with biggest play history, first in list, or 'Player 1' fallback)
+	# Add default initial player (primary cloud profile, player with biggest play history, first in list, or 'Player 1' fallback)
 	var default_player = MultiplayerManager.get_default_player_name()
 	var def_tee = MultiplayerManager.get_player_preferred_tee(default_player)
 	if def_tee.is_empty():
@@ -1216,14 +1216,16 @@ func _create_green_speed_selector() -> PanelContainer:
 	hbox.add_child(pin_check)
 
 	if GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("green_speed"):
-		GlobalSettings.range_settings.green_speed.setting_changed.connect(func(val):
-			if slider != null and is_instance_valid(slider) and not is_equal_approx(slider.value, val):
-				slider.value = val
-			if val_lbl != null and is_instance_valid(val_lbl):
-				val_lbl.text = "%.1f" % val
-		)
+		GlobalSettings.range_settings.green_speed.setting_changed.connect(_on_green_speed_setting_changed.bind(slider, val_lbl))
 
 	return panel
+
+
+func _on_green_speed_setting_changed(val: float, slider: HSlider, val_lbl: Label) -> void:
+	if slider != null and is_instance_valid(slider) and not is_equal_approx(slider.value, val):
+		slider.value = val
+	if val_lbl != null and is_instance_valid(val_lbl):
+		val_lbl.text = "%.1f" % val
 
 
 func _select_wind(enabled: bool) -> void:

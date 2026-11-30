@@ -638,7 +638,7 @@ func _get_ground_y_at(x: float, z: float) -> float:
 	if world != null and world.direct_space_state != null:
 		var ray_start := Vector3(x, 500.0, z)
 		var ray_end := Vector3(x, -500.0, z)
-		var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+		var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end, 1)
 		query.collide_with_areas = false
 		query.collide_with_bodies = true
 		query.exclude = [get_rid()]
@@ -856,6 +856,20 @@ func _connect_settings() -> void:
 		GlobalSettings.range_settings.green_speed.setting_changed.connect(_on_green_speed_changed)
 	if GlobalSettings.range_settings.settings.has("ball_visual_scale") and not GlobalSettings.range_settings.ball_visual_scale.setting_changed.is_connected(_on_ball_visual_scale_changed):
 		GlobalSettings.range_settings.ball_visual_scale.setting_changed.connect(_on_ball_visual_scale_changed)
+	for phys_key in [
+		"physics_air_resistance",
+		"physics_lift_scale",
+		"physics_fairway_resistance",
+		"physics_rough_resistance",
+		"physics_green_resistance",
+		"physics_bunker_resistance",
+		"physics_spinback_scale",
+		"physics_slope_scale",
+	]:
+		if GlobalSettings.range_settings.settings.has(phys_key):
+			var phys_setting: Setting = GlobalSettings.range_settings.settings[phys_key]
+			if not phys_setting.setting_changed.is_connected(_on_physics_tuning_changed):
+				phys_setting.setting_changed.connect(_on_physics_tuning_changed)
 	
 	if is_inside_tree() and has_node("/root/EventBus"):
 		var eb = get_node("/root/EventBus")
@@ -897,37 +911,39 @@ func can_tee_up() -> bool:
 
 
 func _update_tee_elevation() -> void:
-	if _tee_mesh == null:
-		return
 	if state != PhysicsEnums.BallState.REST:
-		_tee_mesh.visible = false
+		if _tee_mesh != null:
+			_tee_mesh.visible = false
 		return
 
 	var is_teebox := (lie_type == "teebox")
-	if not is_teebox or not can_tee_up():
-		_tee_mesh.visible = false
-		return
+	var allow_tee := is_teebox and can_tee_up()
+	var is_driver := allow_tee and (current_selected_club.to_lower() in ["dr", "driver", "1w"])
+	if _tee_mesh != null:
+		_tee_mesh.visible = is_driver
 
-	var is_driver := current_selected_club.to_lower() in ["dr", "driver", "1w"]
 	var probe := _try_probe_ground()
 	if probe.get("hit", false):
 		var hit_pos: Vector3 = probe.get("position", Vector3.ZERO)
 		var hit_norm: Vector3 = probe.get("normal", Vector3.UP)
-		var nys := maxf(hit_norm.y, MIN_GROUND_NORMAL)
-		if is_driver:
-			_tee_mesh.visible = true
-			global_position.y = hit_pos.y + TEED_CENTER_HEIGHT
-		else:
-			_tee_mesh.visible = false
-			global_position.y = hit_pos.y + (_ball_radius + GROUND_SNAP_OFFSET) / nys
-			floor_normal = hit_norm
-			on_ground = true
+		if is_ground_normal(hit_norm) and absf(hit_pos.y - global_position.y) <= 1.5:
+			var nys := maxf(hit_norm.y, MIN_GROUND_NORMAL)
+			if is_driver:
+				global_position.y = hit_pos.y + TEED_CENTER_HEIGHT
+			else:
+				global_position.y = hit_pos.y + (_ball_radius + GROUND_SNAP_OFFSET) / nys
+				floor_normal = hit_norm
+				on_ground = true
+			_current_ground_y = hit_pos.y
 	_orient_ball_to_aim()
 
 
 func _create_physics_params():
 	if params != null:
 		return
+	var eff_drag := _get_effective_drag_scale()
+	var eff_lift := _get_effective_lift_scale()
+	var eff_slope := _get_effective_slope_force_scale()
 	if _physics_params_factory != null:
 		var created_params = _call_openfairway_method(
 			_physics_params_factory,
@@ -936,8 +952,8 @@ func _create_physics_params():
 			[
 				_air_density,
 				_air_viscosity,
-				_drag_scale,
-				_lift_scale,
+				eff_drag,
+				eff_lift,
 				surface_type,
 				floor_normal,
 				rollout_impact_spin_rpm,
@@ -956,8 +972,8 @@ func _create_physics_params():
 				[
 					_air_density,
 					_air_viscosity,
-					_drag_scale,
-					_lift_scale,
+					eff_drag,
+					eff_lift,
 					surface_type,
 					floor_normal,
 					rollout_impact_spin_rpm,
@@ -968,7 +984,7 @@ func _create_physics_params():
 			)
 		if created_params != null:
 			params = created_params
-			_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+			_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", eff_slope)
 			_apply_surface_params()
 			return
 
@@ -977,20 +993,58 @@ func _create_physics_params():
 		return
 	_set_openfairway_property(_params, &"air_density", &"AirDensity", _air_density)
 	_set_openfairway_property(_params, &"air_viscosity", &"AirViscosity", _air_viscosity)
-	_set_openfairway_property(_params, &"drag_scale", &"DragScale", _drag_scale)
-	_set_openfairway_property(_params, &"lift_scale", &"LiftScale", _lift_scale)
+	_set_openfairway_property(_params, &"drag_scale", &"DragScale", eff_drag)
+	_set_openfairway_property(_params, &"lift_scale", &"LiftScale", eff_lift)
 	_set_openfairway_property(_params, &"kinetic_friction", &"KineticFriction", _kinetic_friction)
 	_set_openfairway_property(_params, &"rolling_friction", &"RollingFriction", _rolling_friction)
 	_set_openfairway_property(_params, &"grass_viscosity", &"GrassViscosity", _grass_viscosity)
 	_set_openfairway_property(_params, &"critical_angle", &"CriticalAngle", _critical_angle)
 	_set_openfairway_property(_params, &"floor_normal", &"FloorNormal", floor_normal)
 	_set_openfairway_property(_params, &"rollout_impact_spin", &"RolloutImpactSpin", rollout_impact_spin_rpm)
-	_set_openfairway_property(_params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+	_set_openfairway_property(_params, &"slope_force_scale", &"SlopeForceScale", eff_slope)
 	_set_openfairway_property(_params, &"initial_launch_angle_deg", &"InitialLaunchAngleDeg", 0.0)
 	_set_openfairway_property(_params, &"is_putt", &"IsPutt", false)
 	_set_openfairway_property(_params, &"lateral_curve_scale", &"LateralCurveScale", 1.0)
 	
 	params = _params
+
+
+func _get_physics_setting(key: String, default_val: float = 1.0) -> float:
+	if GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has(key):
+		return float(GlobalSettings.range_settings.settings[key].value)
+	return default_val
+
+
+func _get_effective_drag_scale() -> float:
+	return _drag_scale * _get_physics_setting("physics_air_resistance", 1.0)
+
+
+func _get_effective_lift_scale() -> float:
+	return _lift_scale * _get_physics_setting("physics_lift_scale", 1.0)
+
+
+func _get_effective_slope_force_scale() -> float:
+	return slope_force_scale * _get_physics_setting("physics_slope_scale", 1.0)
+
+
+func _get_surface_resistance_multiplier() -> float:
+	if is_in_sand or surface_type == PhysicsEnums.SurfaceType.BUNKER:
+		return _get_physics_setting("physics_bunker_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.GREEN:
+		return _get_physics_setting("physics_green_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.ROUGH:
+		return _get_physics_setting("physics_rough_resistance", 1.0)
+	if surface_type == PhysicsEnums.SurfaceType.FAIRWAY or surface_type == PhysicsEnums.SurfaceType.FAIRWAY_SOFT or surface_type == PhysicsEnums.SurfaceType.FIRM:
+		return _get_physics_setting("physics_fairway_resistance", 1.0)
+	return 1.0
+
+
+func _on_physics_tuning_changed(_value) -> void:
+	_apply_surface_params()
+	if params != null:
+		_set_openfairway_property(params, &"drag_scale", &"DragScale", _get_effective_drag_scale())
+		_set_openfairway_property(params, &"lift_scale", &"LiftScale", _get_effective_lift_scale())
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 
 func _on_environment_changed(_value) -> void:
 	_update_environment()
@@ -1092,13 +1146,19 @@ func _apply_surface_params() -> void:
 		exponent = 0.30 # Fallback for other surfaces like FIRM
 		
 	var speed_mult = pow(10.0 / green_speed, exponent)
+	var kinetic_speed_mult = speed_mult
+	if surface_type == PhysicsEnums.SurfaceType.GREEN and not is_in_sand:
+		# Keep green rolling friction (putting Stimp speed) unchanged while avoiding
+		# unrealistically sticky kinetic impact sliding friction at default green speed.
+		kinetic_speed_mult = pow(10.0 / green_speed, 0.15)
 	
 	# Default friction scale is 1.0 (baseline calibrated to Stimp 10 physics)
 	var default_friction_scale := 1.0
+	var surface_res_mult := _get_surface_resistance_multiplier()
 	
-	_kinetic_friction *= speed_mult * default_friction_scale
-	_rolling_friction *= speed_mult * default_friction_scale
-	_grass_viscosity = float(surface_params.get("nu_g", 0.0010)) * _grass_mult
+	_kinetic_friction *= kinetic_speed_mult * default_friction_scale * surface_res_mult
+	_rolling_friction *= speed_mult * default_friction_scale * surface_res_mult
+	_grass_viscosity = float(surface_params.get("nu_g", 0.0010)) * _grass_mult * surface_res_mult
 
 	# In rain, shot rollout is reduced by 60% (2.5x friction multiplier)
 	if RainPhysics.is_rain_active():
@@ -1106,7 +1166,7 @@ func _apply_surface_params() -> void:
 		_rolling_friction *= RainPhysics.RAIN_FRICTION_MULTIPLIER
 		_grass_viscosity *= RainPhysics.RAIN_FRICTION_MULTIPLIER
 	_critical_angle = float(surface_params.get("theta_c", 0.25)) * _critical_mult
-	_spinback_response_scale = float(surface_params.get("spinback_response_scale", 0.69)) * _ball_type_spinback_mult
+	_spinback_response_scale = float(surface_params.get("spinback_response_scale", 0.69)) * _ball_type_spinback_mult * _get_physics_setting("physics_spinback_scale", 1.0)
 	_spinback_theta_boost_max = float(surface_params.get("spinback_theta_boost_max", 0.0))
 	_spinback_spin_start_rpm = float(surface_params.get("spinback_spin_start_rpm", 0.0))
 	_spinback_spin_end_rpm = float(surface_params.get("spinback_spin_end_rpm", 0.0))
@@ -1190,7 +1250,7 @@ func _update_ground_elevation() -> void:
 	if world != null and world.direct_space_state != null:
 		var ray_start := global_position + Vector3.UP * 1.0
 		var ray_end := global_position + Vector3.DOWN * 500.0
-		var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+		var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end, 1)
 		query.collide_with_areas = false
 		query.collide_with_bodies = true
 		query.exclude = [get_rid()]
@@ -1471,7 +1531,7 @@ func _physics_process(delta: float) -> void:
 		_set_openfairway_property(params, &"grass_viscosity", &"GrassViscosity", _grass_viscosity)
 		_set_openfairway_property(params, &"critical_angle", &"CriticalAngle", _critical_angle)
 		_set_openfairway_property(params, &"surface_type", &"SurfaceType", surface_type)
-		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", slope_force_scale)
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 		_set_openfairway_property(params, &"is_in_sand", &"IsInSand", is_in_sand or surface_type == PhysicsEnums.SurfaceType.BUNKER)
 		_set_openfairway_property(params, &"is_putt", &"IsPutt", is_putt)
 		_set_openfairway_property(params, &"spinback_response_scale", &"SpinbackResponseScale", _spinback_response_scale)
@@ -1512,7 +1572,7 @@ func _physics_process(delta: float) -> void:
 					var v_rel := v_ball - effective_wind
 					var v_ball_len := v_ball.length()
 					var v_rel_len := v_rel.length()
-					var cd := 0.28
+					var cd := 0.28 * _get_physics_setting("physics_air_resistance", 1.0)
 					var rho := 1.204
 					if params != null:
 						rho = float(_get_openfairway_property(params, &"air_density", &"AirDensity", 1.204))
@@ -1531,9 +1591,11 @@ func _physics_process(delta: float) -> void:
 
 		if _is_in_tree_canopy:
 			_canopy_time += delta
-			var damping_factor := lerpf(FOLIAGE_DAMPING_BASE, FOLIAGE_DAMPING_MAX, clampf(_canopy_time / FOLIAGE_RAMP_DURATION, 0.0, 1.0))
-			velocity *= (1.0 - damping_factor * delta)
-			omega *= (1.0 - damping_factor * delta)
+			var foliage_scale := _get_physics_setting("physics_foliage_damping", 1.0)
+			var damping_factor := lerpf(FOLIAGE_DAMPING_BASE, FOLIAGE_DAMPING_MAX, clampf(_canopy_time / FOLIAGE_RAMP_DURATION, 0.0, 1.0)) * foliage_scale
+			var damp_mult := clampf(1.0 - damping_factor * delta, 0.0, 1.0)
+			velocity *= damp_mult
+			omega *= damp_mult
 			
 			if _leaves_player and not _leaves_player.playing and not _skipping_flight:
 				_leaves_player.play()
@@ -1696,7 +1758,7 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 					var probe_pos := collision.get_position() + forward_dir * 0.04
 					var world := get_world_3d()
 					if world != null:
-						var step_query := PhysicsRayQueryParameters3D.create(probe_pos + Vector3.UP * 0.25, probe_pos + Vector3.DOWN * 0.35)
+						var step_query := PhysicsRayQueryParameters3D.create(probe_pos + Vector3.UP * 0.25, probe_pos + Vector3.DOWN * 0.35, 1)
 						step_query.collide_with_areas = false
 						step_query.collide_with_bodies = true
 						step_query.exclude = [get_rid()]
@@ -1846,10 +1908,12 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 						velocity = (normal * b_norm * RainPhysics.RAIN_BOUNCE_RETENTION) + (b_tang * RainPhysics.RAIN_BOUNCE_RETENTION)
 
 					# Ball type bounce retention (Soft dampens bounce/rollout, Distance livens bounce/rollout)
-					if not is_putt and absf(_ball_type_bounce_retention - 1.0) > 0.0001:
+					var user_bounce_scale := _get_physics_setting("physics_bounce_scale", 1.0)
+					var combined_bounce_retention := _ball_type_bounce_retention * user_bounce_scale
+					if not is_putt and absf(combined_bounce_retention - 1.0) > 0.0001:
 						var bt_norm := velocity.dot(normal)
 						var bt_tang := velocity - (normal * bt_norm)
-						velocity = (normal * bt_norm * _ball_type_bounce_retention) + (bt_tang * _ball_type_bounce_retention)
+						velocity = (normal * bt_norm * combined_bounce_retention) + (bt_tang * combined_bounce_retention)
 
 				print("  Velocity after bounce: ", velocity, " (%.2f m/s)" % velocity.length())
 				var normal_velocity := velocity.dot(normal)
@@ -2018,7 +2082,7 @@ func _try_recover_to_ground() -> bool:
 
 	var ray_start := global_position + Vector3.UP * GROUND_RAYCAST_UP
 	var ray_end := global_position + Vector3.DOWN * GROUND_RAYCAST_DOWN
-	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end, 1)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
 	var excludes: Array[RID] = [get_rid()]
@@ -2066,7 +2130,7 @@ func _try_probe_ground() -> Dictionary:
 
 	var ray_start := global_position + Vector3.UP * 1.5
 	var ray_end := global_position + Vector3.DOWN * 4.0
-	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end, 1)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
 	var excludes: Array[RID] = [get_rid()]
@@ -2490,6 +2554,32 @@ func _has_course_green_geometry() -> bool:
 	return false
 
 
+const FRINGE_WIDTH_M: float = 1.5
+
+var _cached_is_pos_in_bunker_pos: Vector3 = Vector3.INF
+var _cached_is_pos_in_bunker_res: bool = false
+
+func _is_position_in_bunker(pos: Vector3) -> bool:
+	if pos.is_equal_approx(_cached_is_pos_in_bunker_pos):
+		return _cached_is_pos_in_bunker_res
+	_cached_is_pos_in_bunker_pos = pos
+	_cached_is_pos_in_bunker_res = _calc_is_position_in_bunker(pos)
+	return _cached_is_pos_in_bunker_res
+
+func _calc_is_position_in_bunker(pos: Vector3) -> bool:
+	var course = null
+	var player_parent = get_parent()
+	if player_parent != null:
+		course = player_parent.get_parent()
+	if course == null or not course.has_method("get_distance_to_nearest_bunker"):
+		var root = get_tree().current_scene if (is_inside_tree() and get_tree() != null) else null
+		if root != null and root.has_method("get_distance_to_nearest_bunker"):
+			course = root
+	if course != null and course.has_method("get_distance_to_nearest_bunker"):
+		return float(course.get_distance_to_nearest_bunker(pos)) <= 0.001
+	return false
+
+
 var _cached_is_pos_on_fringe_pos: Vector3 = Vector3.INF
 var _cached_is_pos_on_fringe_res: bool = false
 
@@ -2503,6 +2593,8 @@ func _is_position_on_fringe(pos: Vector3) -> bool:
 func _calc_is_position_on_fringe(pos: Vector3) -> bool:
 	if _is_position_on_wrong_green(pos):
 		return false
+	if _is_position_in_bunker(pos):
+		return false
 	var course = null
 	var player_parent = get_parent()
 	if player_parent != null:
@@ -2514,12 +2606,12 @@ func _calc_is_position_on_fringe(pos: Vector3) -> bool:
 	if course != null:
 		if course.has_method("get_distance_to_current_green"):
 			var d: float = course.get_distance_to_current_green(pos)
-			if d > 0.05 and d <= 2.5:
+			if d > 0.001 and d <= FRINGE_WIDTH_M:
 				return true
 			return false
 		if course.has_method("get_distance_to_nearest_green"):
 			var d: float = course.get_distance_to_nearest_green(pos)
-			if d > 0.05 and d <= 2.5:
+			if d > 0.001 and d <= FRINGE_WIDTH_M:
 				return true
 	return false
 
@@ -2867,19 +2959,22 @@ func hit_from_data(data: Dictionary) -> void:
 		lateral_curve_scale = float(GlobalSettings.range_settings.shot_curve_sensitivity.value)
 
 	if params != null:
+		var eff_drag := _get_effective_drag_scale()
+		var eff_lift := _get_effective_lift_scale()
 		if _physics_params_factory != null:
 			_call_openfairway_method(
 				_physics_params_factory,
 				&"configure_shot",
 				&"ConfigureShot",
-				[params, _air_density, _air_viscosity, _drag_scale, _lift_scale, vla_deg, speed_mph, total_spin, is_putt, lateral_curve_scale]
+				[params, _air_density, _air_viscosity, eff_drag, eff_lift, vla_deg, speed_mph, total_spin, is_putt, lateral_curve_scale]
 			)
 		else:
-			_set_openfairway_property(params, &"drag_scale", &"DragScale", _drag_scale)
-			_set_openfairway_property(params, &"lift_scale", &"LiftScale", _lift_scale)
+			_set_openfairway_property(params, &"drag_scale", &"DragScale", eff_drag)
+			_set_openfairway_property(params, &"lift_scale", &"LiftScale", eff_lift)
 			_set_openfairway_property(params, &"initial_launch_angle_deg", &"InitialLaunchAngleDeg", vla_deg)
 			_set_openfairway_property(params, &"is_putt", &"IsPutt", is_putt)
 			_set_openfairway_property(params, &"lateral_curve_scale", &"LateralCurveScale", lateral_curve_scale)
+		_set_openfairway_property(params, &"slope_force_scale", &"SlopeForceScale", _get_effective_slope_force_scale())
 
 	shot_start_pos = position
 	shot_start_pos_global = global_position
@@ -3025,10 +3120,11 @@ func _update_surface_from_collider(collider: Object) -> void:
 	water_collider = null
 
 	var name_lower = collider.name.to_lower()
+	var on_bunker_geo = _is_position_in_bunker(global_position)
 	var on_wrong_green = _is_position_on_wrong_green(global_position)
-	var on_green_geo = (not on_wrong_green) and _is_position_on_green(global_position)
-	var on_fairway_geo = (not on_wrong_green) and (not on_green_geo) and _is_position_on_fairway(global_position)
-	var is_sand = (collider.has_meta("is_sand") and bool(collider.get_meta("is_sand"))) or name_lower.contains("bunker") or name_lower.contains("sand") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.BUNKER)
+	var on_green_geo = (not on_bunker_geo) and (not on_wrong_green) and _is_position_on_green(global_position)
+	var on_fairway_geo = (not on_bunker_geo) and (not on_wrong_green) and (not on_green_geo) and _is_position_on_fairway(global_position)
+	var is_sand = on_bunker_geo or (collider.has_meta("is_sand") and bool(collider.get_meta("is_sand"))) or name_lower.contains("bunker") or name_lower.contains("sand") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.BUNKER)
 	var is_green = (not on_wrong_green) and (on_green_geo or name_lower.contains("green") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.GREEN))
 	var is_cart_path = (collider.has_meta("is_cart_path") and bool(collider.get_meta("is_cart_path"))) or (collider.has_meta("is_road") and bool(collider.get_meta("is_road"))) or (collider.has_meta("is_cart_bridge") and bool(collider.get_meta("is_cart_bridge"))) or name_lower.contains("cartpath") or name_lower.contains("cartbridge") or name_lower.contains("road_static") or name_lower.contains("cart_path")
 	var is_tee = name_lower.contains("tee")
@@ -3155,8 +3251,13 @@ func _update_surface_from_underneath() -> void:
 		water_collider = null
 		var changed_sand = is_in_sand
 		is_in_sand = false
-		set_surface(PhysicsEnums.SurfaceType.FAIRWAY)
-		lie_type = "teebox"
+		if has_meta("capture_surface_override"):
+			var override_surface := int(get_meta("capture_surface_override"))
+			set_surface(override_surface)
+			lie_type = "green" if override_surface == PhysicsEnums.SurfaceType.GREEN else "fairway"
+		else:
+			set_surface(PhysicsEnums.SurfaceType.FAIRWAY)
+			lie_type = "teebox"
 		if changed_sand:
 			_apply_surface_params()
 		return
@@ -3164,7 +3265,9 @@ func _update_surface_from_underneath() -> void:
 	var world := get_world_3d()
 	if world == null:
 		return
-	var query = PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 0.5, global_position + Vector3.DOWN * 0.6)
+	# Use a generous vertical window (+/- 2.0m) so deep sculpted bunker bowls and undulating terrain
+	# still hit their surface StaticBody3D colliders reliably (including Layer 4 surface-zone overlays).
+	var query = PhysicsRayQueryParameters3D.create(global_position + Vector3.UP * 2.0, global_position + Vector3.DOWN * 2.0, 1 | 8)
 	query.collide_with_areas = false
 	query.collide_with_bodies = true
 	query.exclude = [get_rid()]
@@ -3201,10 +3304,23 @@ func _update_surface_from_underneath() -> void:
 		else:
 			break
 
-	var on_green_geo = _is_position_on_green(global_position)
-	var on_fairway_geo = (not _is_position_on_wrong_green(global_position)) and (not on_green_geo) and _is_position_on_fairway(global_position)
+	var on_bunker_geo = _is_position_in_bunker(global_position)
+	var on_green_geo = (not on_bunker_geo) and _is_position_on_green(global_position)
+	var on_fairway_geo = (not on_bunker_geo) and (not _is_position_on_wrong_green(global_position)) and (not on_green_geo) and _is_position_on_fairway(global_position)
 
 	if hit_colliders.is_empty():
+		# Priority 1: Check geometric bunker inclusion first (beats green/fringe/fairway/rough)
+		if on_bunker_geo:
+			is_in_water = false
+			water_collider = null
+			var changed_sand = not is_in_sand
+			is_in_sand = true
+			set_surface(PhysicsEnums.SurfaceType.BUNKER)
+			lie_type = "sand"
+			if changed_sand:
+				_apply_surface_params()
+			return
+
 		var has_green_geo := _has_course_green_geometry()
 		# Check if we are on green
 		if on_green_geo or (is_putt and not is_in_sand and not has_green_geo):
@@ -3276,7 +3392,7 @@ func _update_surface_from_underneath() -> void:
 		if collider.has_meta("is_water") and bool(collider.get_meta("is_water")):
 			priority = 7
 		# 2. Check for sand
-		elif (collider.has_meta("is_sand") and bool(collider.get_meta("is_sand"))) or collider.name.to_lower().contains("bunker") or collider.name.to_lower().contains("sand") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.BUNKER):
+		elif on_bunker_geo or (collider.has_meta("is_sand") and bool(collider.get_meta("is_sand"))) or collider.name.to_lower().contains("bunker") or collider.name.to_lower().contains("sand") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.BUNKER):
 			priority = 6
 		# 3. Check for green
 		elif (not _is_position_on_wrong_green(global_position)) and (on_green_geo or collider.name.to_lower().contains("green") or (collider.has_meta("surface_type") and int(collider.get_meta("surface_type")) == PhysicsEnums.SurfaceType.GREEN)):

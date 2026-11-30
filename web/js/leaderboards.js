@@ -2,6 +2,49 @@ import { db, collection, query, where, orderBy, limit, getDocs, auth } from "./f
 
 const LB_CACHE_TTL_MS = 10 * 60 * 1000; // 10 minutes (Hole H21)
 
+export const LEADERBOARD_TIMEFRAMES = [
+  { id: "daily", name: "Daily", shortLabel: "today" },
+  { id: "weekly", name: "Weekly", shortLabel: "this week" },
+  { id: "monthly", name: "Monthly", shortLabel: "this month" },
+  { id: "all_time", name: "All Time", shortLabel: "all time" }
+];
+
+export function getPeriodStartUnix(timeframeId, unixSec = Math.floor(Date.now() / 1000)) {
+  if (timeframeId === "all_time") return 0;
+  const d = new Date(unixSec * 1000);
+  const dayStart = Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) / 1000);
+  if (timeframeId === "daily") return dayStart;
+  if (timeframeId === "weekly") {
+    const isoWeekday = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
+    return dayStart - (isoWeekday - 1) * 86400;
+  }
+  if (timeframeId === "monthly") {
+    return Math.floor(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1) / 1000);
+  }
+  return 0;
+}
+
+export function getPeriodKey(timeframeId, unixSec = Math.floor(Date.now() / 1000)) {
+  if (timeframeId === "all_time") return "";
+  const d = new Date(unixSec * 1000);
+  const yyyy = String(d.getUTCFullYear()).padStart(4, "0");
+  const mm = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(d.getUTCDate()).padStart(2, "0");
+  if (timeframeId === "daily") return `daily_${yyyy}-${mm}-${dd}`;
+  if (timeframeId === "weekly") {
+    const weekStart = getPeriodStartUnix("weekly", unixSec);
+    const thursdayUnix = weekStart + 3 * 86400;
+    const thuDate = new Date(thursdayUnix * 1000);
+    const isoYear = thuDate.getUTCFullYear();
+    const jan1Unix = Math.floor(Date.UTC(isoYear, 0, 1) / 1000);
+    const dayOfYear = Math.floor((thursdayUnix - jan1Unix) / 86400);
+    const isoWeek = Math.floor(dayOfYear / 7) + 1;
+    return `weekly_${String(isoYear).padStart(4, "0")}-W${String(isoWeek).padStart(2, "0")}`;
+  }
+  if (timeframeId === "monthly") return `monthly_${yyyy}-${mm}`;
+  return "";
+}
+
 export const LEADERBOARD_CATEGORIES = [
   {
     id: "longest_drive",
@@ -80,9 +123,27 @@ export const LEADERBOARD_CATEGORIES = [
   }
 ];
 
+let currentTimeframeId = "all_time";
 let currentCategoryId = "longest_drive";
 
 export function initLeaderboards() {
+  const tfContainer = document.getElementById("lb-timeframes");
+  if (tfContainer) {
+    tfContainer.innerHTML = "";
+    LEADERBOARD_TIMEFRAMES.forEach((tf) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.role = "tab";
+      btn.className = `lb-timeframe-btn ${tf.id === currentTimeframeId ? "active" : ""}`;
+      btn.dataset.timeframe = tf.id;
+      btn.setAttribute("aria-selected", tf.id === currentTimeframeId ? "true" : "false");
+      btn.textContent = tf.name;
+      btn.addEventListener("click", () => switchTimeframe(tf.id));
+      tfContainer.appendChild(btn);
+    });
+    updatePeriodHint();
+  }
+
   const tabsContainer = document.getElementById("lb-tabs");
   if (!tabsContainer) return;
 
@@ -101,11 +162,37 @@ export function initLeaderboards() {
   const refreshBtn = document.getElementById("lb-refresh-btn");
   if (refreshBtn) {
     refreshBtn.addEventListener("click", () => {
-      loadCategory(currentCategoryId, true);
+      loadCategory(currentCategoryId, true, currentTimeframeId);
     });
   }
 
-  loadCategory(currentCategoryId, false);
+  loadCategory(currentCategoryId, false, currentTimeframeId);
+}
+
+function updatePeriodHint() {
+  const hintEl = document.getElementById("lb-period-hint");
+  if (!hintEl) return;
+  const pkey = getPeriodKey(currentTimeframeId);
+  if (currentTimeframeId === "daily") {
+    hintEl.textContent = `Daily Rankings • ${pkey.replace("daily_", "")} (UTC)`;
+  } else if (currentTimeframeId === "weekly") {
+    hintEl.textContent = `Weekly Rankings • ${pkey.replace("weekly_", "")} (UTC)`;
+  } else if (currentTimeframeId === "monthly") {
+    hintEl.textContent = `Monthly Rankings • ${pkey.replace("monthly_", "")} (UTC)`;
+  } else {
+    hintEl.textContent = "All-Time Global Rankings";
+  }
+}
+
+export function switchTimeframe(timeframeId) {
+  currentTimeframeId = timeframeId;
+  document.querySelectorAll(".lb-timeframe-btn").forEach((btn) => {
+    const isActive = btn.dataset.timeframe === timeframeId;
+    btn.classList.toggle("active", isActive);
+    btn.setAttribute("aria-selected", isActive ? "true" : "false");
+  });
+  updatePeriodHint();
+  loadCategory(currentCategoryId, false, currentTimeframeId);
 }
 
 export function switchCategory(categoryId) {
@@ -113,10 +200,10 @@ export function switchCategory(categoryId) {
   document.querySelectorAll(".lb-tab-btn").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.category === categoryId);
   });
-  loadCategory(categoryId, false);
+  loadCategory(categoryId, false, currentTimeframeId);
 }
 
-async function loadCategory(categoryId, forceRefresh = false) {
+async function loadCategory(categoryId, forceRefresh = false, timeframeId = currentTimeframeId) {
   const category = LEADERBOARD_CATEGORIES.find((c) => c.id === categoryId);
   if (!category) return;
 
@@ -124,7 +211,8 @@ async function loadCategory(categoryId, forceRefresh = false) {
   const cacheStatusEl = document.getElementById("lb-cache-status");
   if (!contentArea) return;
 
-  const cacheKey = `hgs_lb_${categoryId}`;
+  const periodKey = getPeriodKey(timeframeId);
+  const cacheKey = `hgs_lb_${periodKey || "all_time"}_${categoryId}`;
 
   // 1. Check sessionStorage cache
   if (!forceRefresh) {
@@ -139,7 +227,7 @@ async function loadCategory(categoryId, forceRefresh = false) {
             if (cacheStatusEl) {
               cacheStatusEl.textContent = `Cached (refreshes in ~${remainingMins}m)`;
             }
-            renderTable(contentArea, category, cached.data);
+            renderTable(contentArea, category, cached.data, timeframeId);
             return;
           }
         }
@@ -149,13 +237,17 @@ async function loadCategory(categoryId, forceRefresh = false) {
     }
   }
 
-  // 2. Fetch from Cloud Firestore public_profiles collection
+  // 2. Fetch from Cloud Firestore public_profiles (all_time) or leaderboard_periods/{periodKey}/entries
   renderLoading(contentArea);
   if (cacheStatusEl) {
     cacheStatusEl.textContent = "Fetching live rankings…";
   }
 
   try {
+    const targetCol = periodKey
+      ? collection(db, "leaderboard_periods", periodKey, "entries")
+      : collection(db, "public_profiles");
+
     let q;
     const filterPositive = (
       category.id === "longest_drive" ||
@@ -166,14 +258,14 @@ async function loadCategory(categoryId, forceRefresh = false) {
     );
     if (filterPositive) {
       q = query(
-        collection(db, "public_profiles"),
+        targetCol,
         where(category.field, ">", 0),
         orderBy(category.field, category.direction),
         limit(25)
       );
     } else {
       q = query(
-        collection(db, "public_profiles"),
+        targetCol,
         orderBy(category.field, category.direction),
         limit(25)
       );
@@ -186,7 +278,7 @@ async function loadCategory(categoryId, forceRefresh = false) {
       if (filterPositive) {
         // Fallback to simple orderBy if composite index/where filter rejected
         q = query(
-          collection(db, "public_profiles"),
+          targetCol,
           orderBy(category.field, category.direction),
           limit(25)
         );
@@ -222,9 +314,9 @@ async function loadCategory(categoryId, forceRefresh = false) {
         cacheStatusEl.textContent = "Live data";
       }
     }
-    renderTable(contentArea, category, filteredRows);
+    renderTable(contentArea, category, filteredRows, timeframeId);
   } catch (err) {
-    console.error(`Leaderboard error for ${categoryId}:`, err);
+    console.error(`Leaderboard error for ${timeframeId}/${categoryId}:`, err);
     sessionStorage.removeItem(cacheKey);
     renderError(contentArea, err.message);
     if (cacheStatusEl) {
@@ -252,7 +344,7 @@ function renderError(container, message) {
   `;
 }
 
-function renderTable(container, category, rows) {
+function renderTable(container, category, rows, timeframeId = currentTimeframeId) {
   const filterPositive = (
     category.id === "longest_drive" ||
     category.id === "longest_putt" ||
@@ -270,10 +362,14 @@ function renderTable(container, category, rows) {
   });
 
   if (!filteredRows || filteredRows.length === 0) {
+    const tfObj = LEADERBOARD_TIMEFRAMES.find((t) => t.id === timeframeId);
+    const emptyMsg = timeframeId === "all_time"
+      ? category.emptyText
+      : `No ${category.name.toLowerCase()} records posted yet for ${tfObj?.shortLabel || timeframeId}. Hit the course or range to claim #1!`;
     container.innerHTML = `
       <div class="empty-state">
         <span class="empty-icon">${category.icon}</span>
-        <p>${category.emptyText}</p>
+        <p>${emptyMsg}</p>
       </div>
     `;
     return;
@@ -341,5 +437,5 @@ function escapeHtml(str) {
 }
 
 window.hgsRefreshLeaderboard = () => {
-  loadCategory(currentCategoryId, true);
+  loadCategory(currentCategoryId, true, currentTimeframeId);
 };
