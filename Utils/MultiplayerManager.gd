@@ -177,6 +177,7 @@ func setup_game(player_configs: Array, config_data: Dictionary, p_scene_path: St
 			if ca != null and ca.has_method("get_uid"):
 				my_uid = ca.get_uid()
 		var p_is_remote: bool = bool(config.get("is_remote", (not p_owner_uid.is_empty() and not my_uid.is_empty() and p_owner_uid != my_uid)))
+		var p_is_computer: bool = bool(config.get("is_computer", false))
 
 		var p := {
 			"name": p_name,
@@ -193,6 +194,11 @@ func setup_game(player_configs: Array, config_data: Dictionary, p_scene_path: St
 			"owner_uid": p_owner_uid,
 			"cloud_uid": p_cloud_uid,
 			"is_remote": p_is_remote,
+			"is_computer": p_is_computer,
+			"is_career_human": bool(config.get("is_career_human", false)),
+			"is_career_partner": bool(config.get("is_career_partner", false)),
+			"career_golfer_id": str(config.get("career_golfer_id", "")),
+			"career_golfer_profile": config.get("career_golfer_profile", {}),
 			"strokes": 0,
 			"total_strokes": 0,
 			"last_hole_score": 0,
@@ -218,7 +224,7 @@ func setup_game(player_configs: Array, config_data: Dictionary, p_scene_path: St
 			"last_starting_pos": Vector3.ZERO
 		}
 		players.append(p)
-		if not p.get("is_remote", false):
+		if not p.get("is_remote", false) and not p.get("is_computer", false):
 			register_player(p_name, p_email, p_avatar, p_bag, config.get("tee", "Blue"), p_skill, p_handedness, p_ball_graphic, p_ball_type)
 		skins_won[p_name] = 0
 		
@@ -685,6 +691,14 @@ func is_active_player_holed_out() -> bool:
 		return false
 	return bool(active_p.get("holed_out", false))
 
+func is_active_player_computer() -> bool:
+	if players.is_empty():
+		return false
+	var active_p = get_active_player()
+	if active_p.is_empty():
+		return false
+	return bool(active_p.get("is_computer", false))
+
 func is_current_hole_completed() -> bool:
 	if players.is_empty():
 		return false
@@ -714,6 +728,10 @@ func clear_last_shot() -> void:
 	last_shot_info.clear()
 
 func can_mulligan() -> bool:
+	if has_node("/root/CareerManager"):
+		var cm = get_node("/root/CareerManager")
+		if cm != null and cm.is_career_round_active() and not cm.is_mulligan_allowed_in_active_round():
+			return false
 	if players.is_empty():
 		return false
 	var hole_id = hole_ids[current_hole_index] if not hole_ids.is_empty() else ""
@@ -848,14 +866,14 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 		}
 		active_player["shot_stats"][hole_id].append(stat_entry)
 
-		# Also record the shot globally
+		# Also record the shot globally (skip for remote and computer players)
 		var p_name = active_player.get("name", "")
 		prev_longest_drive = -1.0
-		var is_remote: bool = bool(active_player.get("is_remote", false))
-		if not p_name.is_empty() and not is_remote:
+		var is_non_local_human: bool = bool(active_player.get("is_remote", false)) or bool(active_player.get("is_computer", false))
+		if not p_name.is_empty() and not is_non_local_human:
 			prev_longest_drive = get_player_longest_drive(p_name)
 		recorded = false
-		if not p_name.is_empty() and not current_club.is_empty() and not is_remote:
+		if not p_name.is_empty() and not current_club.is_empty() and not is_non_local_human:
 			recorded = record_global_shot(p_name, current_club, raw_shot_data)
 
 	# Track lies and shot achievements
@@ -879,7 +897,8 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 	else:
 		active_player["last_putt_dist_yards"] = 0.0
 
-	if has_node("/root/AchievementManager") and not practice_mode_active and is_club_averages_tracking_enabled() and recorded and not active_player.get("is_remote", false):
+	var is_non_local_human_ach: bool = bool(active_player.get("is_remote", false)) or bool(active_player.get("is_computer", false))
+	if has_node("/root/AchievementManager") and not practice_mode_active and is_club_averages_tracking_enabled() and recorded and not is_non_local_human_ach:
 		var total_yds = (raw_shot_data.get("TotalDistance", 0.0) as float) * 1.09361
 		get_node("/root/AchievementManager").check_shot_achievements(active_player.get("name", ""), shot_club, total_yds, prev_longest_drive)
 
@@ -903,7 +922,7 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 			active_player["holed_out"] = true
 			print("[MultiplayerManager] Player %s holed out! Score: %d" % [active_player["name"], active_player["strokes"]])
 			var putt_dist = active_player.get("last_putt_dist_yards", 0.0)
-			if is_actual_putt and putt_dist > 0.0 and not active_player.get("is_remote", false):
+			if is_actual_putt and putt_dist > 0.0 and not is_non_local_human_ach:
 				var putt_ft = putt_dist * 3.0
 				var p_src = raw_shot_data.get("src", "")
 				if p_src == "":
@@ -915,7 +934,7 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 					gs_clap.play_golf_clap()
 			if has_node("/root/AnnouncerEngine"):
 				get_node("/root/AnnouncerEngine").call("AnnounceHoleScore", active_player["name"], active_player["strokes"], par)
-			if has_node("/root/AchievementManager") and not active_player.get("is_remote", false):
+			if has_node("/root/AchievementManager") and not is_non_local_human_ach:
 				var shot_dist = active_player.get("last_shot_distance_yards", 0.0)
 				var pass_putt_dist = putt_dist if is_actual_putt else 0.0
 				get_node("/root/AchievementManager").check_hole_achievements(active_player.get("name", ""), par, active_player["strokes"], active_player.get("lies_in_hole", []), pass_putt_dist, true, shot_club, shot_dist)
@@ -2069,17 +2088,20 @@ func skip_catch_up() -> void:
 func add_new_player(player_name: String, tee_color: String) -> void:
 	add_new_player_with_mode(player_name, tee_color, "current_hole")
 
-func add_new_player_with_mode(player_name: String, tee_color: String, mode: String = "current_hole") -> void:
-	var reg = get_registered_player(player_name)
+func add_new_player_with_mode(player_name: String, tee_color: String, mode: String = "current_hole", is_computer: bool = false, skill_level: String = "mid_handicap") -> void:
+	var reg = {} if is_computer else get_registered_player(player_name)
 	var p_email = reg.get("email", "")
 	var p_avatar = reg.get("avatar", "")
-	var p_handedness = int(reg.get("handedness", 0))
-	var p_ball_graphic = str(reg.get("ball_graphic", "single_line"))
-	var p_ball_type = get_player_ball_type(player_name)
+	var p_handedness = 0 if is_computer else int(reg.get("handedness", 0))
+	var p_ball_graphic = "single_line" if is_computer else str(reg.get("ball_graphic", "single_line"))
+	var p_ball_type = BallTypePhysics.TYPE_STANDARD if is_computer else get_player_ball_type(player_name)
+	var p_skill = skill_level if is_computer else str(reg.get("skill_level", skill_level))
 
 	var p := {
 		"name": player_name,
 		"tee": tee_color,
+		"is_computer": is_computer,
+		"skill_level": p_skill,
 		"strokes": 0,
 		"total_strokes": 0,
 		"last_hole_score": 0,
@@ -2112,7 +2134,8 @@ func add_new_player_with_mode(player_name: String, tee_color: String, mode: Stri
 	
 	if mode == "catch_up" and current_hole_index > 0:
 		players.append(p)
-		register_player(player_name, p_email, p_avatar, [], "", "mid_handicap", p_handedness, p_ball_graphic, p_ball_type)
+		if not is_computer:
+			register_player(player_name, p_email, p_avatar, [], "", p_skill, p_handedness, p_ball_graphic, p_ball_type)
 		print("[MultiplayerManager] Added player %s mid-game in catch-up mode." % player_name)
 		start_catch_up_mode(p, 0, current_hole_index, false)
 		recalculate_turn_order()
@@ -2134,7 +2157,8 @@ func add_new_player_with_mode(player_name: String, tee_color: String, mode: Stri
 			p["last_starting_pos"] = p["position"]
 			
 		players.append(p)
-		register_player(player_name, p_email, p_avatar, [], "", "mid_handicap", p_handedness, p_ball_graphic, p_ball_type)
+		if not is_computer:
+			register_player(player_name, p_email, p_avatar, [], "", p_skill, p_handedness, p_ball_graphic, p_ball_type)
 		print("[MultiplayerManager] Added new player mid-game: %s on hole %d" % [player_name, get_current_hole_number()])
 		save_current_match()
 		recalculate_turn_order()
@@ -2200,28 +2224,8 @@ func toggle_player_active(idx: int, active: bool) -> void:
 
 # --- Saving & Resuming Match State ---
 
-func save_current_match() -> void:
-	if current_match_id.is_empty():
-		return
-	if has_node("/root/OnlineSession"):
-		var sess = get_node("/root/OnlineSession")
-		if sess.is_online_match and bool(sess.get("is_spectator")):
-			return
-		
-	var save_dir = "user://match_history"
-	if not DirAccess.dir_exists_absolute(save_dir):
-		var err = DirAccess.make_dir_recursive_absolute(save_dir)
-		if err != OK:
-			push_error("[MultiplayerManager] Failed to create match history directory")
-			return
-			
-	var file_path = save_dir.path_join(current_match_id + ".json")
-	var f = FileAccess.open(file_path, FileAccess.WRITE)
-	if f == null:
-		push_error("[MultiplayerManager] Failed to write save file: " + file_path)
-		return
-		
-	var data = {
+func build_match_snapshot_dict() -> Dictionary:
+	return {
 		"match_id": current_match_id,
 		"course_title": course_title,
 		"scene_path": scene_path,
@@ -2246,6 +2250,30 @@ func save_current_match() -> void:
 		"hole_ctp_results": hole_ctp_results,
 		"starred": current_match_starred
 	}
+
+
+func save_current_match() -> void:
+	if current_match_id.is_empty():
+		return
+	if has_node("/root/OnlineSession"):
+		var sess = get_node("/root/OnlineSession")
+		if sess.is_online_match and bool(sess.get("is_spectator")):
+			return
+		
+	var save_dir = "user://match_history"
+	if not DirAccess.dir_exists_absolute(save_dir):
+		var err = DirAccess.make_dir_recursive_absolute(save_dir)
+		if err != OK:
+			push_error("[MultiplayerManager] Failed to create match history directory")
+			return
+			
+	var file_path = save_dir.path_join(current_match_id + ".json")
+	var f = FileAccess.open(file_path, FileAccess.WRITE)
+	if f == null:
+		push_error("[MultiplayerManager] Failed to write save file: " + file_path)
+		return
+		
+	var data = build_match_snapshot_dict()
 	
 	f.store_string(JSON.stringify(data, "\t", false))
 	f.close()
@@ -2570,7 +2598,7 @@ func _extract_history_player_keys(match_json: Dictionary) -> Array[String]:
 	var players_list = match_json.get("players", [])
 	if typeof(players_list) == TYPE_ARRAY:
 		for p in players_list:
-			if typeof(p) == TYPE_DICTIONARY and not bool(p.get("is_remote", false)):
+			if typeof(p) == TYPE_DICTIONARY and not bool(p.get("is_remote", false)) and not bool(p.get("is_computer", false)):
 				var p_key := str(p.get("name", "")).strip_edges().to_lower()
 				if not p_key.is_empty() and not seen.has(p_key):
 					seen[p_key] = true
@@ -3715,7 +3743,7 @@ func record_global_shot(player_name: String, club_name: String, raw_shot: Dictio
 	if player_name.is_empty() or club_name.is_empty():
 		return false
 	for p in players:
-		if p.get("name", "") == player_name and p.get("is_remote", false):
+		if p.get("name", "") == player_name and (p.get("is_remote", false) or p.get("is_computer", false) or p.get("is_career_partner", false)):
 			return false
 	var canonical_name = get_canonical_player_name(player_name)
 	var club_code = normalize_club_code(club_name)

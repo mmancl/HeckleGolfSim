@@ -66,7 +66,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.03, 0.05, 0.08, 0.85)
+color = Color(0.02, 0.032, 0.055, 0.82)
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -80,128 +80,152 @@ grow_vertical = 2
 unique_name_in_owner = true
 custom_minimum_size = Vector2(620, 480)
 layout_mode = 2
+clip_contents = true
 theme_override_styles/panel = SubResource("StyleBoxFlat_modal_bg")
 
-[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel"]
+[node name="OuterVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 22
+theme_override_constants/separation = 0
+
+[node name="TopAccentBar" type="ColorRect" parent="CenterContainer/ModalPanel/OuterVBox"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+color = Color(0.22, 0.741, 0.973, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel/OuterVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/margin_left = 24
 theme_override_constants/margin_top = 18
-theme_override_constants/margin_right = 22
+theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 18
 
-[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="TitleVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="HeaderIconSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(32, 32)
+layout_mode = 2
+
+[node name="TitleVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 2
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
 theme_override_font_sizes/font_size = 24
-text = "📡 Connect Launch Monitor"
+text = "CONNECT LAUNCH MONITOR"
 
-[node name="SubtitleLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+[node name="SubtitleLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.65, 0.72, 0.82, 1)
-theme_override_font_sizes/font_size = 14
-text = "Pair via Bluetooth or configure your GSPro network bridge. [Q / E or LB / RB to switch tabs]"
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 13
+text = "Pair via Bluetooth or configure your GSPro / FSX bridge. [Q / E or LB / RB to switch tabs]"
 
-[node name="CloseHeaderButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="HeaderStatusSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="CloseHeaderButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
-size_flags_vertical = 0
-theme_override_font_sizes/font_size = 18
-text = "✕"
+size_flags_vertical = 4
+tooltip_text = "Close"
+text = ""
 
-[node name="HeaderSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="TabPillsSlot" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
+unique_name_in_owner = true
 layout_mode = 2
+alignment = 1
 
-[node name="TabContainer" type="TabContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="TabContainer" type="TabContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_font_sizes/font_size = 15
+tabs_visible = false
 clip_tabs = false
 
-[node name="BluetoothTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer"]
+[node name="BluetoothTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="BluetoothVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab"]
+[node name="BluetoothVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 12
 
-[node name="DeviceCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox"]
+[node name="DeviceCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="DeviceVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard"]
+[node name="DeviceVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="DeviceTypeHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
+[node name="DeviceTypeHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="DeviceTypeLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/DeviceTypeHBox"]
+[node name="DeviceTypeLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/DeviceTypeHBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 15
 text = "Device Filter:"
 
-[node name="DeviceTypeOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/DeviceTypeHBox"]
+[node name="DeviceTypeOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/DeviceTypeHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="DeviceLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
+[node name="DeviceLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 16
 text = "Discovered Bluetooth Devices:"
 
-[node name="DeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
+[node name="DeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="ActionButtonsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
+[node name="ActionButtonsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="ScanButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
+[node name="ScanButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "🔍 Scan"
+text = "Scan"
 
-[node name="ConnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
+[node name="ConnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "⚡ Connect"
+text = "Connect"
 
-[node name="DisconnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
+[node name="DisconnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/DeviceCard/DeviceVBox/ActionButtonsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 48)
 layout_mode = 2
@@ -209,20 +233,20 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
 text = "Disconnect"
 
-[node name="StatusCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox"]
+[node name="StatusCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="StatusVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard"]
+[node name="StatusVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="StatusHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox"]
+[node name="StatusHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox"]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="StatusLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox/StatusHBox"]
+[node name="StatusLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox/StatusHBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -230,101 +254,101 @@ theme_override_colors/font_color = Color(0.9, 0.94, 0.98, 1)
 theme_override_font_sizes/font_size = 16
 text = "Status: Disconnected"
 
-[node name="BatteryLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox/StatusHBox"]
+[node name="BatteryLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox/StatusHBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.7, 0.85, 0.75, 1)
 theme_override_font_sizes/font_size = 15
 
-[node name="HintLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox"]
+[node name="HintLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BluetoothTab/BluetoothVBox/StatusCard/StatusVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.55, 0.65, 0.75, 1)
 theme_override_font_sizes/font_size = 13
-text = "💡 Power on your launch monitor before scanning. For Garmin Approach R10, hold the power button until the LED flashes blue. You can also pair or change settings at any time in Settings."
+text = "Power on your launch monitor before scanning. For Garmin Approach R10, hold the power button until the LED flashes blue. You can also pair or change settings at any time in Settings."
 autowrap_mode = 3
 
-[node name="OtherTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer"]
+[node name="OtherTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="OtherVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab"]
+[node name="OtherVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 12
 
-[node name="OtherSelectorCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
+[node name="OtherSelectorCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="SelectorVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard"]
+[node name="SelectorVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="OtherDeviceLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard/SelectorVBox"]
+[node name="OtherDeviceLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard/SelectorVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 16
 text = "Select Your Launch Monitor / Bridge:"
 
-[node name="OtherDeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard/SelectorVBox"]
+[node name="OtherDeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/OtherSelectorCard/SelectorVBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 50)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="NetworkConfigCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
+[node name="NetworkConfigCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="ConfigVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard"]
+[node name="ConfigVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="ConfigTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
+[node name="ConfigTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.55, 1)
 theme_override_font_sizes/font_size = 17
-text = "⚙️ TCP Server Port & IP Configuration"
+text = "TCP Server Port & IP Configuration"
 
-[node name="PortHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
+[node name="PortHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="PortLabelTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
+[node name="PortLabelTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
 custom_minimum_size = Vector2(70, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "Port:"
 vertical_alignment = 1
 
-[node name="Port49152Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
+[node name="Port49152Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(150, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "49152 (Default)"
 
-[node name="Port921Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
+[node name="Port921Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(170, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "921 (Legacy GSPro v1)"
 
-[node name="CustomPortLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
+[node name="CustomPortLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.7, 0.76, 0.84, 1)
 theme_override_font_sizes/font_size = 14
 text = "Custom:"
 vertical_alignment = 1
 
-[node name="NetworkPortSpinBox" type="SpinBox" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
+[node name="NetworkPortSpinBox" type="SpinBox" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/PortHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 42)
 layout_mode = 2
@@ -332,39 +356,39 @@ min_value = 1.0
 max_value = 65535.0
 value = 49152.0
 
-[node name="IpHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
+[node name="IpHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="IpLabelTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
+[node name="IpLabelTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
 custom_minimum_size = Vector2(70, 0)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "Bind IP:"
 vertical_alignment = 1
 
-[node name="IpAllButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
+[node name="IpAllButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(150, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "0.0.0.0 (All)"
 
-[node name="IpLocalButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
+[node name="IpLocalButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(170, 42)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
 text = "127.0.0.1 (Localhost)"
 
-[node name="CustomIpLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
+[node name="CustomIpLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.7, 0.76, 0.84, 1)
 theme_override_font_sizes/font_size = 14
 text = "Custom:"
 vertical_alignment = 1
 
-[node name="NetworkIpInput" type="LineEdit" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
+[node name="NetworkIpInput" type="LineEdit" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox/IpHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 42)
 layout_mode = 2
@@ -373,70 +397,70 @@ theme_override_font_sizes/font_size = 14
 text = "0.0.0.0"
 placeholder_text = "0.0.0.0"
 
-[node name="LanIpLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
+[node name="LanIpLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkConfigCard/ConfigVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.65, 0.85, 1, 1)
 theme_override_font_sizes/font_size = 13
-text = "💡 Local Network IP: 127.0.0.1 (use this in connector apps on the same Wi-Fi)"
+text = "Local Network IP: 127.0.0.1 (use this in connector apps on the same Wi-Fi)"
 autowrap_mode = 3
 
-[node name="NetworkInfoCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
+[node name="NetworkInfoCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_network_badge")
 
-[node name="NetworkInfoHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard"]
+[node name="NetworkInfoHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard"]
 layout_mode = 2
 theme_override_constants/separation = 16
 
-[node name="HostLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
+[node name="HostLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/default_color = Color(0.9, 0.95, 1, 1)
 theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
-text = "🖥️ [b]Host:[/b] 127.0.0.1"
+text = "[b]Host:[/b] 127.0.0.1"
 fit_content = true
 
-[node name="PortLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
+[node name="PortLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/default_color = Color(0.9, 0.95, 1, 1)
 theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
-text = "🔌 [b]Port:[/b] 49152 (TCP)"
+text = "[b]Port:[/b] 49152 (TCP)"
 fit_content = true
 
-[node name="ProtocolLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
+[node name="ProtocolLabel" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/NetworkInfoCard/NetworkInfoHBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/default_color = Color(0.9, 0.95, 1, 1)
 theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
-text = "📡 [b]Protocol:[/b] GSPro v1"
+text = "[b]Protocol:[/b] GSPro v1"
 fit_content = true
 
-[node name="InstructionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
+[node name="InstructionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_vertical = 3
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="InstructionsVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard"]
+[node name="InstructionsVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="InstructionsTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard/InstructionsVBox"]
+[node name="InstructionsTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard/InstructionsVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.55, 1)
 theme_override_font_sizes/font_size = 17
-text = "📋 Setup Instructions"
+text = "Setup Instructions"
 
-[node name="InstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard/InstructionsVBox"]
+[node name="InstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/OtherTab/OtherVBox/InstructionsCard/InstructionsVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -447,73 +471,73 @@ bbcode_enabled = true
 text = "Select a device above to view connection instructions."
 fit_content = true
 
-[node name="EncryptedBtTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer"]
+[node name="EncryptedBtTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="EncryptedBtVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab"]
+[node name="EncryptedBtVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 12
 
-[node name="EncryptedSelectCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
+[node name="EncryptedSelectCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="EncryptedSelectVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard"]
+[node name="EncryptedSelectVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="EncryptedModelLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
+[node name="EncryptedModelLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 16
 text = "Launch Monitor Model:"
 
-[node name="EncryptedModelOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
+[node name="EncryptedModelOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="EncryptedDeviceLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
+[node name="EncryptedDeviceLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 15
 text = "Discovered Device:"
 
-[node name="EncryptedDeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
+[node name="EncryptedDeviceOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedSelectCard/EncryptedSelectVBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="EncryptedFormCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
+[node name="EncryptedFormCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="EncryptedFormVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard"]
+[node name="EncryptedFormVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="EncryptedFormTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
+[node name="EncryptedFormTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.55, 1)
 theme_override_font_sizes/font_size = 17
-text = "🔐 Connection & Pairing Details"
+text = "Connection & Pairing Details"
 
-[node name="EncryptedCodeHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
+[node name="EncryptedCodeHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="EncryptedCodeLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox/EncryptedCodeHBox"]
+[node name="EncryptedCodeLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox/EncryptedCodeHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 0)
 layout_mode = 2
@@ -522,7 +546,7 @@ theme_override_font_sizes/font_size = 15
 text = "Pairing PIN / Code:"
 vertical_alignment = 1
 
-[node name="EncryptedCodeInput" type="LineEdit" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox/EncryptedCodeHBox"]
+[node name="EncryptedCodeInput" type="LineEdit" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox/EncryptedCodeHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(160, 44)
 layout_mode = 2
@@ -530,7 +554,7 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 15
 placeholder_text = "Enter PIN shown on device display"
 
-[node name="EncryptedInstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
+[node name="EncryptedInstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedFormCard/EncryptedFormVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -540,27 +564,27 @@ bbcode_enabled = true
 text = "Instructions"
 fit_content = true
 
-[node name="EncryptedActionsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
+[node name="EncryptedActionsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="EncryptedScanButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
+[node name="EncryptedScanButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "🔍 Scan"
+text = "Scan"
 
-[node name="EncryptedConnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
+[node name="EncryptedConnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "🔗 Connect"
+text = "Connect"
 
-[node name="EncryptedDisconnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
+[node name="EncryptedDisconnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/EncryptedBtTab/EncryptedBtVBox/EncryptedActionsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 48)
 layout_mode = 2
@@ -568,51 +592,51 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
 text = "Disconnect"
 
-[node name="BushnellTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer"]
+[node name="BushnellTab" type="ScrollContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer"]
 unique_name_in_owner = true
 visible = false
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
 
-[node name="BushnellVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab"]
+[node name="BushnellVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 12
 
-[node name="BushnellConfigCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
+[node name="BushnellConfigCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="BushnellConfigVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard"]
+[node name="BushnellConfigVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="BushnellTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
+[node name="BushnellTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 17
-text = "⛳ Bushnell GC3 / FSX Play Integration"
+text = "Bushnell GC3 / FSX Play Integration"
 
-[node name="BushnellDesc" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
+[node name="BushnellDesc" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.65, 0.75, 0.85, 1)
 theme_override_font_sizes/font_size = 13
 text = "Read live shot telemetry from FSX Play or FSX 2020 via CSV export. Enables real-time ball flight for Bushnell Launch Pro & GC3 without extra subscriptions or third-party bridge tools."
 autowrap_mode = 3
 
-[node name="BushnellPathLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
+[node name="BushnellPathLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 15
 text = "FSX CSV Export File Path (shots.csv / LastShot.csv):"
 
-[node name="BushnellPathHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
+[node name="BushnellPathHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="BushnellCsvPathInput" type="LineEdit" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
+[node name="BushnellCsvPathInput" type="LineEdit" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
@@ -620,88 +644,88 @@ size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
 placeholder_text = "e.g. C:/Program Files (x86)/Foresight Sports Experience/FSX Play/shots.csv"
 
-[node name="BushnellBrowseButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
+[node name="BushnellBrowseButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(100, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
-text = "📂 Browse..."
+text = "Browse..."
 
-[node name="BushnellAutoDetectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
+[node name="BushnellAutoDetectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPathHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(120, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 14
-text = "🔍 Auto-Detect"
+text = "Auto-Detect"
 
-[node name="BushnellPollingHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
+[node name="BushnellPollingHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="BushnellPollingLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPollingHBox"]
+[node name="BushnellPollingLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPollingHBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 14
 text = "Sync Polling Rate:"
 
-[node name="BushnellPollingOption" type="OptionButton" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPollingHBox"]
+[node name="BushnellPollingOption" type="OptionButton" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellConfigCard/BushnellConfigVBox/BushnellPollingHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 40)
 layout_mode = 2
 
-[node name="BushnellStatusCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
+[node name="BushnellStatusCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="BushnellStatusVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard"]
+[node name="BushnellStatusVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="BushnellStatusTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
+[node name="BushnellStatusTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 16
 text = "Connection & Shot Activity"
 
-[node name="BushnellStatusText" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
+[node name="BushnellStatusText" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.55, 0.65, 0.75, 1)
 theme_override_font_sizes/font_size = 14
 text = "Status: Disconnected (Click Start Monitoring below)"
 
-[node name="BushnellLastShotText" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
+[node name="BushnellLastShotText" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.55, 1)
 theme_override_font_sizes/font_size = 13
 text = "Last Shot: None"
 
-[node name="BushnellTestShotButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
+[node name="BushnellTestShotButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellStatusCard/BushnellStatusVBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(160, 42)
 layout_mode = 2
 size_flags_horizontal = 0
 theme_override_font_sizes/font_size = 14
-text = "🏌️ Test Sample Shot"
+text = "Test Sample Shot"
 
-[node name="BushnellInstructionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
+[node name="BushnellInstructionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card")
 
-[node name="BushnellInstructionsVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard"]
+[node name="BushnellInstructionsVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard"]
 layout_mode = 2
 theme_override_constants/separation = 8
 
-[node name="BushnellInstructionsTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard/BushnellInstructionsVBox"]
+[node name="BushnellInstructionsTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard/BushnellInstructionsVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.92, 1, 1)
 theme_override_font_sizes/font_size = 15
-text = "📋 FSX Play / FSX 2020 Setup Steps"
+text = "FSX Play / FSX 2020 Setup Steps"
 
-[node name="BushnellInstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard/BushnellInstructionsVBox"]
+[node name="BushnellInstructionsText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellInstructionsCard/BushnellInstructionsVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 size_flags_horizontal = 3
@@ -710,27 +734,27 @@ theme_override_font_sizes/normal_font_size = 13
 bbcode_enabled = true
 fit_content = true
 
-[node name="BushnellActionsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
+[node name="BushnellActionsHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="BushnellConnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellActionsHBox"]
+[node name="BushnellConnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellActionsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "🔗 Start Monitoring"
+text = "Start Monitoring"
 
-[node name="BushnellDisconnectButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellActionsHBox"]
+[node name="BushnellDisconnectButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab/BushnellVBox/BushnellActionsHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(140, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 16
-text = "⏹ Stop Monitoring"
+text = "Stop Monitoring"
 
-[node name="BushnellFileDialog" type="FileDialog" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/TabContainer/BushnellTab"]
+[node name="BushnellFileDialog" type="FileDialog" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/TabContainer/BushnellTab"]
 unique_name_in_owner = true
 title = "Select FSX Shots CSV File"
 initial_position = 2
@@ -740,15 +764,15 @@ file_mode = 0
 access = 2
 filters = PackedStringArray("*.csv ; CSV Files", "*.* ; All Files")
 
-[node name="FooterSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="FooterSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 
-[node name="RememberHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="RememberHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 8
 alignment = 1
 
-[node name="RememberDeviceCheckBox" type="CheckBox" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/RememberHBox"]
+[node name="RememberDeviceCheckBox" type="CheckBox" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/RememberHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 36)
 layout_mode = 2
@@ -761,19 +785,19 @@ theme_override_colors/font_focus_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 15
 text = "Remember device and auto-connect on startup"
 
-[node name="FooterHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="FooterHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 16
 alignment = 1
 
-[node name="SkipButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/FooterHBox"]
+[node name="SkipButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/FooterHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 50)
 layout_mode = 2
 theme_override_font_sizes/font_size = 16
 text = "Skip / Connect Later"
 
-[node name="ContinueButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/FooterHBox"]
+[node name="ContinueButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/FooterHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(210, 50)
 layout_mode = 2

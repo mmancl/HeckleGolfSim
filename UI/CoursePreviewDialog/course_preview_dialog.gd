@@ -2,6 +2,9 @@ extends Control
 
 signal closed
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+
 @onready var dimmer: ColorRect = $Dimmer
 @onready var title_label: Label = %TitleLabel
 @onready var hole_option_btn: OptionButton = %HoleOptionButton
@@ -35,6 +38,8 @@ var aerial_camera: Camera3D = null
 var current_zoom_size: float = 300.0
 var base_zoom_size: float = 300.0
 var _is_loading_3d: bool = false
+var _hole_pills_hbox: HBoxContainer = null
+var _hole_pill_buttons: Array[Button] = []
 
 const TEE_COLOR_MAP: Dictionary = {
 	"Black": Color(0.1, 0.1, 0.1),
@@ -52,19 +57,53 @@ func _ready() -> void:
 	if has_node("/root/UIFocusGuard"):
 		get_node("/root/UIFocusGuard").push_lock(self)
 
+	if dimmer != null:
+		dimmer.color = Color(0.02, 0.035, 0.06, 0.84)
+
 	var panel = $CenterContainer/PanelContainer
 	if panel != null:
-		ThemeManager.apply_modal_style(panel, 12)
+		ThemeManager.apply_broadcast_card_style(panel, ThemeManager.COLOR_ACCENT_CYAN, true, 14, 0)
+		_UIMotion.fade_slide_in(panel, 12.0, 0.16)
 
-	ThemeManager.apply_nav_button_style(close_btn, 6)
-	ThemeManager.apply_secondary_button_style(full_course_btn, 6)
-	ThemeManager.apply_secondary_button_style(prev_hole_btn, 6)
-	ThemeManager.apply_secondary_button_style(next_hole_btn, 6)
-	ThemeManager.apply_option_button_style(hole_option_btn, 18, Vector2(250, 48))
-	ThemeManager.apply_secondary_button_style(mode_toggle_btn, 6)
-	ThemeManager.apply_nav_button_style(zoom_in_btn, 6)
-	ThemeManager.apply_nav_button_style(zoom_out_btn, 6)
-	ThemeManager.apply_nav_button_style(zoom_reset_btn, 6)
+	if title_label != null:
+		ThemeManager.apply_display_font(title_label, 28, "bold")
+		title_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
+	if hole_info_label != null:
+		ThemeManager.apply_mono_font(hole_info_label, 18, "bold")
+		hole_info_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_EMERALD)
+	if tee_info_label != null:
+		ThemeManager.apply_mono_font(tee_info_label, 14, "medium")
+		tee_info_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+
+	var display_panel := get_node_or_null("CenterContainer/PanelContainer/MarginContainer/MainVBox/DisplayPanel") as PanelContainer
+	if display_panel != null:
+		ThemeManager.apply_card_panel_style(display_panel, false, 10, 0, 0, 0, 0)
+
+	ThemeManager.apply_icon_button_style(close_btn, 999, 10)
+	close_btn.text = ""
+	_UIIcons.apply_button_icon(close_btn, "close", 18, Color("#CBD5E1"))
+
+	ThemeManager.apply_secondary_button_style(full_course_btn, 8)
+	_UIIcons.apply_button_icon(full_course_btn, "globe", 16, ThemeManager.COLOR_ACCENT_CYAN)
+
+	ThemeManager.apply_secondary_button_style(prev_hole_btn, 8)
+	prev_hole_btn.text = ""
+	_UIIcons.apply_button_icon(prev_hole_btn, "arrow_left", 16, Color("#E2E8F0"))
+
+	ThemeManager.apply_secondary_button_style(next_hole_btn, 8)
+	next_hole_btn.text = ""
+	_UIIcons.apply_button_icon(next_hole_btn, "chevron_right", 16, Color("#E2E8F0"))
+
+	ThemeManager.apply_option_button_style(hole_option_btn, 16, Vector2(240, 46))
+	ThemeManager.apply_secondary_button_style(mode_toggle_btn, 8)
+	_UIIcons.apply_button_icon(mode_toggle_btn, "rangefinder", 16, ThemeManager.COLOR_ACCENT_EMERALD)
+
+	ThemeManager.apply_nav_button_style(zoom_in_btn, 8)
+	ThemeManager.apply_nav_button_style(zoom_out_btn, 8)
+	ThemeManager.apply_nav_button_style(zoom_reset_btn, 8)
+
+	_ensure_hole_pill_strip()
 
 	close_btn.pressed.connect(_on_close_pressed)
 	full_course_btn.pressed.connect(func(): select_view(0))
@@ -318,12 +357,74 @@ func _setup_navigation_ui() -> void:
 		var label_str = "%s (Par %d - %d yds)" % [h["name"], h["par"], dist_yds]
 		hole_option_btn.add_item(label_str, i + 1)
 
+	_rebuild_hole_pills()
+
+
+func _ensure_hole_pill_strip() -> void:
+	var main_vbox := get_node_or_null("CenterContainer/PanelContainer/MarginContainer/MainVBox") as VBoxContainer
+	if main_vbox == null or _hole_pills_hbox != null:
+		return
+	var nav_hbox := main_vbox.get_node_or_null("NavHBox")
+	var scroll := ScrollContainer.new()
+	scroll.name = "HolePillsScroll"
+	scroll.custom_minimum_size = Vector2(0, 44)
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll, 8)
+	TouchScrollHelper.attach_to(scroll)
+
+	_hole_pills_hbox = HBoxContainer.new()
+	_hole_pills_hbox.name = "HolePillsHBox"
+	_hole_pills_hbox.add_theme_constant_override("separation", 6)
+	scroll.add_child(_hole_pills_hbox)
+	main_vbox.add_child(scroll)
+	if nav_hbox != null:
+		main_vbox.move_child(scroll, nav_hbox.get_index() + 1)
+
+
+func _rebuild_hole_pills() -> void:
+	if _hole_pills_hbox == null:
+		return
+	for c in _hole_pills_hbox.get_children():
+		c.queue_free()
+	_hole_pill_buttons.clear()
+
+	var all_btn := Button.new()
+	all_btn.text = "ALL"
+	all_btn.focus_mode = Control.FOCUS_ALL
+	all_btn.custom_minimum_size = Vector2(56, 36)
+	all_btn.pressed.connect(func(): select_view(0))
+	_hole_pills_hbox.add_child(all_btn)
+	_hole_pill_buttons.append(all_btn)
+
+	for i in range(hole_data_list.size()):
+		var h_btn := Button.new()
+		h_btn.text = "H%d" % (i + 1)
+		h_btn.focus_mode = Control.FOCUS_ALL
+		h_btn.custom_minimum_size = Vector2(46, 36)
+		var target_idx := i + 1
+		h_btn.pressed.connect(func(): select_view(target_idx))
+		_hole_pills_hbox.add_child(h_btn)
+		_hole_pill_buttons.append(h_btn)
+
+	_update_hole_pill_styles()
+
+
+func _update_hole_pill_styles() -> void:
+	for i in range(_hole_pill_buttons.size()):
+		var btn := _hole_pill_buttons[i]
+		if is_instance_valid(btn):
+			ThemeManager.apply_pill_tab_style(btn, i == current_view_index, ThemeManager.COLOR_ACCENT_EMERALD)
+			ThemeManager.apply_mono_font(btn, 12, "bold")
+
 
 func select_view(index: int) -> void:
 	current_view_index = index
 	hole_option_btn.select(index)
-	
+
 	_update_nav_buttons()
+	_update_hole_pill_styles()
 	_update_view_display()
 
 

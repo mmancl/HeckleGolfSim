@@ -1,5 +1,8 @@
 extends MarginContainer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIStatusPill = preload("res://UI/Components/ui_status_pill.gd")
+
 signal rec_button_pressed
 signal set_session(dir: String, player_name: String)
 
@@ -90,6 +93,13 @@ var _putting_align_container: PanelContainer = null
 var _putting_align_slider: HSlider = null
 var _panel_footer_label: Label = null
 var _camera_color_pick_btn: Button = null
+var _range_header_bar: PanelContainer = null
+var _range_club_lbl: Label = null
+var _range_shots_lbl: Label = null
+var _range_shot_count: int = 0
+var _averages_collapse_btn: Button = null
+var _averages_collapsed: bool = false
+var _last_counted_shot_sig: String = ""
 
 const PuttingMJPEGReaderClass = preload("res://UI/PuttingCamera/mjpeg_stream_reader.gd")
 var _putting_mjpeg_reader: Node = null
@@ -147,6 +157,20 @@ var putting_mishit_filter_enabled: bool:
 			GlobalSettings.save_settings()
 		if _putting_state_machine != null:
 			_putting_state_machine.mishit_filter_enabled = val
+
+var putting_speed_calibration: float:
+	get:
+		if is_inside_tree() and has_node("/root/GlobalSettings"):
+			if GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("putting_speed_calibration"):
+				return float(GlobalSettings.range_settings.putting_speed_calibration.value)
+		return 1.0
+	set(val):
+		var clamped: float = clampf(val, 0.4, 2.0)
+		if is_inside_tree() and has_node("/root/GlobalSettings"):
+			GlobalSettings.range_settings.putting_speed_calibration.set_value(clamped)
+			GlobalSettings.save_settings()
+		if _putting_state_machine != null:
+			_putting_state_machine.speed_calibration_multiplier = clamped
 
 var _camera_rotate_btn: Button = null
 var _camera_rotation_deg: int:
@@ -249,21 +273,22 @@ func _ready() -> void:
 	$HBoxContainer/PlayerName.add_theme_constant_override("outline_size", 6)
 
 	if not is_course_play:
+		_setup_range_header_bar()
 		# Dynamically create Settings Button in the top-right corner, enlarged for touch
 		var settings_btn = Button.new()
 		settings_btn.name = "SettingsButton"
 		settings_btn.text = ""
 		settings_btn.tooltip_text = "Settings"
-		settings_btn.icon = load("res://Utils/Settings/Gear.png")
 		settings_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		settings_btn.custom_minimum_size = Vector2(64, 64)
-		apply_circular_button_style(settings_btn, Color(0.15, 0.15, 0.15, 0.85))
+		settings_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(settings_btn, Color(0.055, 0.095, 0.145, 0.90))
+		_UIIcons.apply_button_icon(settings_btn, "settings", 22, ThemeManager.COLOR_TEXT_PRIMARY)
 		settings_btn.anchor_left = 1.0
 		settings_btn.anchor_right = 1.0
-		settings_btn.offset_left = -88
+		settings_btn.offset_left = -80
 		settings_btn.offset_top = 20
 		settings_btn.offset_right = -24
-		settings_btn.offset_bottom = 84
+		settings_btn.offset_bottom = 76
 		settings_btn.pressed.connect(_on_toggle_settings_requested)
 		$OverlayLayer.add_child(settings_btn)
 		_settings_btn = settings_btn
@@ -273,17 +298,19 @@ func _ready() -> void:
 		home_btn.name = "HomeButton"
 		home_btn.text = ""
 		home_btn.tooltip_text = "Main Menu"
+		home_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		home_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(home_btn, Color(0.055, 0.095, 0.145, 0.90))
 		if ResourceLoader.exists("res://assets/images/icons/home.svg"):
 			home_btn.icon = load("res://assets/images/icons/home.svg")
-		home_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		home_btn.custom_minimum_size = Vector2(64, 64)
-		apply_circular_button_style(home_btn, Color(0.15, 0.15, 0.15, 0.85))
+		else:
+			_UIIcons.apply_button_icon(home_btn, "arrow_left", 22, ThemeManager.COLOR_TEXT_PRIMARY)
 		home_btn.anchor_left = 1.0
 		home_btn.anchor_right = 1.0
-		home_btn.offset_left = -184
+		home_btn.offset_left = -148
 		home_btn.offset_top = 20
-		home_btn.offset_right = -120
-		home_btn.offset_bottom = 84
+		home_btn.offset_right = -92
+		home_btn.offset_bottom = 76
 		home_btn.pressed.connect(_on_home_button_pressed)
 		$OverlayLayer.add_child(home_btn)
 		_home_btn = home_btn
@@ -293,17 +320,19 @@ func _ready() -> void:
 		hide_helpers_btn.name = "HideHelpersButton"
 		hide_helpers_btn.text = ""
 		hide_helpers_btn.tooltip_text = "Toggle Helpers (Show/Hide)"
+		hide_helpers_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		hide_helpers_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(hide_helpers_btn, Color(0.055, 0.095, 0.145, 0.90))
 		if ResourceLoader.exists("res://assets/images/icons/helpers.svg"):
 			hide_helpers_btn.icon = load("res://assets/images/icons/helpers.svg")
-		hide_helpers_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		hide_helpers_btn.custom_minimum_size = Vector2(64, 64)
-		apply_circular_button_style(hide_helpers_btn, Color(0.15, 0.15, 0.15, 0.85))
+		else:
+			_UIIcons.apply_button_icon(hide_helpers_btn, "sliders", 22, ThemeManager.COLOR_ACCENT_CYAN)
 		hide_helpers_btn.anchor_left = 1.0
 		hide_helpers_btn.anchor_right = 1.0
-		hide_helpers_btn.offset_left = -280
+		hide_helpers_btn.offset_left = -216
 		hide_helpers_btn.offset_top = 20
-		hide_helpers_btn.offset_right = -216
-		hide_helpers_btn.offset_bottom = 84
+		hide_helpers_btn.offset_right = -160
+		hide_helpers_btn.offset_bottom = 76
 		$OverlayLayer.add_child(hide_helpers_btn)
 		_hide_helpers_btn = hide_helpers_btn
 
@@ -343,9 +372,9 @@ func _ready() -> void:
 		hide_helpers_btn.pressed.connect(func():
 			toggles_scroll.visible = not toggles_scroll.visible
 			if toggles_scroll.visible:
-				apply_circular_button_style(hide_helpers_btn, Color(0.25, 0.45, 0.7, 0.9))
+				apply_circular_button_style(hide_helpers_btn, Color(0.06, 0.25, 0.38, 0.94))
 			else:
-				apply_circular_button_style(hide_helpers_btn, Color(0.15, 0.15, 0.15, 0.85))
+				apply_circular_button_style(hide_helpers_btn, Color(0.055, 0.095, 0.145, 0.90))
 			_update_helpers_scroll_layout()
 			call_deferred("_update_hud_focus_neighbors")
 		)
@@ -370,10 +399,11 @@ func _ready() -> void:
 		# Hit Menu (formerly Hit Distance) Button
 		var dist_btn = Button.new()
 		dist_btn.name = "HitDistanceButton"
-		dist_btn.text = "🎯 Hit Menu"
-		dist_btn.custom_minimum_size = Vector2(180, 56)
+		dist_btn.text = "Hit Menu"
+		dist_btn.custom_minimum_size = Vector2(180, 52)
 		dist_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
-		apply_material_button_style(dist_btn, Color(0.6, 0.2, 0.6, 0.85))
+		apply_material_button_style(dist_btn, Color(0.32, 0.14, 0.36, 0.90))
+		_UIIcons.apply_button_icon(dist_btn, "target_reticle", 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 		dist_btn.pressed.connect(func():
 			var menu = null
 			if _right_panel != null:
@@ -414,10 +444,11 @@ func _ready() -> void:
 		# --- Immersion Menu Submenu ---
 		var imm_menu_btn = Button.new()
 		imm_menu_btn.name = "ImmersionMenuButton"
-		imm_menu_btn.text = "🎭 Immersion Menu"
+		imm_menu_btn.text = "Immersion Menu"
 		imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Putting Cam, Screen Offset)"
-		imm_menu_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(imm_menu_btn, Color(0.35, 0.45, 0.6, 0.85))
+		imm_menu_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(imm_menu_btn, Color(0.11, 0.18, 0.28, 0.92))
+		_UIIcons.apply_button_icon(imm_menu_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
 
 		var imm_menu_container = VBoxContainer.new()
 		imm_menu_container.name = "ImmersionMenuContainer"
@@ -427,11 +458,11 @@ func _ready() -> void:
 		imm_menu_btn.pressed.connect(func():
 			imm_menu_container.visible = not imm_menu_container.visible
 			if imm_menu_container.visible:
-				imm_menu_btn.text = "🎭 Immersion Menu: OPEN"
-				apply_material_button_style(imm_menu_btn, Color(0.45, 0.55, 0.75, 0.9))
+				imm_menu_btn.text = "Immersion Menu: OPEN"
+				apply_material_button_style(imm_menu_btn, Color(0.15, 0.27, 0.42, 0.96))
 			else:
-				imm_menu_btn.text = "🎭 Immersion Menu"
-				apply_material_button_style(imm_menu_btn, Color(0.35, 0.45, 0.6, 0.85))
+				imm_menu_btn.text = "Immersion Menu"
+				apply_material_button_style(imm_menu_btn, Color(0.11, 0.18, 0.28, 0.92))
 			_update_helpers_scroll_layout.call_deferred()
 			call_deferred("_update_hud_focus_neighbors")
 		)
@@ -444,10 +475,10 @@ func _ready() -> void:
 		var tension_btn = Button.new()
 		tension_btn.name = "SuspenseToggleButton"
 		var is_tension_on = GlobalSettings.range_settings.tension_effects_enabled.value if has_node("/root/GlobalSettings") else true
-		tension_btn.text = "💓 Suspense: ON" if is_tension_on else "💓 Suspense: OFF"
+		tension_btn.text = "Suspense: ON" if is_tension_on else "Suspense: OFF"
 		tension_btn.tooltip_text = "Toggle Suspense Heartbeat & Tunnel Vision in Course Play"
-		tension_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_tension_color = Color(0.75, 0.2, 0.3, 0.85) if is_tension_on else Color(0.5, 0.5, 0.5, 0.85)
+		tension_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_tension_color = Color(0.55, 0.14, 0.22, 0.92) if is_tension_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(tension_btn, initial_tension_color)
 		tension_btn.pressed.connect(func():
 			if has_node("/root/GlobalSettings"):
@@ -457,11 +488,11 @@ func _ready() -> void:
 				if not new_val and has_node("/root/TensionManager"):
 					TensionManager.stop_tension()
 				if new_val:
-					tension_btn.text = "💓 Suspense: ON"
-					apply_material_button_style(tension_btn, Color(0.75, 0.2, 0.3, 0.85))
+					tension_btn.text = "Suspense: ON"
+					apply_material_button_style(tension_btn, Color(0.55, 0.14, 0.22, 0.92))
 				else:
-					tension_btn.text = "💓 Suspense: OFF"
-					apply_material_button_style(tension_btn, Color(0.5, 0.5, 0.5, 0.85))
+					tension_btn.text = "Suspense: OFF"
+					apply_material_button_style(tension_btn, Color(0.14, 0.18, 0.25, 0.88))
 		)
 		imm_menu_container.add_child(tension_btn)
 		_tension_btn = tension_btn
@@ -471,11 +502,12 @@ func _ready() -> void:
 		announcer_btn.name = "AnnouncerToggleButton"
 		var announcer_node = get_node_or_null("/root/AnnouncerEngine")
 		var is_announcer_on = announcer_node.get("AnnouncerRange") if announcer_node != null else false
-		announcer_btn.text = "🎙 Announcer: ON" if is_announcer_on else "🎙 Announcer: MUTED"
+		announcer_btn.text = "Announcer: ON" if is_announcer_on else "Announcer: MUTED"
 		announcer_btn.tooltip_text = "Toggle Announcer Commentary"
-		announcer_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_ann_color = Color(0.2, 0.6, 0.3, 0.85) if is_announcer_on else Color(0.5, 0.5, 0.5, 0.85)
+		announcer_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_ann_color = Color(0.05, 0.42, 0.28, 0.92) if is_announcer_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(announcer_btn, initial_ann_color)
+		_UIIcons.apply_button_icon(announcer_btn, "volume_on", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 		announcer_btn.pressed.connect(func():
 			var a = get_node_or_null("/root/AnnouncerEngine")
 			if a != null:
@@ -484,12 +516,12 @@ func _ready() -> void:
 				a.set("AnnouncerRange", new_val)
 				GlobalSettings.save_settings()
 				if new_val:
-					announcer_btn.text = "🎙 Announcer: ON"
-					apply_material_button_style(announcer_btn, Color(0.2, 0.6, 0.3, 0.85))
+					announcer_btn.text = "Announcer: ON"
+					apply_material_button_style(announcer_btn, Color(0.05, 0.42, 0.28, 0.92))
 					a.call("SpeakHecklesEnabled")
 				else:
-					announcer_btn.text = "🎙 Announcer: MUTED"
-					apply_material_button_style(announcer_btn, Color(0.5, 0.5, 0.5, 0.85))
+					announcer_btn.text = "Announcer: MUTED"
+					apply_material_button_style(announcer_btn, Color(0.14, 0.18, 0.25, 0.88))
 					a.call("SpeakHecklesDisabled")
 		)
 		imm_menu_container.add_child(announcer_btn)
@@ -498,10 +530,11 @@ func _ready() -> void:
 		# Putting Camera Toggle Button
 		var putting_cam_btn = Button.new()
 		putting_cam_btn.name = "PuttingCamButton"
-		putting_cam_btn.text = "🎯 Putting Cam: OFF"
+		putting_cam_btn.text = "Putting Cam: OFF"
 		putting_cam_btn.tooltip_text = "Toggle Putting Camera (Ball tracking for putt speed & direction, Right-click for Setup)"
-		putting_cam_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+		putting_cam_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(putting_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
+		_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
 		putting_cam_btn.pressed.connect(func():
 			if not is_putting_camera_enabled():
 				set_putting_camera_visible(true)
@@ -536,10 +569,11 @@ func _ready() -> void:
 		# --- Training Menu Submenu ---
 		var train_menu_btn = Button.new()
 		train_menu_btn.name = "TrainingMenuButton"
-		train_menu_btn.text = "🎯 Training Menu"
+		train_menu_btn.text = "Training Menu"
 		train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Shot Analysis, Track Averages, Rollout)"
-		train_menu_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(train_menu_btn, Color(0.25, 0.5, 0.55, 0.85))
+		train_menu_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(train_menu_btn, Color(0.08, 0.22, 0.28, 0.92))
+		_UIIcons.apply_button_icon(train_menu_btn, "target_reticle", 16, ThemeManager.COLOR_ACCENT_EMERALD)
 
 		var train_menu_container = VBoxContainer.new()
 		train_menu_container.name = "TrainingMenuContainer"
@@ -549,11 +583,11 @@ func _ready() -> void:
 		train_menu_btn.pressed.connect(func():
 			train_menu_container.visible = not train_menu_container.visible
 			if train_menu_container.visible:
-				train_menu_btn.text = "🎯 Training Menu: OPEN"
-				apply_material_button_style(train_menu_btn, Color(0.35, 0.6, 0.68, 0.9))
+				train_menu_btn.text = "Training Menu: OPEN"
+				apply_material_button_style(train_menu_btn, Color(0.10, 0.32, 0.40, 0.96))
 			else:
-				train_menu_btn.text = "🎯 Training Menu"
-				apply_material_button_style(train_menu_btn, Color(0.25, 0.5, 0.55, 0.85))
+				train_menu_btn.text = "Training Menu"
+				apply_material_button_style(train_menu_btn, Color(0.08, 0.22, 0.28, 0.92))
 			_update_helpers_scroll_layout.call_deferred()
 			call_deferred("_update_hud_focus_neighbors")
 		)
@@ -565,10 +599,11 @@ func _ready() -> void:
 		# Golfer Cam Toggle Button
 		var golfer_cam_btn = Button.new()
 		golfer_cam_btn.name = "GolferCamButton"
-		golfer_cam_btn.text = "📹 Golfer Cam: OFF"
+		golfer_cam_btn.text = "Golfer Cam: OFF"
 		golfer_cam_btn.tooltip_text = "Toggle Golfer Camera (Right-click for Setup)"
-		golfer_cam_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(golfer_cam_btn, Color(0.2, 0.45, 0.45, 0.85))
+		golfer_cam_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(golfer_cam_btn, Color(0.10, 0.20, 0.24, 0.90))
+		_UIIcons.apply_button_icon(golfer_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
 		golfer_cam_btn.pressed.connect(func():
 			if not is_golfer_camera_enabled():
 				set_golfer_camera_visible(true)
@@ -589,22 +624,23 @@ func _ready() -> void:
 		var shot_analysis_btn = Button.new()
 		shot_analysis_btn.name = "ShotAnalysisButton"
 		var is_analysis_on = is_shot_analysis_enabled()
-		shot_analysis_btn.text = "📊 Shot Analysis: ON" if is_analysis_on else "📊 Shot Analysis: OFF"
+		shot_analysis_btn.text = "Shot Analysis: ON" if is_analysis_on else "Shot Analysis: OFF"
 		shot_analysis_btn.tooltip_text = "Toggle Shot Suggestions & Flaw Analysis"
-		shot_analysis_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_analysis_color = Color(0.15, 0.55, 0.75, 0.85) if is_analysis_on else Color(0.25, 0.35, 0.45, 0.85)
+		shot_analysis_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_analysis_color = Color(0.07, 0.28, 0.42, 0.92) if is_analysis_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(shot_analysis_btn, initial_analysis_color)
+		_UIIcons.apply_button_icon(shot_analysis_btn, "chart_bars", 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 		shot_analysis_btn.pressed.connect(func():
 			var new_val = not is_shot_analysis_enabled()
 			set_shot_analysis_enabled(new_val)
 			if has_node("/root/GlobalSettings"):
 				GlobalSettings.save_settings()
 			if new_val:
-				shot_analysis_btn.text = "📊 Shot Analysis: ON"
-				apply_material_button_style(shot_analysis_btn, Color(0.15, 0.55, 0.75, 0.85))
+				shot_analysis_btn.text = "Shot Analysis: ON"
+				apply_material_button_style(shot_analysis_btn, Color(0.07, 0.28, 0.42, 0.92))
 			else:
-				shot_analysis_btn.text = "📊 Shot Analysis: OFF"
-				apply_material_button_style(shot_analysis_btn, Color(0.25, 0.35, 0.45, 0.85))
+				shot_analysis_btn.text = "Shot Analysis: OFF"
+				apply_material_button_style(shot_analysis_btn, Color(0.14, 0.18, 0.25, 0.88))
 		)
 		train_menu_container.add_child(shot_analysis_btn)
 		_shot_analysis_btn = shot_analysis_btn
@@ -612,11 +648,12 @@ func _ready() -> void:
 		# Shot Traces Overlay Toggle Button (HotKey: T)
 		var shot_traces_btn = Button.new()
 		shot_traces_btn.name = "ShotTracesButton"
-		shot_traces_btn.text = "📈 Shot Traces: ON" if _shot_traces_active else "📈 Shot Traces: OFF"
+		shot_traces_btn.text = "Shot Traces: ON" if _shot_traces_active else "Shot Traces: OFF"
 		shot_traces_btn.tooltip_text = "Toggle Flight Arc Traces & Dispersion View for current club (Hotkey: T)"
-		shot_traces_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_traces_color = Color(0.15, 0.65, 0.85, 0.85) if _shot_traces_active else Color(0.3, 0.35, 0.45, 0.85)
+		shot_traces_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_traces_color = Color(0.07, 0.34, 0.46, 0.92) if _shot_traces_active else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(shot_traces_btn, initial_traces_color)
+		_UIIcons.apply_button_icon(shot_traces_btn, "rangefinder", 16, ThemeManager.COLOR_ACCENT_CYAN)
 		shot_traces_btn.pressed.connect(func():
 			toggle_shot_traces()
 		)
@@ -630,11 +667,12 @@ func _ready() -> void:
 		var mp_mgr = get_node_or_null("/root/MultiplayerManager")
 		if mp_mgr != null and mp_mgr.has_method("is_club_averages_tracking_enabled"):
 			is_tracking_on = mp_mgr.is_club_averages_tracking_enabled()
-		track_averages_btn.text = "📊 Track Averages: ON" if is_tracking_on else "📊 Track Averages: OFF"
+		track_averages_btn.text = "Track Averages: ON" if is_tracking_on else "Track Averages: OFF"
 		track_averages_btn.tooltip_text = "Toggle Club Distances & Shot Averages Tracking"
-		track_averages_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_tracking_color = Color(0.18, 0.55, 0.65, 0.85) if is_tracking_on else Color(0.5, 0.5, 0.5, 0.85)
+		track_averages_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_tracking_color = Color(0.08, 0.28, 0.38, 0.92) if is_tracking_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(track_averages_btn, initial_tracking_color)
+		_UIIcons.apply_button_icon(track_averages_btn, "chart_bars", 16, ThemeManager.COLOR_ACCENT_EMERALD)
 		track_averages_btn.pressed.connect(func():
 			var cur_state = true
 			var mp = get_node_or_null("/root/MultiplayerManager")
@@ -657,11 +695,12 @@ func _ready() -> void:
 		var rollout_btn = Button.new()
 		rollout_btn.name = "RolloutToggleButton"
 		var is_rollout_on = is_rollout_enabled()
-		rollout_btn.text = "🔄 Rollout: ON" if is_rollout_on else "🔄 Rollout: OFF"
+		rollout_btn.text = "Rollout: ON" if is_rollout_on else "Rollout: OFF"
 		rollout_btn.tooltip_text = "Toggle Ball Rollout & Bounce"
-		rollout_btn.custom_minimum_size = Vector2(180, 56)
-		var initial_rollout_color = Color(0.2, 0.6, 0.4, 0.85) if is_rollout_on else Color(0.5, 0.5, 0.5, 0.85)
+		rollout_btn.custom_minimum_size = Vector2(180, 52)
+		var initial_rollout_color = Color(0.05, 0.36, 0.24, 0.92) if is_rollout_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(rollout_btn, initial_rollout_color)
+		_UIIcons.apply_button_icon(rollout_btn, "refresh", 16, ThemeManager.COLOR_ACCENT_EMERALD)
 		rollout_btn.pressed.connect(func():
 			toggle_rollout()
 		)
@@ -671,10 +710,11 @@ func _ready() -> void:
 		# Live Range Practice Drills HUD Toggle Button
 		var practice_drill_btn = Button.new()
 		practice_drill_btn.name = "PracticeDrillsButton"
-		practice_drill_btn.text = "🎯 Practice Drills: OFF"
+		practice_drill_btn.text = "Practice Drills: OFF"
 		practice_drill_btn.tooltip_text = "Open 10-Ball Range Rep Drill Tracker"
-		practice_drill_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(practice_drill_btn, Color(0.25, 0.35, 0.45, 0.85))
+		practice_drill_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(practice_drill_btn, Color(0.14, 0.18, 0.25, 0.88))
+		_UIIcons.apply_button_icon(practice_drill_btn, "target_reticle", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 		practice_drill_btn.pressed.connect(func():
 			if _practice_drill_hud == null or not is_instance_valid(_practice_drill_hud):
 				_practice_drill_hud = PracticeDrillHudScript.new()
@@ -685,15 +725,15 @@ func _ready() -> void:
 					add_child(_practice_drill_hud)
 				if _practice_drill_hud.has_signal("closed"):
 					_practice_drill_hud.closed.connect(func():
-						practice_drill_btn.text = "🎯 Practice Drills: OFF"
-						apply_material_button_style(practice_drill_btn, Color(0.25, 0.35, 0.45, 0.85))
+						practice_drill_btn.text = "Practice Drills: OFF"
+						apply_material_button_style(practice_drill_btn, Color(0.14, 0.18, 0.25, 0.88))
 					)
 			var show_hud: bool = not _practice_drill_hud.visible
 			_practice_drill_hud.visible = show_hud
 			if show_hud and _practice_drill_hud.has_method("set_player"):
 				_practice_drill_hud.call("set_player", get_selected_player_name())
-			practice_drill_btn.text = "🎯 Practice Drills: ON" if show_hud else "🎯 Practice Drills: OFF"
-			apply_material_button_style(practice_drill_btn, Color(0.16, 0.62, 0.46, 0.9) if show_hud else Color(0.25, 0.35, 0.45, 0.85))
+			practice_drill_btn.text = "Practice Drills: ON" if show_hud else "Practice Drills: OFF"
+			apply_material_button_style(practice_drill_btn, Color(0.06, 0.38, 0.28, 0.94) if show_hud else Color(0.14, 0.18, 0.25, 0.88))
 		)
 		train_menu_container.add_child(practice_drill_btn)
 		_practice_drill_btn = practice_drill_btn
@@ -701,10 +741,11 @@ func _ready() -> void:
 		# --- Visuals Menu Submenu ---
 		var visuals_menu_btn = Button.new()
 		visuals_menu_btn.name = "VisualsMenuButton"
-		visuals_menu_btn.text = "👁️ Visuals Menu"
+		visuals_menu_btn.text = "Visuals Menu"
 		visuals_menu_btn.tooltip_text = "Toggle Visual Settings (Free Camera, Graphics Quality, etc.)"
-		visuals_menu_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(visuals_menu_btn, Color(0.4, 0.35, 0.65, 0.85))
+		visuals_menu_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(visuals_menu_btn, Color(0.18, 0.16, 0.34, 0.92))
+		_UIIcons.apply_button_icon(visuals_menu_btn, "eye", 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 
 		var visuals_menu_container = VBoxContainer.new()
 		visuals_menu_container.name = "VisualsMenuContainer"
@@ -714,11 +755,11 @@ func _ready() -> void:
 		visuals_menu_btn.pressed.connect(func():
 			visuals_menu_container.visible = not visuals_menu_container.visible
 			if visuals_menu_container.visible:
-				visuals_menu_btn.text = "👁️ Visuals Menu: OPEN"
-				apply_material_button_style(visuals_menu_btn, Color(0.5, 0.45, 0.75, 0.9))
+				visuals_menu_btn.text = "Visuals Menu: OPEN"
+				apply_material_button_style(visuals_menu_btn, Color(0.24, 0.22, 0.44, 0.96))
 			else:
-				visuals_menu_btn.text = "👁️ Visuals Menu"
-				apply_material_button_style(visuals_menu_btn, Color(0.4, 0.35, 0.65, 0.85))
+				visuals_menu_btn.text = "Visuals Menu"
+				apply_material_button_style(visuals_menu_btn, Color(0.18, 0.16, 0.34, 0.92))
 			_update_helpers_scroll_layout.call_deferred()
 			call_deferred("_update_hud_focus_neighbors")
 		)
@@ -730,10 +771,11 @@ func _ready() -> void:
 		# Free Camera Toggle Button
 		var free_cam_btn = Button.new()
 		free_cam_btn.name = "FreeCameraButton"
-		free_cam_btn.text = "🎥 Free Camera: OFF"
+		free_cam_btn.text = "Free Camera: OFF"
 		free_cam_btn.tooltip_text = "Toggle Free Camera (Fly: WASD/Arrows, Up/Down: Space/Ctrl/E/Q/Wheel, or Click to Move)"
-		free_cam_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(free_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+		free_cam_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(free_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
+		_UIIcons.apply_button_icon(free_cam_btn, "camera_eye", 16, ThemeManager.COLOR_TEXT_SECONDARY)
 		free_cam_btn.pressed.connect(func():
 			toggle_free_camera()
 		)
@@ -743,7 +785,7 @@ func _ready() -> void:
 		# Graphics Quality Toggle Button
 		var graphics_toggle_btn = Button.new()
 		graphics_toggle_btn.name = "GraphicsToggleButton"
-		graphics_toggle_btn.custom_minimum_size = Vector2(180, 56)
+		graphics_toggle_btn.custom_minimum_size = Vector2(180, 52)
 		graphics_toggle_btn.pressed.connect(func():
 			_cycle_graphics_quality(false)
 		)
@@ -763,10 +805,11 @@ func _ready() -> void:
 		# Stuck Ball Button (Free drop 2 yards closer to nearest fairway)
 		var stuck_ball_btn = Button.new()
 		stuck_ball_btn.name = "StuckBallButton"
-		stuck_ball_btn.text = "⛳ Stuck Ball Relief"
+		stuck_ball_btn.text = "Stuck Ball Relief"
 		stuck_ball_btn.tooltip_text = "Move ball 2 yards closer to nearest fairway without counting a stroke"
-		stuck_ball_btn.custom_minimum_size = Vector2(180, 56)
-		apply_material_button_style(stuck_ball_btn, Color(0.75, 0.45, 0.15, 0.85))
+		stuck_ball_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(stuck_ball_btn, Color(0.45, 0.26, 0.08, 0.92))
+		_UIIcons.apply_button_icon(stuck_ball_btn, "flag_pin", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 		stuck_ball_btn.pressed.connect(_on_stuck_ball_button_pressed)
 		toggles_container.add_child(stuck_ball_btn)
 		_stuck_ball_btn = stuck_ball_btn
@@ -793,18 +836,20 @@ func _ready() -> void:
 		stats_btn.name = "StatsButton"
 		stats_btn.text = ""
 		stats_btn.tooltip_text = "Toggle Stats (Show/Hide)"
+		stats_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stats_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(stats_btn, Color(0.055, 0.095, 0.145, 0.90))
 		if ResourceLoader.exists("res://assets/images/icons/stats.svg"):
 			stats_btn.icon = load("res://assets/images/icons/stats.svg")
-		stats_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stats_btn.custom_minimum_size = Vector2(64, 64)
-		apply_circular_button_style(stats_btn, Color(0.24, 0.46, 0.72, 0.85)) # Blue
+		else:
+			_UIIcons.apply_button_icon(stats_btn, "chart_bars", 22, ThemeManager.COLOR_ACCENT_CYAN)
 		stats_btn.anchor_left = 0.0
 		stats_btn.anchor_right = 0.0
 		stats_btn.anchor_top = 1.0
 		stats_btn.anchor_bottom = 1.0
-		stats_btn.offset_left = 30
-		stats_btn.offset_top = -88
-		stats_btn.offset_right = 94
+		stats_btn.offset_left = 24
+		stats_btn.offset_top = -80
+		stats_btn.offset_right = 80
 		stats_btn.offset_bottom = -24
 		stats_btn.pressed.connect(func():
 			toggle_stats_visibility()
@@ -815,18 +860,19 @@ func _ready() -> void:
 		# Shot Data Analysis Window Button
 		var shot_data_btn := Button.new()
 		shot_data_btn.name = "ShotDataAnalysisButton"
-		shot_data_btn.text = "📈"
+		shot_data_btn.text = ""
 		shot_data_btn.tooltip_text = "Open Shot Data Analysis"
-		shot_data_btn.custom_minimum_size = Vector2(64, 64)
-		shot_data_btn.add_theme_font_size_override("font_size", 24)
-		apply_circular_button_style(shot_data_btn, Color(0.33, 0.3, 0.62, 0.9))
+		shot_data_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		shot_data_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(shot_data_btn, Color(0.08, 0.14, 0.24, 0.90))
+		_UIIcons.apply_button_icon(shot_data_btn, "chart_bars", 22, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 		shot_data_btn.anchor_left = 0.0
 		shot_data_btn.anchor_right = 0.0
 		shot_data_btn.anchor_top = 1.0
 		shot_data_btn.anchor_bottom = 1.0
-		shot_data_btn.offset_left = 102
-		shot_data_btn.offset_top = -88
-		shot_data_btn.offset_right = 166
+		shot_data_btn.offset_left = 90
+		shot_data_btn.offset_top = -80
+		shot_data_btn.offset_right = 146
 		shot_data_btn.offset_bottom = -24
 		shot_data_btn.pressed.connect(_toggle_shot_data_window)
 		$OverlayLayer.add_child(shot_data_btn)
@@ -838,18 +884,20 @@ func _ready() -> void:
 		map_btn.name = "MapButton"
 		map_btn.text = ""
 		map_btn.tooltip_text = "Toggle Map View"
+		map_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		map_btn.custom_minimum_size = Vector2(56, 56)
+		apply_circular_button_style(map_btn, Color(0.05, 0.22, 0.16, 0.90))
 		if ResourceLoader.exists("res://assets/images/icons/golf_course.svg"):
 			map_btn.icon = load("res://assets/images/icons/golf_course.svg")
-		map_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		map_btn.custom_minimum_size = Vector2(64, 64)
-		apply_circular_button_style(map_btn, Color(0.18, 0.45, 0.25, 0.85)) # Forest green
+		else:
+			_UIIcons.apply_button_icon(map_btn, "flag_pin", 22, ThemeManager.COLOR_ACCENT_EMERALD)
 		map_btn.anchor_left = 1.0
 		map_btn.anchor_right = 1.0
 		map_btn.anchor_top = 1.0
 		map_btn.anchor_bottom = 1.0
-		map_btn.offset_left = -94
-		map_btn.offset_top = -88
-		map_btn.offset_right = -30
+		map_btn.offset_left = -80
+		map_btn.offset_top = -80
+		map_btn.offset_right = -24
 		map_btn.offset_bottom = -24
 		map_btn.pressed.connect(func():
 			var p = get_parent()
@@ -962,6 +1010,12 @@ func _process(delta: float) -> void:
 func set_data(data: Dictionary, is_final_rest: bool = false) -> void:
 	if is_final_rest and _is_valid_shot_data(data):
 		_last_shot_data = _prepare_modal_shot_data(data)
+		var sig := "%s:%s:%s" % [str(data.get("CarryDistance", data.get("Carry", ""))), str(data.get("Speed", data.get("BallSpeed", ""))), str(data.get("TotalSpin", data.get("BackSpin", "")))]
+		if sig != _last_counted_shot_sig:
+			_last_counted_shot_sig = sig
+			_range_shot_count += 1
+			if _range_shots_lbl != null and is_instance_valid(_range_shots_lbl):
+				_range_shots_lbl.text = "SHOTS: %d" % _range_shot_count
 	var is_imperial: bool = GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL if has_node("/root/GlobalSettings") else true
 
 	var has_shot: bool = _is_valid_shot_data(data)
@@ -1470,7 +1524,7 @@ func _detach_swing_replay_modal(modal: Control) -> void:
 
 	var win = Window.new()
 	win.name = "DetachedSwingReplayWindow"
-	win.title = "⛳ Heckle Golf Sim - Shot Analysis & Swing Replay"
+	win.title = "Heckle Golf Sim - Shot Analysis & Swing Replay"
 	win.transient = false
 	win.exclusive = false
 	win.unresizable = false
@@ -1747,6 +1801,90 @@ static func _get_scaled_avatar_texture(avatar_path: String, target_size: Vector2
 	scaled_img.resize(target_size.x, target_size.y, Image.INTERPOLATE_LANCZOS)
 	return ImageTexture.create_from_image(scaled_img)
 
+func _setup_range_header_bar() -> void:
+	if not has_node("HBoxContainer") or _range_header_bar != null:
+		return
+	var hbox := $HBoxContainer
+	hbox.add_theme_constant_override("separation", 10)
+
+	_range_header_bar = PanelContainer.new()
+	_range_header_bar.name = "RangeHeaderBar"
+	_range_header_bar.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeManager.apply_broadcast_card_style(_range_header_bar, ThemeManager.COLOR_ACCENT_EMERALD, false, 12, 8)
+	hbox.add_child(_range_header_bar)
+	hbox.move_child(_range_header_bar, 1)
+
+	var bar_hb := HBoxContainer.new()
+	bar_hb.add_theme_constant_override("separation", 6)
+	_range_header_bar.add_child(bar_hb)
+
+	# Compact Session Shot Count pill (keeps top-center Aim/Elevation bar unobstructed)
+	var shots_pill := PanelContainer.new()
+	shots_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	ThemeManager.apply_glass_pill_style(shots_pill, Color(ThemeManager.COLOR_ACCENT_CYAN.r, ThemeManager.COLOR_ACCENT_CYAN.g, ThemeManager.COLOR_ACCENT_CYAN.b, 0.45), 999)
+	var shots_hb := HBoxContainer.new()
+	shots_hb.add_theme_constant_override("separation", 6)
+	shots_hb.add_child(_UIIcons.create_icon_rect("golf_ball", 14, ThemeManager.COLOR_ACCENT_CYAN))
+	_range_shots_lbl = Label.new()
+	_range_shots_lbl.name = "SessionShotCountLabel"
+	_range_shots_lbl.text = "SHOTS: %d" % _range_shot_count
+	ThemeManager.apply_mono_font(_range_shots_lbl, 12, "bold")
+	_range_shots_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	shots_hb.add_child(_range_shots_lbl)
+	shots_pill.add_child(shots_hb)
+	bar_hb.add_child(shots_pill)
+
+	var make_quick_btn := func(btn_name: String, icon_id: String, tip: String, cb: Callable) -> Button:
+		var b := Button.new()
+		b.name = btn_name
+		b.text = ""
+		b.tooltip_text = tip
+		b.focus_mode = Control.FOCUS_ALL
+		b.custom_minimum_size = Vector2(36, 36)
+		b.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		ThemeManager.apply_icon_button_style(b, 8, 8)
+		_UIIcons.apply_button_icon(b, icon_id, 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+		b.pressed.connect(cb)
+		return b
+
+	var reset_tgt_btn: Button = make_quick_btn.call("ResetTargetQuickBtn", "target_reticle", "Reset Target — Reset aim straight downrange", func():
+		var p := get_parent()
+		if p != null:
+			if p.has_method("reset_aim_target"):
+				p.call("reset_aim_target")
+			elif p.has_method("_reset_aim"):
+				p.call("_reset_aim")
+			elif "aim_yaw_offset_deg" in p:
+				p.set("aim_yaw_offset_deg", 0.0)
+	)
+	bar_hb.add_child(reset_tgt_btn)
+
+	var cust_stats_btn: Button = make_quick_btn.call("CustomizeStatsQuickBtn", "sliders", "Customize Stats — Choose visible telemetry tiles", func():
+		var gc := get_node_or_null("GridCanvas")
+		if gc != null and gc.has_method("open_stats_modal"):
+			gc.call("open_stats_modal")
+	)
+	bar_hb.add_child(cust_stats_btn)
+
+	var clear_shots_btn: Button = make_quick_btn.call("ClearShotsQuickBtn", "refresh", "Clear Shots — Reset session traces & averages", func():
+		_range_shot_count = 0
+		_last_counted_shot_sig = ""
+		if _range_shots_lbl != null:
+			_range_shots_lbl.text = "SHOTS: 0"
+		reset_average_stats()
+		var p := get_parent()
+		if p != null:
+			if p.has_method("clear_shot_traces"):
+				p.call("clear_shot_traces")
+			elif p.has_method("_clear_shot_history"):
+				p.call("_clear_shot_history")
+	)
+	bar_hb.add_child(clear_shots_btn)
+
+	var analysis_btn: Button = make_quick_btn.call("ShotAnalysisQuickBtn", "chart_bars", "Shot Analysis — Open detailed data window", _toggle_shot_data_window)
+	bar_hb.add_child(analysis_btn)
+
+
 func _setup_profile_selector() -> void:
 	if not has_node("HBoxContainer"):
 		return
@@ -1760,7 +1898,8 @@ func _setup_profile_selector() -> void:
 	_profile_option.mouse_filter = Control.MOUSE_FILTER_STOP
 	_profile_option.expand_icon = true
 	_profile_option.add_theme_constant_override("icon_max_width", 28)
-	ThemeManager.apply_option_button_style(_profile_option, 18, Vector2(190, 44))
+	ThemeManager.apply_option_button_style(_profile_option, 15, Vector2(180, 44))
+	ThemeManager.apply_ui_font(_profile_option, 15, "semibold")
 	
 	$HBoxContainer.add_child(_profile_option)
 	$HBoxContainer.move_child(_profile_option, 0)
@@ -1924,61 +2063,50 @@ func _setup_averages_ui() -> void:
 	_averages_panel.name = "AveragesPanel"
 	_averages_panel.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	_averages_panel.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_averages_panel.custom_minimum_size = Vector2(0, 52)
-	
-	var panel_style = StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.12, 0.15, 0.18, 0.85)
-	panel_style.corner_radius_top_left = 12
-	panel_style.corner_radius_top_right = 12
-	panel_style.corner_radius_bottom_left = 12
-	panel_style.corner_radius_bottom_right = 12
-	panel_style.border_color = Color(1.0, 1.0, 1.0, 0.15)
-	panel_style.border_width_left = 1
-	panel_style.border_width_right = 1
-	panel_style.border_width_top = 1
-	panel_style.border_width_bottom = 1
-	panel_style.content_margin_left = 22
-	panel_style.content_margin_right = 22
-	panel_style.content_margin_top = 8
-	panel_style.content_margin_bottom = 8
-	_averages_panel.add_theme_stylebox_override("panel", panel_style)
+	_averages_panel.custom_minimum_size = Vector2(0, 50)
+	ThemeManager.apply_broadcast_card_style(_averages_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 12, 10)
 	
 	_avg_carry = Label.new()
 	_avg_carry.text = "Avg Carry: ---"
 	_avg_carry.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_carry.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_mono_font(_avg_carry, 13, "bold")
+	_avg_carry.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	averages_hbox.add_child(_avg_carry)
 	
 	_avg_speed = Label.new()
 	_avg_speed.text = "Avg Speed: ---"
 	_avg_speed.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_speed.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_mono_font(_avg_speed, 13, "bold")
+	_avg_speed.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 	averages_hbox.add_child(_avg_speed)
 	
 	_avg_spin = Label.new()
 	_avg_spin.text = "Avg Spin: ---"
 	_avg_spin.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_spin.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_mono_font(_avg_spin, 13, "bold")
+	_avg_spin.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	averages_hbox.add_child(_avg_spin)
 	
 	_avg_offline = Label.new()
 	_avg_offline.text = "Avg Offline: ---"
 	_avg_offline.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_offline.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_mono_font(_avg_offline, 13, "bold")
+	_avg_offline.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	averages_hbox.add_child(_avg_offline)
 	
 	_avg_target_diff = Label.new()
 	_avg_target_diff.text = "Avg +/- Target: ---"
 	_avg_target_diff.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_target_diff.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_mono_font(_avg_target_diff, 13, "bold")
+	_avg_target_diff.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 	averages_hbox.add_child(_avg_target_diff)
 
 	_avg_paused_indicator = Label.new()
 	_avg_paused_indicator.name = "AvgPausedIndicator"
-	_avg_paused_indicator.text = "⏸ (Tracking Off)"
+	_avg_paused_indicator.text = "(Tracking Off)"
 	_avg_paused_indicator.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_avg_paused_indicator.add_theme_font_size_override("font_size", 15)
-	_avg_paused_indicator.modulate = Color(1.0, 0.75, 0.25, 0.95)
+	ThemeManager.apply_ui_font(_avg_paused_indicator, 13, "semibold")
+	_avg_paused_indicator.modulate = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
 	var is_tr_on := true
 	var mp_mgr_init = get_node_or_null("/root/MultiplayerManager")
 	if mp_mgr_init != null and mp_mgr_init.has_method("is_club_averages_tracking_enabled"):
@@ -1988,10 +2116,10 @@ func _setup_averages_ui() -> void:
 
 	_mishit_badge = Label.new()
 	_mishit_badge.name = "MishitBadge"
-	_mishit_badge.text = "⚠️ Miss-hit Excluded"
+	_mishit_badge.text = "Miss-hit Excluded"
 	_mishit_badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_mishit_badge.add_theme_font_size_override("font_size", 14)
-	_mishit_badge.modulate = Color(1.0, 0.45, 0.35, 0.95)
+	ThemeManager.apply_ui_font(_mishit_badge, 13, "bold")
+	_mishit_badge.modulate = ThemeManager.COLOR_TEXT_DANGER
 	_mishit_badge.visible = false
 	averages_hbox.add_child(_mishit_badge)
 
@@ -2006,13 +2134,30 @@ func _setup_averages_ui() -> void:
 	
 	_averages_panel.add_child(averages_hbox)
 
+	_averages_collapse_btn = Button.new()
+	_averages_collapse_btn.name = "AveragesDockToggle"
+	_averages_collapse_btn.text = "Dock"
+	_averages_collapse_btn.tooltip_text = "Collapse/Expand Telemetry Dock"
+	_averages_collapse_btn.custom_minimum_size = Vector2(78, 44)
+	_averages_collapse_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeManager.apply_nav_button_style(_averages_collapse_btn, 999)
+	_averages_collapse_btn.add_theme_font_size_override("font_size", 12)
+	_UIIcons.apply_button_icon(_averages_collapse_btn, "chevron_down", 14, ThemeManager.COLOR_ACCENT_CYAN)
+	_averages_collapse_btn.pressed.connect(func():
+		_averages_collapsed = not _averages_collapsed
+		if _averages_panel != null:
+			_averages_panel.visible = not _averages_collapsed
+		_UIIcons.apply_button_icon(_averages_collapse_btn, "chevron_right" if _averages_collapsed else "chevron_down", 14, ThemeManager.COLOR_ACCENT_CYAN)
+	)
+
 	_prev_shot_btn = Button.new()
 	_prev_shot_btn.name = "PrevShotAnalysisButton"
 	_prev_shot_btn.text = "Previous Shot Analysis"
 	_prev_shot_btn.custom_minimum_size = Vector2(210, 48)
 	_prev_shot_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_prev_shot_btn.add_theme_font_size_override("font_size", 15)
-	apply_material_button_style(_prev_shot_btn, Color(0.25, 0.35, 0.45, 0.85))
+	_prev_shot_btn.add_theme_font_size_override("font_size", 14)
+	apply_material_button_style(_prev_shot_btn, Color(0.08, 0.16, 0.26, 0.92))
+	_UIIcons.apply_button_icon(_prev_shot_btn, "chart_bars", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	_prev_shot_btn.pressed.connect(_on_prev_shot_analysis_pressed)
 	_prev_shot_btn.tooltip_text = "View analysis and recommendations for your previous shot"
 
@@ -2021,16 +2166,21 @@ func _setup_averages_ui() -> void:
 	bottom_bar.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	bottom_bar.size_flags_vertical = Control.SIZE_SHRINK_END
 	bottom_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	bottom_bar.add_theme_constant_override("separation", 16)
+	bottom_bar.add_theme_constant_override("separation", 12)
 	bottom_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
+	bottom_bar.add_child(_averages_collapse_btn)
 	bottom_bar.add_child(_averages_panel)
 	bottom_bar.add_child(_prev_shot_btn)
 	add_child(bottom_bar)
 
+	var show_avg_dock := is_driving_range()
+	_averages_collapse_btn.visible = show_avg_dock
+	_averages_panel.visible = show_avg_dock and not _averages_collapsed
+
 	_update_prev_shot_analysis_visibility()
 
-func show_mishit_alert(msg: String = "⚠️ Miss-hit excluded from club averages") -> void:
+func show_mishit_alert(msg: String = "Miss-hit excluded from club averages") -> void:
 	if _mishit_badge != null:
 		_mishit_badge.text = msg
 		_mishit_badge.visible = true
@@ -2109,9 +2259,9 @@ func _setup_prev_shot_ui() -> void:
 	vbox.offset_bottom = -16
 	
 	var title = Label.new()
-	title.text = "📊 Previous Shot Details"
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	title.text = "Previous Shot Details"
+	ThemeManager.apply_display_font(title, 22, "bold")
+	title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	vbox.add_child(title)
 	
@@ -2146,10 +2296,7 @@ func _setup_prev_shot_ui() -> void:
 		_prev_shot_popup.visible = false
 	)
 	_prev_shot_popup.add_child(vbox)
-	if has_node("OverlayLayer"):
-		$OverlayLayer.add_child(_prev_shot_popup)
-	else:
-		add_child(_prev_shot_popup)
+	add_child(_prev_shot_popup)
 
 
 func _update_prev_shot_analysis_visibility() -> void:
@@ -2230,8 +2377,11 @@ func set_stats_visible(show_stats: bool) -> void:
 		for child in grid.get_children():
 			if child.name != "ClubSelector":
 				child.visible = show_stats
+	var allow_avg_dock := is_driving_range()
+	if _averages_collapse_btn != null:
+		_averages_collapse_btn.visible = allow_avg_dock and show_stats
 	if _averages_panel != null:
-		_averages_panel.visible = show_stats
+		_averages_panel.visible = allow_avg_dock and show_stats and not _averages_collapsed
 	if _stats_btn != null and is_instance_valid(_stats_btn):
 		if show_stats:
 			apply_circular_button_style(_stats_btn, Color(0.24, 0.46, 0.72, 0.85))
@@ -2376,11 +2526,12 @@ func apply_material_button_style(btn: Button, bg_color: Color):
 	btn.add_theme_stylebox_override("pressed", style_pressed)
 	btn.add_theme_stylebox_override("disabled", style_disabled)
 	btn.add_theme_stylebox_override("focus", style_focus)
-	btn.add_theme_color_override("font_color", Color.WHITE)
-	btn.add_theme_color_override("font_hover_color", Color.WHITE)
-	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	btn.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	btn.add_theme_color_override("font_hover_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	btn.add_theme_color_override("font_pressed_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	btn.add_theme_font_override("font", ThemeManager.get_ui_font("semibold"))
 	if not btn.has_theme_font_size_override("font_size"):
-		btn.add_theme_font_size_override("font_size", 16)
+		btn.add_theme_font_size_override("font_size", 15)
 	if btn.custom_minimum_size.y < 48:
 		btn.custom_minimum_size.y = 48
 
@@ -2388,10 +2539,11 @@ func apply_material_button_style(btn: Button, bg_color: Color):
 func apply_circular_button_style(btn: Button, bg_color: Color):
 	var style_normal = StyleBoxFlat.new()
 	style_normal.bg_color = bg_color
-	style_normal.corner_radius_top_left = 28 # Half of 56 height
-	style_normal.corner_radius_top_right = 28
-	style_normal.corner_radius_bottom_left = 28
-	style_normal.corner_radius_bottom_right = 28
+	style_normal.border_color = Color(0.58, 0.64, 0.72, 0.28)
+	style_normal.set_border_width_all(1)
+	style_normal.set_corner_radius_all(999)
+	style_normal.shadow_color = Color(0, 0, 0, 0.35)
+	style_normal.shadow_size = 8
 	style_normal.content_margin_left = 8
 	style_normal.content_margin_right = 8
 	style_normal.content_margin_top = 8
@@ -2666,9 +2818,9 @@ func _setup_golfer_camera_ui() -> void:
 	
 	var title = Label.new()
 	title.name = "PanelTitleLabel"
-	title.text = "📹 GOLFER CAM"
-	title.add_theme_font_size_override("font_size", 14)
-	title.add_theme_color_override("font_color", Color(0.9, 0.95, 1.0))
+	title.text = "GOLFER CAM"
+	ThemeManager.apply_display_font(title, 16, "bold")
+	title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	header.add_child(title)
 	
 	var spacer = Control.new()
@@ -2678,50 +2830,52 @@ func _setup_golfer_camera_ui() -> void:
 	# Setup, Rotate & Flip Camera Buttons
 	var header_setup_btn = Button.new()
 	header_setup_btn.name = "HeaderSetupButton"
-	header_setup_btn.text = "⚙️ Setup"
-	header_setup_btn.custom_minimum_size = Vector2(80, 48)
-	apply_material_button_style(header_setup_btn, Color(0.2, 0.45, 0.65, 0.9))
+	header_setup_btn.text = "Setup"
+	header_setup_btn.custom_minimum_size = Vector2(84, 44)
+	apply_material_button_style(header_setup_btn, Color(0.10, 0.22, 0.34, 0.92))
+	_UIIcons.apply_button_icon(header_setup_btn, "settings", 15, ThemeManager.COLOR_ACCENT_CYAN)
 	header_setup_btn.pressed.connect(func(): _toggle_camera_setup_dialog(_is_putting_cam_enabled))
 	header.add_child(header_setup_btn)
 
 	_camera_color_pick_btn = Button.new()
 	_camera_color_pick_btn.name = "ColorPickButton"
-	_camera_color_pick_btn.text = "🎨"
+	_camera_color_pick_btn.text = "Color"
 	_camera_color_pick_btn.tooltip_text = "Pick Ball or Mat/Background Color from Video Feed"
-	_camera_color_pick_btn.custom_minimum_size = Vector2(52, 48)
-	apply_material_button_style(_camera_color_pick_btn, Color(0.48, 0.28, 0.58, 0.9))
+	_camera_color_pick_btn.custom_minimum_size = Vector2(68, 44)
+	apply_material_button_style(_camera_color_pick_btn, Color(0.26, 0.16, 0.36, 0.92))
 	_camera_color_pick_btn.pressed.connect(_open_color_picker_menu)
 	_camera_color_pick_btn.visible = false
 	header.add_child(_camera_color_pick_btn)
 
 	_camera_rotate_btn = Button.new()
 	_camera_rotate_btn.name = "RotateCameraButton"
-	_camera_rotate_btn.custom_minimum_size = Vector2(74, 48)
+	_camera_rotate_btn.custom_minimum_size = Vector2(74, 44)
 	_update_camera_rotate_button_text()
-	apply_material_button_style(_camera_rotate_btn, Color(0.2, 0.48, 0.4, 0.9))
+	apply_material_button_style(_camera_rotate_btn, Color(0.10, 0.28, 0.24, 0.92))
 	_camera_rotate_btn.pressed.connect(_on_rotate_camera_pressed)
 	header.add_child(_camera_rotate_btn)
 
 	_camera_flip_btn = Button.new()
 	_camera_flip_btn.name = "FlipCameraButton"
-	_camera_flip_btn.text = "🔄 Flip"
-	_camera_flip_btn.custom_minimum_size = Vector2(74, 48)
-	apply_material_button_style(_camera_flip_btn, Color(0.2, 0.4, 0.6, 0.9))
+	_camera_flip_btn.text = "Flip"
+	_camera_flip_btn.custom_minimum_size = Vector2(76, 44)
+	apply_material_button_style(_camera_flip_btn, Color(0.10, 0.22, 0.34, 0.92))
+	_UIIcons.apply_button_icon(_camera_flip_btn, "refresh", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 	_camera_flip_btn.pressed.connect(_on_flip_camera_pressed)
 	header.add_child(_camera_flip_btn)
 	
 	var status_dot = Label.new()
-	status_dot.text = "🔴 LIVE"
-	status_dot.add_theme_font_size_override("font_size", 14)
-	status_dot.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42))
+	status_dot.text = "LIVE"
+	ThemeManager.apply_mono_font(status_dot, 12, "bold")
+	status_dot.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CRIMSON)
 	header.add_child(status_dot)
 
 	_camera_minimize_btn = Button.new()
 	_camera_minimize_btn.name = "MinimizeCameraButton"
-	_camera_minimize_btn.text = "🗕"
+	_camera_minimize_btn.text = "_"
 	_camera_minimize_btn.tooltip_text = "Minimize Camera (Keeps running in background)"
-	_camera_minimize_btn.custom_minimum_size = Vector2(44, 48)
-	apply_material_button_style(_camera_minimize_btn, Color(0.25, 0.35, 0.45, 0.9))
+	_camera_minimize_btn.custom_minimum_size = Vector2(44, 44)
+	apply_material_button_style(_camera_minimize_btn, Color(0.14, 0.18, 0.25, 0.92))
 	_camera_minimize_btn.pressed.connect(minimize_camera)
 	header.add_child(_camera_minimize_btn)
 	
@@ -2775,7 +2929,7 @@ func _setup_golfer_camera_ui() -> void:
 
 	var feed_label = Label.new()
 	feed_label.name = "FeedStatusLabel"
-	feed_label.text = "GOLFER CAMERA FEED\n[ Click ⚙️ Setup to connect ]"
+	feed_label.text = "GOLFER CAMERA FEED\n[ Click Setup to connect ]"
 	feed_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	feed_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	feed_label.add_theme_font_size_override("font_size", 14)
@@ -2784,10 +2938,11 @@ func _setup_golfer_camera_ui() -> void:
 
 	var setup_btn = Button.new()
 	setup_btn.name = "SetupCameraButton"
-	setup_btn.text = "⚙️ Connect Camera"
-	setup_btn.custom_minimum_size = Vector2(160, 38)
+	setup_btn.text = "Connect Camera"
+	setup_btn.custom_minimum_size = Vector2(160, 44)
 	setup_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	apply_material_button_style(setup_btn, Color(0.2, 0.45, 0.65, 0.9))
+	apply_material_button_style(setup_btn, Color(0.10, 0.22, 0.34, 0.92))
+	_UIIcons.apply_button_icon(setup_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	setup_btn.pressed.connect(func(): _open_camera_setup_dialog(_is_putting_cam_enabled))
 	overlay_vbox.add_child(setup_btn)
 
@@ -2816,7 +2971,7 @@ func _setup_golfer_camera_ui() -> void:
 
 	var line_lbl = Label.new()
 	var is_mob: bool = MobilePerformance.is_mobile()
-	line_lbl.text = "🎯 Line:"
+	line_lbl.text = "Line:"
 	line_lbl.add_theme_font_size_override("font_size", 13 if is_mob else 12)
 	line_lbl.add_theme_color_override("font_color", Color(0.7, 0.85, 1.0))
 	align_hbox.add_child(line_lbl)
@@ -2891,7 +3046,8 @@ func _setup_golfer_camera_ui() -> void:
 	# Floating restore pill (visible only when camera is minimized & recording)
 	_camera_restore_pill = Button.new()
 	_camera_restore_pill.name = "CameraRestorePill"
-	_camera_restore_pill.text = "📹 Golfer Cam [REC] 🗖"
+	_camera_restore_pill.text = "Golfer Cam [REC]"
+	_UIIcons.apply_button_icon(_camera_restore_pill, "camera_eye", 15, ThemeManager.COLOR_ACCENT_EMERALD)
 	_camera_restore_pill.tooltip_text = "Golfer Cam is recording in background. Click to expand preview."
 	_camera_restore_pill.visible = false
 	_camera_restore_pill.custom_minimum_size = Vector2(180, 42)
@@ -3023,6 +3179,8 @@ func _sync_camera_feed_consumption() -> void:
 
 func _on_club_selected(club_name: String) -> void:
 	_current_selected_club = club_name
+	if _range_club_lbl != null and is_instance_valid(_range_club_lbl):
+		_range_club_lbl.text = "CLUB: %s" % club_name
 	if not _is_putting_cam_enabled:
 		return
 	if _is_putter_selected():
@@ -3095,7 +3253,7 @@ func minimize_golfer_camera() -> void:
 	if _golfer_cam_panel != null:
 		_golfer_cam_panel.visible = false
 	if _camera_restore_pill != null and is_instance_valid(_camera_restore_pill):
-		_camera_restore_pill.text = "📹 Golfer Cam [REC] 🗖"
+		_camera_restore_pill.text = "Golfer Cam [REC]"
 		_camera_restore_pill.tooltip_text = "Golfer Cam is recording in background. Click to expand preview."
 	_update_restore_pill_visibility()
 	_update_golfer_cam_button_state()
@@ -3124,7 +3282,7 @@ func minimize_putting_camera() -> void:
 	if _golfer_cam_panel != null:
 		_golfer_cam_panel.visible = false
 	if _camera_restore_pill != null and is_instance_valid(_camera_restore_pill):
-		_camera_restore_pill.text = "🎯 Putting Cam [REC] 🗖"
+		_camera_restore_pill.text = "Putting Cam [REC]"
 		_camera_restore_pill.tooltip_text = "Putting Cam is tracking in background. Click to expand preview."
 	_update_restore_pill_visibility()
 	_update_putting_cam_button_state()
@@ -3148,27 +3306,27 @@ func restore_putting_camera() -> void:
 func _update_golfer_cam_button_state() -> void:
 	if _golfer_cam_btn != null and is_instance_valid(_golfer_cam_btn):
 		if not _is_golfer_cam_enabled:
-			_golfer_cam_btn.text = "📹 Golfer Cam: OFF"
-			apply_material_button_style(_golfer_cam_btn, Color(0.2, 0.45, 0.45, 0.85))
+			_golfer_cam_btn.text = "Golfer Cam: OFF"
+			apply_material_button_style(_golfer_cam_btn, Color(0.10, 0.20, 0.24, 0.90))
 		elif _is_golfer_cam_minimized:
-			_golfer_cam_btn.text = "📹 Golfer Cam: MIN [REC]"
-			apply_material_button_style(_golfer_cam_btn, Color(0.2, 0.55, 0.7, 0.85))
+			_golfer_cam_btn.text = "Golfer Cam: MIN [REC]"
+			apply_material_button_style(_golfer_cam_btn, Color(0.10, 0.28, 0.40, 0.94))
 		else:
-			_golfer_cam_btn.text = "📹 Golfer Cam: ON"
-			apply_material_button_style(_golfer_cam_btn, Color(0.15, 0.6, 0.5, 0.85))
+			_golfer_cam_btn.text = "Golfer Cam: ON"
+			apply_material_button_style(_golfer_cam_btn, Color(0.05, 0.36, 0.28, 0.94))
 
 
 func _update_putting_cam_button_state() -> void:
 	if _putting_cam_btn != null and is_instance_valid(_putting_cam_btn):
 		if not _is_putting_cam_enabled:
-			_putting_cam_btn.text = "🎯 Putting Cam: OFF"
-			apply_material_button_style(_putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+			_putting_cam_btn.text = "Putting Cam: OFF"
+			apply_material_button_style(_putting_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
 		elif _is_putting_cam_minimized:
-			_putting_cam_btn.text = "🎯 Putting Cam: MIN [REC]"
-			apply_material_button_style(_putting_cam_btn, Color(0.2, 0.55, 0.5, 0.85))
+			_putting_cam_btn.text = "Putting Cam: MIN [REC]"
+			apply_material_button_style(_putting_cam_btn, Color(0.10, 0.28, 0.40, 0.94))
 		else:
-			_putting_cam_btn.text = "🎯 Putting Cam: ON"
-			apply_material_button_style(_putting_cam_btn, Color(0.15, 0.6, 0.3, 0.85))
+			_putting_cam_btn.text = "Putting Cam: ON"
+			apply_material_button_style(_putting_cam_btn, Color(0.05, 0.36, 0.24, 0.94))
 
 
 func _update_button_shifts() -> void:
@@ -3294,6 +3452,8 @@ func _show_putting_camera_overlay(enabled: bool) -> void:
 		if _golfer_cam_panel != null:
 			var feed_rect = _golfer_cam_panel.find_child("CameraFeedRect", true, false)
 			if feed_rect != null:
+				if feed_rect is TextureRect:
+					feed_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 				var parent = feed_rect.get_parent()
 				if _putting_overlay.get_parent() != parent:
 					if _putting_overlay.get_parent() != null:
@@ -3344,7 +3504,7 @@ func _show_putting_camera_overlay(enabled: bool) -> void:
 		if _golfer_cam_panel != null:
 			var title_label = _golfer_cam_panel.find_child("PanelTitleLabel", true, false)
 			if title_label is Label:
-				title_label.text = "🎯 PUTTING CAM"
+				title_label.text = "PUTTING CAM"
 			if _camera_minimize_btn != null:
 				_camera_minimize_btn.tooltip_text = "Minimize Putting Cam (Keeps tracking in background)"
 	else:
@@ -3362,6 +3522,8 @@ func _show_putting_camera_overlay(enabled: bool) -> void:
 
 		if _putting_overlay != null:
 			_putting_overlay.visible = false
+		if _camera_feed_rect != null:
+			_camera_feed_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 		if _putting_state_machine != null:
 			_putting_state_machine.reset()
 
@@ -3372,7 +3534,7 @@ func _show_putting_camera_overlay(enabled: bool) -> void:
 		if _golfer_cam_panel != null:
 			var title_label = _golfer_cam_panel.find_child("PanelTitleLabel", true, false)
 			if title_label is Label:
-				title_label.text = "📹 GOLFER CAM"
+				title_label.text = "GOLFER CAM"
 			if _camera_minimize_btn != null:
 				_camera_minimize_btn.tooltip_text = "Minimize Golfer Cam (Keeps recording in background)"
 			if not is_golfer_camera_enabled():
@@ -3458,8 +3620,8 @@ func set_shot_analysis_enabled(enabled: bool) -> void:
 		GlobalSettings.range_settings.shot_analysis_enabled.value = enabled
 	var btn = find_child("ShotAnalysisButton", true, false)
 	if btn is Button:
-		btn.text = "📊 Shot Analysis: ON" if enabled else "📊 Shot Analysis: OFF"
-		apply_material_button_style(btn, Color(0.15, 0.55, 0.75, 0.85) if enabled else Color(0.25, 0.35, 0.45, 0.85))
+		btn.text = "Shot Analysis: ON" if enabled else "Shot Analysis: OFF"
+		apply_material_button_style(btn, Color(0.07, 0.28, 0.42, 0.92) if enabled else Color(0.14, 0.18, 0.25, 0.88))
 	_update_prev_shot_analysis_visibility()
 
 
@@ -3520,16 +3682,63 @@ func _apply_image_rotation(img: Image, rotation_deg: int) -> Image:
 	return img
 
 
-func _start_putting_local_mjpeg_stream() -> void:
+var _putting_mjpeg_fallback_triggered: bool = false
+var _putting_mjpeg_connect_start_msec: int = 0
+
+
+func _apply_putting_feed_texture(img: Image) -> void:
+	if _camera_feed_rect == null or img == null:
+		return
+	_camera_feed_rect.material = null
+	var cur_tex = _camera_feed_rect.texture
+	if cur_tex is ImageTexture:
+		var img_tex: ImageTexture = cur_tex as ImageTexture
+		if img_tex.get_size() == Vector2(img.get_width(), img.get_height()) and img_tex.get_format() == img.get_format():
+			img_tex.update(img)
+			return
+	_camera_feed_rect.texture = ImageTexture.create_from_image(img)
+
+
+func _ensure_putting_mjpeg_reader() -> void:
 	if _putting_mjpeg_reader == null:
 		_putting_mjpeg_reader = PuttingMJPEGReaderClass.new()
 		_putting_mjpeg_reader.name = "PuttingMJPEGReader"
 		add_child(_putting_mjpeg_reader)
 		_putting_mjpeg_reader.frame_received.connect(_on_putting_mjpeg_frame_received)
-		_putting_mjpeg_reader.connection_status_changed.connect(func(connected: bool, _msg: String):
-			if connected:
-				_update_status_overlay("", false)
+		_putting_mjpeg_reader.connection_status_changed.connect(_on_putting_mjpeg_connection_changed)
+
+
+func _on_putting_mjpeg_connection_changed(connected: bool, message: String) -> void:
+	if connected:
+		_stream_established = true
+		_is_requesting_frame = false
+		if _http_req != null and _http_req.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+			_http_req.cancel_request()
+		_update_status_overlay("", false)
+	elif _is_putting_cam_enabled and _use_phone_stream and not _stream_established and not _putting_mjpeg_fallback_triggered:
+		var is_failure_msg: bool = (
+			message.begins_with("Connection dropped")
+			or message.begins_with("Connection error")
+			or message.begins_with("Request failed")
+			or message.begins_with("Invalid host")
 		)
+		var timed_out: bool = _putting_mjpeg_connect_start_msec > 0 and (Time.get_ticks_msec() - _putting_mjpeg_connect_start_msec) > 2500
+		if is_failure_msg or timed_out:
+			_putting_mjpeg_fallback_triggered = true
+			if _putting_mjpeg_reader != null and _putting_mjpeg_reader.has_method("stop_stream"):
+				_putting_mjpeg_reader.stop_stream()
+			if _http_req == null:
+				_http_req = HTTPRequest.new()
+				_http_req.name = "PhoneCameraHTTPRequest"
+				_http_req.timeout = 3.0
+				_http_req.request_completed.connect(_on_phone_cam_frame_received)
+				add_child(_http_req)
+			if not _is_requesting_frame:
+				_request_next_phone_frame()
+
+
+func _start_putting_local_mjpeg_stream() -> void:
+	_ensure_putting_mjpeg_reader()
 	var put_service = Engine.get_singleton("PuttingCameraService") if Engine.has_singleton("PuttingCameraService") else (get_node_or_null("/root/PuttingCameraService") if is_inside_tree() else null)
 	var stream_url = put_service.get_stream_url() if put_service != null else "http://127.0.0.1:49155/video"
 	_putting_mjpeg_reader.start_stream(stream_url)
@@ -3538,14 +3747,14 @@ func _start_putting_local_mjpeg_stream() -> void:
 func _on_putting_mjpeg_frame_received(img: Image, timestamp_usec: int) -> void:
 	if not _is_putting_cam_enabled or img == null:
 		return
+	_phone_stream_failed_count = 0
+	_stream_established = true
 	var active_img: Image = img
 	if _camera_rotation_deg != 0:
 		active_img = img.duplicate()
 		_apply_image_rotation(active_img, _camera_rotation_deg)
 	_last_putting_feed_image = active_img
-	if _camera_feed_rect != null:
-		_camera_feed_rect.material = null
-		_camera_feed_rect.texture = ImageTexture.create_from_image(active_img)
+	_apply_putting_feed_texture(active_img)
 	_update_status_overlay("", false)
 	if _putting_state_machine != null:
 		_putting_state_machine.process_frame(active_img, timestamp_usec)
@@ -3606,6 +3815,8 @@ func _stop_local_camera_stream() -> void:
 
 func _stop_phone_camera_stream() -> void:
 	_is_requesting_frame = false
+	if _putting_mjpeg_reader != null and _putting_mjpeg_reader.has_method("stop_stream"):
+		_putting_mjpeg_reader.stop_stream()
 	if _http_req != null and _http_req.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
 		_http_req.cancel_request()
 	if _phone_cam_poll_timer != null:
@@ -3979,7 +4190,7 @@ func _open_color_picker_menu() -> void:
 	menu.add_item("🏐 Pick Ball Color (Click Ball on Feed)", 0)
 	menu.add_item("🟩 Pick Mat/Background Color (Click Mat)", 1)
 	menu.add_separator()
-	menu.add_item("🔄 Reset to Auto-Detect (Default)", 2)
+	menu.add_item("Reset to Auto-Detect (Default)", 2)
 	menu.id_pressed.connect(func(id: int):
 		match id:
 			0:
@@ -4046,43 +4257,33 @@ func _on_feed_gui_input(event: InputEvent) -> void:
 	if feed_sz.x <= 1.0 or feed_sz.y <= 1.0 or img_w < 2 or img_h < 2:
 		return
 
-	# Account for STRETCH_KEEP_ASPECT_COVERED
-	var scale_x = float(img_w) / feed_sz.x
-	var scale_y = float(img_h) / feed_sz.y
-	var scale_factor = minf(scale_x, scale_y)
-
-	var visible_w = feed_sz.x * scale_factor
-	var visible_h = feed_sz.y * scale_factor
-	var offset_x = (float(img_w) - visible_w) * 0.5
-	var offset_y = (float(img_h) - visible_h) * 0.5
-
 	var click_pos = event.position
-	var img_x = int(offset_x + click_pos.x * scale_factor)
-	var img_y = int(offset_y + click_pos.y * scale_factor)
+	var img_x: int = 0
+	var img_y: int = 0
+	if _camera_feed_rect.stretch_mode == TextureRect.STRETCH_KEEP_ASPECT_CENTERED:
+		var draw_scale = minf(feed_sz.x / float(img_w), feed_sz.y / float(img_h))
+		var draw_w = float(img_w) * draw_scale
+		var draw_h = float(img_h) * draw_scale
+		var pad_x = (feed_sz.x - draw_w) * 0.5
+		var pad_y = (feed_sz.y - draw_h) * 0.5
+		img_x = int((click_pos.x - pad_x) / maxf(draw_scale, 0.0001))
+		img_y = int((click_pos.y - pad_y) / maxf(draw_scale, 0.0001))
+	else:
+		var scale_x = float(img_w) / feed_sz.x
+		var scale_y = float(img_h) / feed_sz.y
+		var scale_factor = minf(scale_x, scale_y)
+		var visible_w = feed_sz.x * scale_factor
+		var visible_h = feed_sz.y * scale_factor
+		var offset_x = (float(img_w) - visible_w) * 0.5
+		var offset_y = (float(img_h) - visible_h) * 0.5
+		img_x = int(offset_x + click_pos.x * scale_factor)
+		img_y = int(offset_y + click_pos.y * scale_factor)
 
 	img_x = clampi(img_x, 0, img_w - 1)
 	img_y = clampi(img_y, 0, img_h - 1)
 
-	# Sample 7x7 patch around click point
-	var h_list: Array[float] = []
-	var s_list: Array[float] = []
-	var v_list: Array[float] = []
-
-	var patch_r: int = 3
-	for py in range(maxi(0, img_y - patch_r), mini(img_h, img_y + patch_r + 1)):
-		for px in range(maxi(0, img_x - patch_r), mini(img_w, img_x + patch_r + 1)):
-			var c: Color = img_to_sample.get_pixel(px, py)
-			var hsv: Vector3 = PuttingBallDetector._rgb_to_hsv(c)
-			h_list.append(hsv.x)
-			s_list.append(hsv.y)
-			v_list.append(hsv.z)
-
-	if h_list.size() > 0 and _color_profile != null:
-		h_list.sort()
-		s_list.sort()
-		v_list.sort()
-		var mid: int = h_list.size() / 2
-		var sampled_hsv = Vector3(h_list[mid], s_list[mid], v_list[mid])
+	var sampled_hsv: Vector3 = PuttingBallDetector.sample_patch_hsv(img_to_sample, Vector2i(img_x, img_y), 3, false)
+	if sampled_hsv.x >= 0.0 and _color_profile != null:
 
 		match _putting_picker_mode:
 			PuttingPickerMode.PICK_BALL:
@@ -4227,7 +4428,7 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 	header_hbox.add_child(header_spacer_left)
 
 	var title = Label.new()
-	title.text = "🎯 Putting Camera Setup" if is_putting else "📷 Golfer Camera Setup"
+	title.text = "Putting Camera Setup" if is_putting else "Golfer Camera Setup"
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 18)
@@ -4236,10 +4437,11 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 
 	var header_close_btn = Button.new()
 	header_close_btn.name = "HeaderCloseButton"
-	header_close_btn.text = "✕"
+	header_close_btn.text = ""
 	header_close_btn.tooltip_text = "Close Setup"
 	header_close_btn.custom_minimum_size = Vector2(36, 36)
-	apply_material_button_style(header_close_btn, Color(0.4, 0.4, 0.4, 0.8))
+	apply_material_button_style(header_close_btn, Color(0.14, 0.18, 0.25, 0.90))
+	_UIIcons.apply_button_icon(header_close_btn, "close", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 	header_close_btn.pressed.connect(func(): _close_camera_setup_dialog(popup))
 	header_hbox.add_child(header_close_btn)
 
@@ -4387,10 +4589,11 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 	cam_btn_hbox.add_theme_constant_override("separation", 8)
 
 	var connect_local_btn = Button.new()
-	connect_local_btn.text = "📹 Connect Selected Local Camera"
+	connect_local_btn.text = "Connect Selected Local Camera"
 	connect_local_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	connect_local_btn.custom_minimum_size = Vector2(0, 36)
-	apply_material_button_style(connect_local_btn, Color(0.24, 0.46, 0.72, 0.9))
+	connect_local_btn.custom_minimum_size = Vector2(0, 40)
+	apply_material_button_style(connect_local_btn, Color(0.10, 0.24, 0.40, 0.92))
+	_UIIcons.apply_button_icon(connect_local_btn, "camera_eye", 15, ThemeManager.COLOR_ACCENT_CYAN)
 	connect_local_btn.pressed.connect(func():
 		var sel_idx = cam_option.get_selected_id() if is_instance_valid(cam_option) else _current_camera_feed_index
 		if sel_idx < 0:
@@ -4401,9 +4604,10 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 	cam_btn_hbox.add_child(connect_local_btn)
 
 	var rescan_btn = Button.new()
-	rescan_btn.text = "🔄 Rescan"
-	rescan_btn.custom_minimum_size = Vector2(80, 36)
-	apply_material_button_style(rescan_btn, Color(0.3, 0.35, 0.45, 0.9))
+	rescan_btn.text = "Rescan"
+	rescan_btn.custom_minimum_size = Vector2(96, 40)
+	apply_material_button_style(rescan_btn, Color(0.14, 0.18, 0.25, 0.90))
+	_UIIcons.apply_button_icon(rescan_btn, "refresh", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 	rescan_btn.pressed.connect(func():
 		if not is_instance_valid(popup) or not is_instance_valid(webcams_label):
 			return
@@ -4566,7 +4770,7 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 		vbox.add_child(fps_hbox)
 
 		var fps_note = Label.new()
-		fps_note.text = "⚠️ Wi-Fi cams may drop frames. Lock FPS manually for consistent putt speed readings."
+		fps_note.text = "Note: Wi-Fi cams may drop frames. Lock FPS manually for consistent putt speed readings."
 		fps_note.add_theme_font_size_override("font_size", 11)
 		fps_note.add_theme_color_override("font_color", Color(0.8, 0.65, 0.3))
 		fps_note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -4650,7 +4854,8 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 		vbox.add_child(pick_bg_btn)
 
 		var reset_color_btn = Button.new()
-		reset_color_btn.text = "🔄 Reset to Auto-Detect Colors"
+		reset_color_btn.text = "Reset to Auto-Detect Colors"
+		_UIIcons.apply_button_icon(reset_color_btn, "refresh", 14, ThemeManager.COLOR_TEXT_PRIMARY)
 		reset_color_btn.custom_minimum_size = Vector2(0, 32)
 		apply_material_button_style(reset_color_btn, Color(0.30, 0.35, 0.40, 0.8))
 		reset_color_btn.pressed.connect(func():
@@ -4811,6 +5016,50 @@ func _open_camera_setup_dialog(for_putting: Variant = null) -> void:
 		max_spd_card.add_child(max_spd_hint)
 		vbox.add_child(max_spd_card)
 
+		# Speed Calibration Multiplier Slider
+		var cal_card = VBoxContainer.new()
+		cal_card.add_theme_constant_override("separation", 4)
+
+		var cal_hdr = HBoxContainer.new()
+		var cal_lbl = Label.new()
+		cal_lbl.text = "Speed Calibration:"
+		cal_lbl.add_theme_font_size_override("font_size", 13)
+		cal_lbl.add_theme_color_override("font_color", Color(0.9, 0.95, 1.0))
+		cal_hdr.add_child(cal_lbl)
+
+		var cal_spacer = Control.new()
+		cal_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cal_hdr.add_child(cal_spacer)
+
+		var cal_val_lbl = Label.new()
+		cal_val_lbl.text = "%.2fx" % putting_speed_calibration
+		cal_val_lbl.add_theme_font_size_override("font_size", 13)
+		cal_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+		cal_hdr.add_child(cal_val_lbl)
+		cal_card.add_child(cal_hdr)
+
+		var cal_slider = HSlider.new()
+		cal_slider.min_value = 0.4
+		cal_slider.max_value = 2.0
+		cal_slider.step = 0.05
+		cal_slider.value = putting_speed_calibration
+		cal_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cal_slider.custom_minimum_size = Vector2(0, 38)
+		ThemeManager.apply_slider_style(cal_slider, 38)
+		cal_slider.value_changed.connect(func(v: float):
+			cal_val_lbl.text = "%.2fx" % v
+			putting_speed_calibration = v
+		)
+		cal_card.add_child(cal_slider)
+
+		var cal_hint = Label.new()
+		cal_hint.text = "Scale speed to match your camera height/distance (decrease if putts roll too far)."
+		cal_hint.add_theme_font_size_override("font_size", 11)
+		cal_hint.add_theme_color_override("font_color", Color(0.65, 0.7, 0.75))
+		cal_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		cal_card.add_child(cal_hint)
+		vbox.add_child(cal_card)
+
 	var close_btn = Button.new()
 	close_btn.text = "Close Setup"
 	close_btn.custom_minimum_size = Vector2(0, 36)
@@ -4846,6 +5095,7 @@ var _stream_established: bool = false
 
 func _start_phone_camera_stream(url_str: String) -> void:
 	_stop_local_camera_stream()
+	_stop_phone_camera_stream()
 	_phone_cam_url = _normalize_phone_url(url_str)
 	if _phone_cam_url.is_empty():
 		_update_status_overlay("INVALID PHONE STREAM URL\n[ Enter IP e.g. 192.168.1.100:8080 ]", true)
@@ -4853,6 +5103,8 @@ func _start_phone_camera_stream(url_str: String) -> void:
 
 	_alt_endpoint_idx = 0
 	_stream_established = false
+	_putting_mjpeg_fallback_triggered = false
+	_putting_mjpeg_connect_start_msec = Time.get_ticks_msec()
 	_phone_stream_failed_count = 0
 
 	# Notify PoseDetectionBridge of host IP for remote MediaPipe AI tracking
@@ -4867,6 +5119,13 @@ func _start_phone_camera_stream(url_str: String) -> void:
 		_camera_feed_rect.material = null
 		if not (_camera_feed_rect.texture is ImageTexture):
 			_camera_feed_rect.texture = null
+
+	# For Putting Cam, prefer high-FPS MJPEG streaming over /shot.jpg polling
+	if _is_putting_cam_enabled:
+		_update_status_overlay("CONNECTING TO PHONE STREAM...\n" + url_str.strip_edges(), true)
+		_ensure_putting_mjpeg_reader()
+		_putting_mjpeg_reader.start_stream(url_str.strip_edges())
+		return
 
 	_update_status_overlay("CONNECTING TO PHONE STREAM...\n" + _phone_cam_url, true)
 
@@ -4967,9 +5226,7 @@ func _on_phone_cam_frame_received(result: int, response_code: int, _headers: Pac
 			_stream_established = true
 			if _camera_rotation_deg != 0:
 				_apply_image_rotation(img, _camera_rotation_deg)
-			var tex = ImageTexture.create_from_image(img)
-			if _camera_feed_rect != null:
-				_camera_feed_rect.texture = tex
+			_apply_putting_feed_texture(img)
 			_update_status_overlay("", false)
 			if _is_putting_cam_enabled:
 				_last_putting_feed_image = img
@@ -5071,11 +5328,11 @@ func update_announcer_button_state() -> void:
 	var a = get_node_or_null("/root/AnnouncerEngine")
 	var is_announcer_on = a.get("AnnouncerRange") if a != null else false
 	if is_announcer_on:
-		_announcer_btn.text = "🎙 Announcer: ON"
-		apply_material_button_style(_announcer_btn, Color(0.2, 0.6, 0.3, 0.85))
+		_announcer_btn.text = "Announcer: ON"
+		apply_material_button_style(_announcer_btn, Color(0.05, 0.42, 0.28, 0.92))
 	else:
-		_announcer_btn.text = "🎙 Announcer: MUTED"
-		apply_material_button_style(_announcer_btn, Color(0.5, 0.5, 0.5, 0.85))
+		_announcer_btn.text = "Announcer: MUTED"
+		apply_material_button_style(_announcer_btn, Color(0.14, 0.18, 0.25, 0.88))
 
 
 func update_suspense_button_state() -> void:
@@ -5083,11 +5340,11 @@ func update_suspense_button_state() -> void:
 		return
 	var is_tension_on = GlobalSettings.range_settings.tension_effects_enabled.value if has_node("/root/GlobalSettings") else true
 	if is_tension_on:
-		_tension_btn.text = "💓 Suspense: ON"
-		apply_material_button_style(_tension_btn, Color(0.75, 0.2, 0.3, 0.85))
+		_tension_btn.text = "Suspense: ON"
+		apply_material_button_style(_tension_btn, Color(0.55, 0.14, 0.22, 0.92))
 	else:
-		_tension_btn.text = "💓 Suspense: OFF"
-		apply_material_button_style(_tension_btn, Color(0.5, 0.5, 0.5, 0.85))
+		_tension_btn.text = "Suspense: OFF"
+		apply_material_button_style(_tension_btn, Color(0.14, 0.18, 0.25, 0.88))
 
 
 func is_rollout_enabled() -> bool:
@@ -5117,11 +5374,11 @@ func update_rollout_button_state() -> void:
 		return
 	var is_rollout_on = is_rollout_enabled()
 	if is_rollout_on:
-		_rollout_btn.text = "🔄 Rollout: ON"
-		apply_material_button_style(_rollout_btn, Color(0.2, 0.6, 0.4, 0.85))
+		_rollout_btn.text = "Rollout: ON"
+		apply_material_button_style(_rollout_btn, Color(0.05, 0.36, 0.24, 0.92))
 	else:
-		_rollout_btn.text = "🔄 Rollout: OFF"
-		apply_material_button_style(_rollout_btn, Color(0.5, 0.5, 0.5, 0.85))
+		_rollout_btn.text = "Rollout: OFF"
+		apply_material_button_style(_rollout_btn, Color(0.14, 0.18, 0.25, 0.88))
 
 
 func _update_track_averages_btn_state() -> void:
@@ -5132,8 +5389,8 @@ func _update_track_averages_btn_state() -> void:
 	elif has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "track_club_averages" in GlobalSettings.range_settings:
 		is_on = bool(GlobalSettings.range_settings.track_club_averages.value)
 	if _track_averages_btn != null and is_instance_valid(_track_averages_btn):
-		_track_averages_btn.text = "📊 Track Averages: ON" if is_on else "📊 Track Averages: OFF"
-		var c = Color(0.18, 0.55, 0.65, 0.85) if is_on else Color(0.5, 0.5, 0.5, 0.85)
+		_track_averages_btn.text = "Track Averages: ON" if is_on else "Track Averages: OFF"
+		var c = Color(0.08, 0.28, 0.38, 0.92) if is_on else Color(0.14, 0.18, 0.25, 0.88)
 		apply_material_button_style(_track_averages_btn, c)
 	if _avg_paused_indicator != null and is_instance_valid(_avg_paused_indicator):
 		_avg_paused_indicator.visible = not is_on
@@ -5190,11 +5447,11 @@ func _on_free_camera_deactivated() -> void:
 func set_free_camera_btn_state(enabled: bool) -> void:
 	if _free_cam_btn != null and is_instance_valid(_free_cam_btn):
 		if enabled:
-			_free_cam_btn.text = "🎥 Free Camera: ON"
-			apply_material_button_style(_free_cam_btn, Color(0.2, 0.6, 0.75, 0.9))
+			_free_cam_btn.text = "Free Camera: ON"
+			apply_material_button_style(_free_cam_btn, Color(0.08, 0.34, 0.48, 0.94))
 		else:
-			_free_cam_btn.text = "🎥 Free Camera: OFF"
-			apply_material_button_style(_free_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+			_free_cam_btn.text = "Free Camera: OFF"
+			apply_material_button_style(_free_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
 
 
 func _get_current_graphics_quality() -> String:
@@ -5210,7 +5467,7 @@ func _get_current_graphics_quality() -> String:
 func _cycle_graphics_quality(reverse: bool = false) -> void:
 	var current_q = _get_current_graphics_quality()
 	var is_mob = MobilePerformance.is_mobile()
-	var qualities = ["Low", "Medium"] if is_mob else ["Low", "Medium", "High"]
+	var qualities = ["Low", "Medium"] if is_mob else ["Low", "Medium", "High", "Ultra"]
 	var idx = qualities.find(current_q)
 	if idx == -1:
 		idx = 0
@@ -5243,20 +5500,20 @@ func _update_graphics_toggle_btn_state() -> void:
 	if _graphics_toggle_btn == null or not is_instance_valid(_graphics_toggle_btn):
 		return
 	var current_q = _get_current_graphics_quality()
-	if MobilePerformance.is_mobile() and current_q == "High":
+	if MobilePerformance.is_mobile() and (current_q == "High" or current_q == "Ultra"):
 		current_q = "Medium"
 	
-	_graphics_toggle_btn.text = "🎨 Graphics: %s" % current_q
+	_graphics_toggle_btn.text = "Graphics: %s" % current_q
+	_graphics_toggle_btn.tooltip_text = MobilePerformance.get_graphics_quality_tooltip(current_q, true)
 	match current_q:
 		"Low":
-			_graphics_toggle_btn.tooltip_text = "Graphics Quality: Low (Fast Stylized) - Click to cycle"
-			apply_material_button_style(_graphics_toggle_btn, Color(0.48, 0.48, 0.52, 0.85))
+			apply_material_button_style(_graphics_toggle_btn, Color(0.16, 0.20, 0.28, 0.90))
 		"Medium":
-			_graphics_toggle_btn.tooltip_text = "Graphics Quality: Medium (Balanced PBR) - Click to cycle"
-			apply_material_button_style(_graphics_toggle_btn, Color(0.22, 0.48, 0.68, 0.85))
+			apply_material_button_style(_graphics_toggle_btn, Color(0.10, 0.26, 0.42, 0.90))
+		"Ultra":
+			apply_material_button_style(_graphics_toggle_btn, Color(0.52, 0.38, 0.10, 0.92))
 		"High", _:
-			_graphics_toggle_btn.tooltip_text = "Graphics Quality: High (Photorealistic) - Click to cycle"
-			apply_material_button_style(_graphics_toggle_btn, Color(0.18, 0.58, 0.38, 0.85))
+			apply_material_button_style(_graphics_toggle_btn, Color(0.05, 0.36, 0.24, 0.90))
 
 
 func cycle_graphics_quality(reverse: bool = false) -> void:
@@ -5317,11 +5574,11 @@ func _update_hit_distance_button_state() -> void:
 		menu = get_node_or_null("DistanceMenu")
 	var is_open = menu != null and is_instance_valid(menu) and menu.visible
 	if is_open:
-		_dist_btn.text = "🎯 Hit Menu: OPEN"
-		apply_material_button_style(_dist_btn, Color(0.75, 0.25, 0.75, 0.9))
+		_dist_btn.text = "Hit Menu: OPEN"
+		apply_material_button_style(_dist_btn, Color(0.42, 0.16, 0.48, 0.94))
 	else:
-		_dist_btn.text = "🎯 Hit Menu"
-		apply_material_button_style(_dist_btn, Color(0.6, 0.2, 0.6, 0.85))
+		_dist_btn.text = "Hit Menu"
+		apply_material_button_style(_dist_btn, Color(0.32, 0.14, 0.36, 0.90))
 
 
 func _update_hit_distance_button_visibility() -> void:
@@ -5363,11 +5620,11 @@ func toggle_shot_traces() -> void:
 	_shot_traces_active = not _shot_traces_active
 	if _shot_traces_btn != null and is_instance_valid(_shot_traces_btn):
 		if _shot_traces_active:
-			_shot_traces_btn.text = "📈 Shot Traces: ON"
-			apply_material_button_style(_shot_traces_btn, Color(0.15, 0.65, 0.85, 0.85))
+			_shot_traces_btn.text = "Shot Traces: ON"
+			apply_material_button_style(_shot_traces_btn, Color(0.07, 0.34, 0.46, 0.92))
 		else:
-			_shot_traces_btn.text = "📈 Shot Traces: OFF"
-			apply_material_button_style(_shot_traces_btn, Color(0.3, 0.35, 0.45, 0.85))
+			_shot_traces_btn.text = "Shot Traces: OFF"
+			apply_material_button_style(_shot_traces_btn, Color(0.14, 0.18, 0.25, 0.88))
 
 	shot_traces_toggled.emit(_shot_traces_active)
 	if (not _shot_traces_active or not is_driving_range()) and _dispersion_overlay != null:
@@ -5408,8 +5665,24 @@ func hide_dispersion() -> void:
 		_dispersion_overlay.visible = false
 
 
+func _get_range_header_quick_buttons() -> Array[Control]:
+	var result: Array[Control] = []
+	if _range_header_bar == null or not is_instance_valid(_range_header_bar) or not _range_header_bar.visible:
+		return result
+	for child in _range_header_bar.get_children():
+		if child is HBoxContainer:
+			for sub in child.get_children():
+				if sub is Button and is_instance_valid(sub) and sub.visible and sub.focus_mode != Control.FOCUS_NONE:
+					result.append(sub)
+			break
+	return result
+
+
 func _update_hud_focus_neighbors() -> void:
 	var add_remove_btn: Control = get_node_or_null("GridCanvas/AddRemoveButton")
+	var header_btns: Array[Control] = _get_range_header_quick_buttons()
+	var header_first: Control = header_btns[0] if not header_btns.is_empty() else null
+	var header_last: Control = header_btns[header_btns.size() - 1] if not header_btns.is_empty() else null
 	var club_sel = get_node_or_null("OverlayLayer/ClubSelector")
 	var club_btn: Control = null
 	if club_sel != null and "club_button" in club_sel:
@@ -5493,7 +5766,9 @@ func _update_hud_focus_neighbors() -> void:
 			_profile_option.focus_neighbor_bottom = _profile_option.get_path_to(add_remove_btn)
 		elif _stats_btn != null and is_instance_valid(_stats_btn):
 			_profile_option.focus_neighbor_bottom = _profile_option.get_path_to(_stats_btn)
-		if weather_slider != null:
+		if header_first != null:
+			_profile_option.focus_neighbor_right = _profile_option.get_path_to(header_first)
+		elif weather_slider != null:
 			_profile_option.focus_neighbor_right = _profile_option.get_path_to(weather_slider)
 		elif weather_btn != null:
 			_profile_option.focus_neighbor_right = _profile_option.get_path_to(weather_btn)
@@ -5502,9 +5777,41 @@ func _update_hud_focus_neighbors() -> void:
 		if _settings_btn != null and is_instance_valid(_settings_btn):
 			_profile_option.focus_neighbor_left = _profile_option.get_path_to(_settings_btn)
 
+	# 4a. Range Header Quick Action Buttons (Top-Left next to Profile Option)
+	for i in range(header_btns.size()):
+		var h_btn: Control = header_btns[i]
+		if i > 0:
+			h_btn.focus_neighbor_left = h_btn.get_path_to(header_btns[i - 1])
+		elif _profile_option != null and is_instance_valid(_profile_option) and _profile_option.visible:
+			h_btn.focus_neighbor_left = h_btn.get_path_to(_profile_option)
+		elif _settings_btn != null and is_instance_valid(_settings_btn):
+			h_btn.focus_neighbor_left = h_btn.get_path_to(_settings_btn)
+
+		if i < header_btns.size() - 1:
+			h_btn.focus_neighbor_right = h_btn.get_path_to(header_btns[i + 1])
+		elif weather_slider != null:
+			h_btn.focus_neighbor_right = h_btn.get_path_to(weather_slider)
+		elif weather_btn != null:
+			h_btn.focus_neighbor_right = h_btn.get_path_to(weather_btn)
+		elif _hide_helpers_btn != null and is_instance_valid(_hide_helpers_btn):
+			h_btn.focus_neighbor_right = h_btn.get_path_to(_hide_helpers_btn)
+		elif _home_btn != null and is_instance_valid(_home_btn):
+			h_btn.focus_neighbor_right = h_btn.get_path_to(_home_btn)
+		elif _settings_btn != null and is_instance_valid(_settings_btn):
+			h_btn.focus_neighbor_right = h_btn.get_path_to(_settings_btn)
+
+		if add_remove_btn != null and is_instance_valid(add_remove_btn) and add_remove_btn.visible:
+			h_btn.focus_neighbor_bottom = h_btn.get_path_to(add_remove_btn)
+		elif _stats_btn != null and is_instance_valid(_stats_btn):
+			h_btn.focus_neighbor_bottom = h_btn.get_path_to(_stats_btn)
+		elif _prev_shot_btn != null and is_instance_valid(_prev_shot_btn) and _prev_shot_btn.visible:
+			h_btn.focus_neighbor_bottom = h_btn.get_path_to(_prev_shot_btn)
+
 	# 4b. Weather & Lighting Controls (Top-Center)
 	if weather_slider != null:
-		if _profile_option != null and is_instance_valid(_profile_option) and _profile_option.visible:
+		if header_last != null:
+			weather_slider.focus_neighbor_left = weather_slider.get_path_to(header_last)
+		elif _profile_option != null and is_instance_valid(_profile_option) and _profile_option.visible:
 			weather_slider.focus_neighbor_left = weather_slider.get_path_to(_profile_option)
 		elif add_remove_btn != null and is_instance_valid(add_remove_btn) and add_remove_btn.visible:
 			weather_slider.focus_neighbor_left = weather_slider.get_path_to(add_remove_btn)
@@ -5526,6 +5833,8 @@ func _update_hud_focus_neighbors() -> void:
 	if weather_btn != null:
 		if weather_slider != null:
 			weather_btn.focus_neighbor_left = weather_btn.get_path_to(weather_slider)
+		elif header_last != null:
+			weather_btn.focus_neighbor_left = weather_btn.get_path_to(header_last)
 		elif _profile_option != null and is_instance_valid(_profile_option) and _profile_option.visible:
 			weather_btn.focus_neighbor_left = weather_btn.get_path_to(_profile_option)
 		elif add_remove_btn != null and is_instance_valid(add_remove_btn) and add_remove_btn.visible:
@@ -5582,6 +5891,8 @@ func _update_hud_focus_neighbors() -> void:
 			_hide_helpers_btn.focus_neighbor_left = _hide_helpers_btn.get_path_to(weather_btn)
 		elif weather_slider != null:
 			_hide_helpers_btn.focus_neighbor_left = _hide_helpers_btn.get_path_to(weather_slider)
+		elif header_last != null:
+			_hide_helpers_btn.focus_neighbor_left = _hide_helpers_btn.get_path_to(header_last)
 		elif _profile_option != null and is_instance_valid(_profile_option) and _profile_option.visible:
 			_hide_helpers_btn.focus_neighbor_left = _hide_helpers_btn.get_path_to(_profile_option)
 		elif add_remove_btn != null and is_instance_valid(add_remove_btn) and add_remove_btn.visible:

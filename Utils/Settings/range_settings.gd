@@ -75,6 +75,7 @@ var putting_bg_color_hsv := Setting.new("")
 var putting_min_speed_mph := Setting.new(1.5, 0.5, 5.0)
 var putting_max_speed_mph := Setting.new(20.0, 10.0, 30.0)
 var putting_mishit_filter_enabled := Setting.new(true)
+var putting_speed_calibration := Setting.new(1.0, 0.4, 2.0)
 var windowed_fullscreen := Setting.new(true)
 var shot_curve_sensitivity := Setting.new(1.0, 0.0, 2.0)
 var physics_air_resistance := Setting.new(1.0, 0.5, 2.0)
@@ -173,6 +174,7 @@ func _init():
 		"putting_min_speed_mph": putting_min_speed_mph,
 		"putting_max_speed_mph": putting_max_speed_mph,
 		"putting_mishit_filter_enabled": putting_mishit_filter_enabled,
+		"putting_speed_calibration": putting_speed_calibration,
 		"windowed_fullscreen": windowed_fullscreen,
 		"shot_curve_sensitivity": shot_curve_sensitivity,
 		"physics_air_resistance": physics_air_resistance,

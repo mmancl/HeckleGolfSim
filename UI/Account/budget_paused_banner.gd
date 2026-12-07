@@ -1,6 +1,8 @@
 class_name BudgetPausedBanner
 extends PanelContainer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+
 ## Reusable UI banner displayed when the cloud budget circuit-breaker is active.
 ## Automatically connects to CloudAuth and updates visibility and friendly messaging.
 
@@ -18,16 +20,19 @@ func _init() -> void:
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	visible = false
 
-	# Amber/Gold card stylebox
+	# Broadcast Amber/Crimson card stylebox
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color(0.16, 0.12, 0.04, 0.95)
-	style.border_color = Color(0.95, 0.72, 0.18, 1.0)
-	style.set_border_width_all(2)
-	style.set_corner_radius_all(8)
+	style.bg_color = Color(0.11, 0.08, 0.03, 0.95)
+	style.border_color = Color(ThemeManager.COLOR_ACCENT_GOLD.r, ThemeManager.COLOR_ACCENT_GOLD.g, ThemeManager.COLOR_ACCENT_GOLD.b, 0.72)
+	style.set_border_width_all(1)
+	style.border_width_top = 3
+	style.set_corner_radius_all(10)
 	style.content_margin_left = 16.0
 	style.content_margin_top = 12.0
 	style.content_margin_right = 16.0
 	style.content_margin_bottom = 12.0
+	style.shadow_color = Color(0, 0, 0, 0.35)
+	style.shadow_size = 8
 	add_theme_stylebox_override("panel", style)
 
 	var vbox := VBoxContainer.new()
@@ -35,27 +40,32 @@ func _init() -> void:
 	vbox.add_theme_constant_override("separation", 4)
 	add_child(vbox)
 
+	var header_row := HBoxContainer.new()
+	header_row.add_theme_constant_override("separation", 8)
+	vbox.add_child(header_row)
+	header_row.add_child(_UIIcons.create_icon_rect("warning", 16, ThemeManager.COLOR_ACCENT_GOLD))
+
 	_header_label = Label.new()
 	_header_label.name = "HeaderLabel"
-	_header_label.text = "☁  MONTHLY CLOUD BUDGET NOTICE"
-	_header_label.add_theme_color_override("font_color", Color(0.98, 0.80, 0.25, 1.0))
-	_header_label.add_theme_font_size_override("font_size", 14)
-	vbox.add_child(_header_label)
+	_header_label.text = "MONTHLY CLOUD BUDGET NOTICE"
+	_header_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+	ThemeManager.apply_ui_font(_header_label, 14, "bold")
+	header_row.add_child(_header_label)
 
 	_message_label = Label.new()
 	_message_label.name = "MessageLabel"
 	_message_label.text = DEFAULT_BUDGET_MSG
 	_message_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_message_label.add_theme_color_override("font_color", Color(1.0, 0.95, 0.88, 1.0))
-	_message_label.add_theme_font_size_override("font_size", 13)
+	_message_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	ThemeManager.apply_ui_font(_message_label, 13, "regular")
 	vbox.add_child(_message_label)
 
 	_subtitle_label = Label.new()
 	_subtitle_label.name = "SubtitleLabel"
 	_subtitle_label.text = "Local single-player, local pass-and-play multiplayer, driving range, and local stats continue to work normally."
 	_subtitle_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_subtitle_label.add_theme_color_override("font_color", Color(0.80, 0.75, 0.65, 0.90))
-	_subtitle_label.add_theme_font_size_override("font_size", 12)
+	_subtitle_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	ThemeManager.apply_ui_font(_subtitle_label, 12, "regular")
 	vbox.add_child(_subtitle_label)
 
 

@@ -1,5 +1,7 @@
 extends CanvasLayer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+
 # ReadyIndicatorHUD
 # Positioned overlay showing Launch Monitor ball readiness status ONLY during active gameplay,
 # featuring a visual Ball Placement Zone Box underneath that guides ball positioning
@@ -16,6 +18,7 @@ var _main_vbox: VBoxContainer
 var _panel: PanelContainer
 var _hbox: HBoxContainer
 var _dot_panel: Panel
+var _radar_icon: TextureRect
 var _status_label: Label
 var _sub_label: Label
 var _glow_style: StyleBoxFlat
@@ -317,58 +320,52 @@ func _setup_ui() -> void:
 	_main_vbox.add_child(_panel)
 
 	_glow_style = StyleBoxFlat.new()
-	_glow_style.corner_radius_top_left = 18
-	_glow_style.corner_radius_top_right = 18
-	_glow_style.corner_radius_bottom_left = 18
-	_glow_style.corner_radius_bottom_right = 18
-	_glow_style.bg_color = Color(0.06, 0.12, 0.09, 0.88)
-	_glow_style.border_width_left = 2
-	_glow_style.border_width_top = 2
-	_glow_style.border_width_right = 2
-	_glow_style.border_width_bottom = 2
-	_glow_style.border_color = Color(0.18, 0.8, 0.44, 0.8)
-	_glow_style.content_margin_left = 16
-	_glow_style.content_margin_right = 18
-	_glow_style.content_margin_top = 8
-	_glow_style.content_margin_bottom = 8
+	_glow_style.set_corner_radius_all(999)
+	_glow_style.bg_color = Color(0.039, 0.071, 0.110, 0.92)
+	_glow_style.set_border_width_all(1)
+	_glow_style.border_color = Color(0.063, 0.725, 0.506, 0.75)
+	_glow_style.content_margin_left = 14
+	_glow_style.content_margin_right = 16
+	_glow_style.content_margin_top = 7
+	_glow_style.content_margin_bottom = 7
 	_glow_style.shadow_color = Color(0, 0, 0, 0.35)
-	_glow_style.shadow_size = 8
+	_glow_style.shadow_size = 10
 	_panel.add_theme_stylebox_override("panel", _glow_style)
 
 	_hbox = HBoxContainer.new()
-	_hbox.add_theme_constant_override("separation", 10)
+	_hbox.add_theme_constant_override("separation", 9)
 	_panel.add_child(_hbox)
 
 	# LED Dot Container
 	var dot_center = CenterContainer.new()
-	dot_center.custom_minimum_size = Vector2(16, 16)
+	dot_center.custom_minimum_size = Vector2(12, 12)
 	_hbox.add_child(dot_center)
 
 	_dot_panel = Panel.new()
-	_dot_panel.custom_minimum_size = Vector2(12, 12)
+	_dot_panel.custom_minimum_size = Vector2(9, 9)
 	var dot_style = StyleBoxFlat.new()
-	dot_style.corner_radius_top_left = 6
-	dot_style.corner_radius_top_right = 6
-	dot_style.corner_radius_bottom_left = 6
-	dot_style.corner_radius_bottom_right = 6
-	dot_style.bg_color = Color(0.18, 0.8, 0.44)
+	dot_style.set_corner_radius_all(99)
+	dot_style.bg_color = ThemeManager.COLOR_ACCENT_EMERALD
 	_dot_panel.add_theme_stylebox_override("panel", dot_style)
 	dot_center.add_child(_dot_panel)
 
+	_radar_icon = _UIIcons.create_icon_rect("radar_wifi", 18, ThemeManager.COLOR_ACCENT_EMERALD)
+	_hbox.add_child(_radar_icon)
+
 	var text_vbox = VBoxContainer.new()
-	text_vbox.add_theme_constant_override("separation", -2)
+	text_vbox.add_theme_constant_override("separation", -1)
 	_hbox.add_child(text_vbox)
 
 	_status_label = Label.new()
 	_status_label.text = "BALL READY"
-	_status_label.add_theme_font_size_override("font_size", 14)
-	_status_label.add_theme_color_override("font_color", Color(1, 1, 1))
+	ThemeManager.apply_ui_font(_status_label, 12, "bold")
+	_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	text_vbox.add_child(_status_label)
 
 	_sub_label = Label.new()
 	_sub_label.text = "READY TO HIT"
-	_sub_label.add_theme_font_size_override("font_size", 12)
-	_sub_label.add_theme_color_override("font_color", Color(0.7, 0.9, 0.75))
+	ThemeManager.apply_ui_font(_sub_label, 11, "semibold")
+	_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 	text_vbox.add_child(_sub_label)
 
 	# Setup Visual Ball Placement Box UI directly under the ready badge
@@ -379,24 +376,18 @@ func _setup_placement_box_ui() -> void:
 	_placement_panel = PanelContainer.new()
 	_placement_panel.name = "BallPlacementGuideBox"
 	_placement_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_placement_panel.custom_minimum_size = Vector2(210, 140)
+	_placement_panel.custom_minimum_size = Vector2(214, 138)
 
 	_placement_glow_style = StyleBoxFlat.new()
-	_placement_glow_style.corner_radius_top_left = 14
-	_placement_glow_style.corner_radius_top_right = 14
-	_placement_glow_style.corner_radius_bottom_left = 14
-	_placement_glow_style.corner_radius_bottom_right = 14
-	_placement_glow_style.bg_color = Color(0.05, 0.08, 0.12, 0.92)
-	_placement_glow_style.border_width_left = 2
-	_placement_glow_style.border_width_top = 2
-	_placement_glow_style.border_width_right = 2
-	_placement_glow_style.border_width_bottom = 2
-	_placement_glow_style.border_color = Color(0.2, 0.6, 0.9, 0.7)
-	_placement_glow_style.content_margin_left = 8
-	_placement_glow_style.content_margin_right = 8
+	_placement_glow_style.set_corner_radius_all(12)
+	_placement_glow_style.bg_color = Color(0.039, 0.071, 0.110, 0.92)
+	_placement_glow_style.set_border_width_all(1)
+	_placement_glow_style.border_color = Color(0.58, 0.64, 0.72, 0.25)
+	_placement_glow_style.content_margin_left = 10
+	_placement_glow_style.content_margin_right = 10
 	_placement_glow_style.content_margin_top = 8
 	_placement_glow_style.content_margin_bottom = 8
-	_placement_glow_style.shadow_color = Color(0, 0, 0, 0.4)
+	_placement_glow_style.shadow_color = Color(0, 0, 0, 0.40)
 	_placement_glow_style.shadow_size = 10
 	_placement_panel.add_theme_stylebox_override("panel", _placement_glow_style)
 
@@ -408,8 +399,8 @@ func _setup_placement_box_ui() -> void:
 	var header = Label.new()
 	header.text = "BALL PLACEMENT ZONE"
 	header.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	header.add_theme_font_size_override("font_size", 11)
-	header.add_theme_color_override("font_color", Color(0.65, 0.8, 0.95))
+	ThemeManager.apply_ui_font(header, 10, "bold")
+	header.add_theme_color_override("font_color", Color("#94A3B8"))
 	inner_vbox.add_child(header)
 
 	# Custom Canvas for zone rectangle & ball dot
@@ -422,8 +413,8 @@ func _setup_placement_box_ui() -> void:
 	_guide_label = Label.new()
 	_guide_label.text = "PLACE BALL IN TARGET ZONE"
 	_guide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_guide_label.add_theme_font_size_override("font_size", 12)
-	_guide_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
+	ThemeManager.apply_ui_font(_guide_label, 11, "bold")
+	_guide_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	inner_vbox.add_child(_guide_label)
 
 	_main_vbox.add_child(_placement_panel)
@@ -437,7 +428,7 @@ func _on_placement_canvas_draw() -> void:
 
 	var size := _placement_canvas.size
 	var center := size / 2.0
-	var font := ThemeDB.fallback_font
+	var font := ThemeManager.get_ui_font("semibold")
 
 	# 1. Background Grid & Outer Sensing Boundaries
 	var outer_margin_x := 18.0
@@ -446,8 +437,8 @@ func _on_placement_canvas_draw() -> void:
 		Vector2(outer_margin_x, outer_margin_y),
 		Vector2(size.x - (outer_margin_x * 2.0), size.y - (outer_margin_y * 2.0))
 	)
-	_placement_canvas.draw_rect(outer_rect, Color(0.08, 0.12, 0.18, 0.6), true)
-	_placement_canvas.draw_rect(outer_rect, Color(0.22, 0.32, 0.45, 0.5), false, 1.0)
+	_placement_canvas.draw_rect(outer_rect, Color(0.027, 0.047, 0.071, 0.78), true)
+	_placement_canvas.draw_rect(outer_rect, Color(0.58, 0.64, 0.72, 0.25), false, 1.0)
 
 	# 2. Directional Indicators around outer box (Player perspective facing monitor)
 	var label_color := Color(0.55, 0.7, 0.85, 0.65)
@@ -589,11 +580,11 @@ func _update_guidance_text() -> void:
 		return
 
 	if _is_ready:
-		_guide_label.text = "✓ BALL IN TARGET ZONE"
-		_guide_label.add_theme_color_override("font_color", Color(0.3, 0.95, 0.5))
+		_guide_label.text = "BALL IN TARGET ZONE"
+		_guide_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 		if _placement_glow_style:
-			_placement_glow_style.border_color = Color(0.2, 0.9, 0.45, 0.8)
-			_placement_glow_style.bg_color = Color(0.05, 0.14, 0.08, 0.92)
+			_placement_glow_style.border_color = Color(0.063, 0.725, 0.506, 0.75)
+			_placement_glow_style.bg_color = Color(0.039, 0.094, 0.082, 0.92)
 		return
 
 	if _has_sensor_data and not _sensor_detected:
@@ -999,7 +990,7 @@ func _is_waiting_for_remote_player(_scene: Node) -> bool:
 		var mp_mgr = get_node("/root/MultiplayerManager")
 		if mp_mgr != null and is_instance_valid(mp_mgr) and not mp_mgr.players.is_empty():
 			var active_p: Dictionary = mp_mgr.get_active_player()
-			if not active_p.is_empty() and bool(active_p.get("is_remote", false)):
+			if not active_p.is_empty() and (bool(active_p.get("is_remote", false)) or bool(active_p.get("is_computer", false))):
 				return true
 
 	var tree := get_tree()
@@ -1121,17 +1112,19 @@ func _update_display(instant: bool = false) -> void:
 			_rearm_feedback_timer = 0.0
 			if _status_label != null:
 				_status_label.text = "BALL READY"
-				_status_label.add_theme_color_override("font_color", Color(0.95, 1.0, 0.95))
+				_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 			if _sub_label != null:
 				_sub_label.text = "READY TO HIT"
-				_sub_label.add_theme_color_override("font_color", Color(0.4, 0.95, 0.6))
+				_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+			if _radar_icon != null:
+				_radar_icon.modulate = ThemeManager.COLOR_ACCENT_EMERALD
 			
 			if _glow_style != null:
-				_glow_style.bg_color = Color(0.05, 0.16, 0.09, 0.92)
-				_glow_style.border_color = Color(0.2, 0.9, 0.45, 0.9)
-				_glow_style.shadow_color = Color(0.1, 0.8, 0.3, 0.35)
+				_glow_style.bg_color = Color(0.039, 0.094, 0.082, 0.92)
+				_glow_style.border_color = Color(0.063, 0.725, 0.506, 0.85)
+				_glow_style.shadow_color = Color(0.063, 0.725, 0.506, 0.25)
 			if dot_style:
-				dot_style.bg_color = Color(0.2, 0.95, 0.45)
+				dot_style.bg_color = ThemeManager.COLOR_ACCENT_EMERALD
 			
 			_trigger_pulse_animation()
 			if not instant and not visibility_just_enabled:
@@ -1146,20 +1139,22 @@ func _update_display(instant: bool = false) -> void:
 					_status_label.text = "LAUNCH MONITOR"
 				else:
 					_status_label.text = "PLACE BALL IN ZONE"
-				_status_label.add_theme_color_override("font_color", Color(0.98, 0.95, 0.9))
+				_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 			if _sub_label != null:
 				if not _placement_guide_enabled:
-					_sub_label.text = "WAITING FOR RADAR"
+					_sub_label.text = "SEARCHING RADAR"
 				else:
 					_sub_label.text = "WAITING FOR BALL"
-				_sub_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
+				_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+			if _radar_icon != null:
+				_radar_icon.modulate = ThemeManager.COLOR_ACCENT_GOLD
 			
 			if _glow_style != null:
-				_glow_style.bg_color = Color(0.12, 0.1, 0.05, 0.85)
-				_glow_style.border_color = Color(0.9, 0.65, 0.2, 0.7)
-				_glow_style.shadow_color = Color(0, 0, 0, 0.3)
+				_glow_style.bg_color = Color(0.075, 0.063, 0.039, 0.90)
+				_glow_style.border_color = Color(0.961, 0.620, 0.043, 0.70)
+				_glow_style.shadow_color = Color(0, 0, 0, 0.35)
 			if dot_style:
-				dot_style.bg_color = Color(0.95, 0.65, 0.15)
+				dot_style.bg_color = ThemeManager.COLOR_ACCENT_GOLD
 
 	_update_guidance_text()
 	if _placement_canvas != null and is_instance_valid(_placement_canvas):
@@ -1188,17 +1183,19 @@ func trigger_manual_rearm() -> void:
 func _show_rearming_feedback() -> void:
 	if _status_label != null:
 		_status_label.text = "RE-ARMING MONITOR..."
-		_status_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
+		_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	if _sub_label != null:
 		_sub_label.text = "CLICK / 'R' TO WAKE"
-		_sub_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
+		_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+	if _radar_icon != null:
+		_radar_icon.modulate = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
 	if _glow_style != null:
-		_glow_style.bg_color = Color(0.14, 0.11, 0.05, 0.92)
-		_glow_style.border_color = Color(0.95, 0.7, 0.2, 0.85)
+		_glow_style.bg_color = Color(0.085, 0.068, 0.039, 0.92)
+		_glow_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
 		_glow_style.shadow_color = Color(0.4, 0.3, 0.05, 0.3)
 	var dot_style = _dot_panel.get_theme_stylebox("panel") as StyleBoxFlat if _dot_panel != null else null
 	if dot_style:
-		dot_style.bg_color = Color(0.95, 0.7, 0.2)
+		dot_style.bg_color = ThemeManager.COLOR_ACCENT_GOLD
 	_trigger_pop_animation()
 
 
@@ -1215,26 +1212,33 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _trigger_pop_animation() -> void:
-	if _tween != null and _tween.is_running():
+	if _tween != null and _tween.is_valid():
 		_tween.kill()
+	if _panel == null or not is_instance_valid(_panel):
+		return
 	_panel.pivot_offset = _panel.size / 2.0
-	_tween = create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
-	_panel.scale = Vector2(1.15, 1.15)
-	_tween.tween_property(_panel, "scale", Vector2(1.0, 1.0), 0.35)
+	_tween = _panel.create_tween().set_parallel(true).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	_panel.scale = Vector2(1.08, 1.08)
+	_tween.tween_property(_panel, "scale", Vector2(1.0, 1.0), 0.26)
 
 
 func _trigger_pulse_animation() -> void:
-	if _pulse_tween != null and _pulse_tween.is_running():
+	if _pulse_tween != null and _pulse_tween.is_valid():
 		_pulse_tween.kill()
-	_pulse_tween = create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
-	_pulse_tween.tween_property(_dot_panel, "modulate:a", 0.3, 0.6)
-	_pulse_tween.tween_property(_dot_panel, "modulate:a", 1.0, 0.6)
+	if _dot_panel == null or not is_instance_valid(_dot_panel):
+		return
+	_pulse_tween = _dot_panel.create_tween().set_loops().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	_pulse_tween.tween_property(_dot_panel, "modulate:a", 0.35, 0.65)
+	_pulse_tween.tween_property(_dot_panel, "modulate:a", 1.0, 0.65)
+	if _radar_icon != null and is_instance_valid(_radar_icon):
+		_radar_icon.modulate.a = 1.0
 
 
 func _stop_pulse_animation() -> void:
-	if _pulse_tween != null and _pulse_tween.is_running():
+	if _pulse_tween != null and _pulse_tween.is_valid():
 		_pulse_tween.kill()
-	_dot_panel.modulate.a = 1.0
+	if _dot_panel != null and is_instance_valid(_dot_panel):
+		_dot_panel.modulate.a = 1.0
 
 
 func _fade_out() -> void:

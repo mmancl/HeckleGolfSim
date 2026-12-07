@@ -2,6 +2,10 @@ extends Control
 
 signal course_downloaded(course_name: String)
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
+
 const SETTINGS_FILE = "user://osm_download_settings.cfg"
 const RATE_LIMIT_COOLDOWN_SECONDS: int = 86400 # 24 hours (1 course per day)
 const RATE_LIMIT_SECTION = "osm_rate_limit"
@@ -92,6 +96,7 @@ static func is_pga_tour_course(course: Dictionary) -> bool:
 @onready var btn_preset_low: Button = %BtnPresetLow
 @onready var btn_preset_medium: Button = %BtnPresetMedium
 @onready var btn_preset_high: Button = %BtnPresetHigh
+@onready var btn_preset_ultra: Button = get_node_or_null("%BtnPresetUltra")
 @onready var tree_count_spin_box: SpinBox = %TreeCountSpinBox
 @onready var water_long_grass_check: CheckBox = %WaterLongGrassCheck
 @onready var permutations_18_hole_check: CheckBox = %Permutations18HoleCheck
@@ -99,6 +104,8 @@ static func is_pga_tour_course(course: Dictionary) -> bool:
 @onready var cart_paths_check: CheckBox = %CartPathsCheck
 @onready var bunkers_3d_check: CheckBox = %Bunkers3dCheck
 @onready var roads_buildings_check: CheckBox = %RoadsBuildingsCheck
+@onready var ultra_fescue_wildflowers_check: CheckBox = get_node_or_null("%UltraFescueWildflowersCheck")
+@onready var ultra_mountain_scenery_check: CheckBox = get_node_or_null("%UltraMountainSceneryCheck")
 var _current_preset: String = "medium"
 var _preset_settings: Dictionary = {}
 @onready var hole_count_card: PanelContainer = %HoleCountCard
@@ -120,6 +127,7 @@ var _displayed_courses: Array = []
 var _download_in_progress: bool = false
 var _download_token: int = 0
 var _is_showing_cached: bool = true
+var _progress_bar: ProgressBar = null
 
 
 func _ready() -> void:
@@ -127,14 +135,70 @@ func _ready() -> void:
 	if has_node("/root/UIFocusGuard"):
 		get_node("/root/UIFocusGuard").push_lock(self)
 
+	var dimmer = get_node_or_null("Dimmer") as ColorRect
+	if dimmer != null:
+		dimmer.color = Color(0.02, 0.035, 0.06, 0.84)
+
 	var panel = get_node_or_null("CenterContainer/PanelContainer")
 	if panel != null:
-		ThemeManager.apply_modal_style(panel, 12)
+		ThemeManager.apply_broadcast_card_style(panel, ThemeManager.COLOR_ACCENT_CYAN, true, 14, 0)
+		_UIMotion.fade_slide_in(panel, 12.0, 0.16)
 
-	ThemeManager.apply_primary_button_style(download_button, 6)
-	ThemeManager.apply_nav_button_style(cancel_button, 6)
-	ThemeManager.apply_input_style(search_input)
+	var title_lbl = get_node_or_null("CenterContainer/PanelContainer/MarginContainer/VBoxContainer/HeaderHBox/Title") as Label
+	if title_lbl != null:
+		title_lbl.text = "OSM WORLD COURSE DOWNLOADER"
+		ThemeManager.apply_display_font(title_lbl, 28, "bold")
+		title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
+	ThemeManager.apply_primary_button_style(download_button, 8)
+	_UIIcons.apply_button_icon(download_button, "cloud_sync", 18, Color("#F8FAFC"))
+	ThemeManager.apply_nav_button_style(cancel_button, 8)
+	_UIIcons.apply_button_icon(cancel_button, "close", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	ThemeManager.apply_input_style(search_input, 8)
+	search_input.right_icon = _UIIcons.get_icon("search", 18)
+	ThemeManager.apply_ui_font(search_input, 15, "regular")
+	search_input.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventJoypadButton and ev.pressed and ev.button_index == JOY_BUTTON_A:
+			if has_node("/root/VirtualKeyboardManager"):
+				get_node("/root/VirtualKeyboardManager").open_for(search_input, false)
+	)
 	ThemeManager.apply_item_list_style(results_list)
+
+	if notice_panel != null:
+		ThemeManager.apply_broadcast_card_style(notice_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 8, 12)
+	if rate_limit_warning_panel != null:
+		ThemeManager.apply_broadcast_card_style(rate_limit_warning_panel, ThemeManager.COLOR_ACCENT_GOLD, false, 8, 10)
+		var rl_icon = rate_limit_warning_panel.get_node_or_null("RateLimitHBox/RateLimitIcon") as Label
+		if rl_icon != null:
+			rl_icon.visible = false
+			var rl_hbox = rate_limit_warning_panel.get_node_or_null("RateLimitHBox")
+			if rl_hbox != null:
+				var icon_rect := _UIIcons.create_icon_rect("warning", 20, ThemeManager.COLOR_ACCENT_GOLD)
+				rl_hbox.add_child(icon_rect)
+				rl_hbox.move_child(icon_rect, 0)
+
+	# Inject sleek progress bar below StatusHBox
+	var main_vbox = get_node_or_null("CenterContainer/PanelContainer/MarginContainer/VBoxContainer")
+	var status_hbox = get_node_or_null("CenterContainer/PanelContainer/MarginContainer/VBoxContainer/StatusHBox")
+	if main_vbox != null and status_hbox != null:
+		_progress_bar = ProgressBar.new()
+		_progress_bar.name = "DownloadProgressBar"
+		_progress_bar.min_value = 0.0
+		_progress_bar.max_value = 100.0
+		_progress_bar.value = 0.0
+		_progress_bar.show_percentage = false
+		_progress_bar.visible = false
+		_progress_bar.custom_minimum_size = Vector2(0, 8)
+		var bg_sb := StyleBoxFlat.new()
+		bg_sb.bg_color = ThemeManager.COLOR_SURFACE_RECESSED
+		bg_sb.set_corner_radius_all(99)
+		var fill_sb := StyleBoxFlat.new()
+		fill_sb.bg_color = ThemeManager.COLOR_ACCENT_EMERALD
+		fill_sb.set_corner_radius_all(99)
+		_progress_bar.add_theme_stylebox_override("background", bg_sb)
+		_progress_bar.add_theme_stylebox_override("fill", fill_sb)
+		main_vbox.add_child(_progress_bar)
+		main_vbox.move_child(_progress_bar, status_hbox.get_index() + 1)
 
 	# Remove / hide scrollbars from the course search menu
 	_remove_search_menu_scrollbars()
@@ -143,21 +207,23 @@ func _ready() -> void:
 	search_input.text_changed.connect(_on_search_text_changed)
 
 	if expand_search_button != null:
-		ThemeManager.apply_secondary_button_style(expand_search_button, 6)
+		ThemeManager.apply_secondary_button_style(expand_search_button, 8)
 		expand_search_button.pressed.connect(func(): _perform_search(true))
 		expand_search_button.visible = false
 
 	# Setup settings button
 	if settings_button != null:
-		ThemeManager.apply_icon_button_style(settings_button, 6, 8)
-		settings_button.icon = load("res://Utils/Settings/Gear.png")
+		ThemeManager.apply_icon_button_style(settings_button, 999, 8)
+		_UIIcons.apply_button_icon(settings_button, "settings", 18, Color("#CBD5E1"))
 		settings_button.pressed.connect(_on_settings_pressed)
 
 	# Setup settings overlay & controls
 	if settings_panel != null:
-		ThemeManager.apply_modal_style(settings_panel, 12)
+		ThemeManager.apply_broadcast_card_style(settings_panel, ThemeManager.COLOR_ACCENT_CYAN, true, 14, 0)
 	if settings_close_button != null:
-		ThemeManager.apply_nav_button_style(settings_close_button, 6)
+		ThemeManager.apply_icon_button_style(settings_close_button, 999, 8)
+		settings_close_button.text = ""
+		_UIIcons.apply_button_icon(settings_close_button, "close", 16, Color("#CBD5E1"))
 		settings_close_button.pressed.connect(_on_settings_closed)
 	if course_gen_card != null:
 		ThemeManager.apply_card_panel_style(course_gen_card, false, 8, 14, 10, 14, 10)
@@ -196,6 +262,8 @@ func _ready() -> void:
 		btn_preset_medium.pressed.connect(func(): _apply_preset("medium"))
 	if btn_preset_high != null:
 		btn_preset_high.pressed.connect(func(): _apply_preset("high"))
+	if btn_preset_ultra != null:
+		btn_preset_ultra.pressed.connect(func(): _apply_preset("ultra"))
 
 	if tree_count_spin_box != null:
 		tree_count_spin_box.value_changed.connect(_on_generation_option_changed)
@@ -211,6 +279,10 @@ func _ready() -> void:
 		bunkers_3d_check.toggled.connect(_on_generation_option_changed)
 	if roads_buildings_check != null:
 		roads_buildings_check.toggled.connect(_on_generation_option_changed)
+	if ultra_fescue_wildflowers_check != null:
+		ultra_fescue_wildflowers_check.toggled.connect(_on_generation_option_changed)
+	if ultra_mountain_scenery_check != null:
+		ultra_mountain_scenery_check.toggled.connect(_on_generation_option_changed)
 
 	_load_search_settings()
 	_update_hole_buttons_visual()
@@ -634,7 +706,7 @@ func _display_courses_in_list(courses: Array, is_search_results: bool = false) -
 			meta_parts.append("PGA Tour")
 		var rating_val = float(item.get("rating", 0.0))
 		if rating_val > 0.0:
-			meta_parts.append(str(rating_val) + "★")
+			meta_parts.append(str(rating_val) + " Stars")
 		if holes > 0:
 			meta_parts.append(str(holes) + " Holes")
 		elif btn_all_holes != null and btn_all_holes.button_pressed:
@@ -817,6 +889,8 @@ func _get_default_preset_settings() -> Dictionary:
 			"generate_cart_paths": false,
 			"generate_3d_bunkers": true,
 			"generate_roads_buildings": false,
+			"generate_ultra_fescue_wildflowers": false,
+			"generate_ultra_mountain_scenery": false,
 			"create_18_hole_permutations": false,
 		},
 		"medium": {
@@ -826,6 +900,8 @@ func _get_default_preset_settings() -> Dictionary:
 			"generate_cart_paths": true,
 			"generate_3d_bunkers": true,
 			"generate_roads_buildings": true,
+			"generate_ultra_fescue_wildflowers": false,
+			"generate_ultra_mountain_scenery": false,
 			"create_18_hole_permutations": false,
 		},
 		"high": {
@@ -835,6 +911,19 @@ func _get_default_preset_settings() -> Dictionary:
 			"generate_cart_paths": true,
 			"generate_3d_bunkers": true,
 			"generate_roads_buildings": true,
+			"generate_ultra_fescue_wildflowers": false,
+			"generate_ultra_mountain_scenery": false,
+			"create_18_hole_permutations": false,
+		},
+		"ultra": {
+			"max_trees": 9000.0,
+			"generate_water_long_grass": true,
+			"generate_bushes": true,
+			"generate_cart_paths": true,
+			"generate_3d_bunkers": true,
+			"generate_roads_buildings": true,
+			"generate_ultra_fescue_wildflowers": true,
+			"generate_ultra_mountain_scenery": true,
 			"create_18_hole_permutations": false,
 		}
 	}
@@ -859,28 +948,40 @@ func _save_ui_to_preset(preset: String) -> void:
 		_preset_settings[preset]["generate_3d_bunkers"] = bunkers_3d_check.button_pressed
 	if roads_buildings_check != null:
 		_preset_settings[preset]["generate_roads_buildings"] = roads_buildings_check.button_pressed
+	if ultra_fescue_wildflowers_check != null:
+		_preset_settings[preset]["generate_ultra_fescue_wildflowers"] = ultra_fescue_wildflowers_check.button_pressed
+	if ultra_mountain_scenery_check != null:
+		_preset_settings[preset]["generate_ultra_mountain_scenery"] = ultra_mountain_scenery_check.button_pressed
 
+
+var _is_loading_preset_ui: bool = false
 
 func _load_preset_to_ui(preset: String) -> void:
 	if preset.is_empty():
 		preset = "medium"
 	if not _preset_settings.has(preset):
 		return
-	var ps: Dictionary = _preset_settings[preset]
+	var ps: Dictionary = _preset_settings[preset].duplicate()
+	_is_loading_preset_ui = true
 	if tree_count_spin_box != null and ps.has("max_trees"):
 		tree_count_spin_box.value = float(ps["max_trees"])
 	if water_long_grass_check != null and ps.has("generate_water_long_grass"):
-		water_long_grass_check.button_pressed = bool(ps["generate_water_long_grass"])
+		water_long_grass_check.set_pressed_no_signal(bool(ps["generate_water_long_grass"]))
 	if permutations_18_hole_check != null and ps.has("create_18_hole_permutations"):
-		permutations_18_hole_check.button_pressed = bool(ps["create_18_hole_permutations"])
+		permutations_18_hole_check.set_pressed_no_signal(bool(ps["create_18_hole_permutations"]))
 	if bushes_check != null and ps.has("generate_bushes"):
-		bushes_check.button_pressed = bool(ps["generate_bushes"])
+		bushes_check.set_pressed_no_signal(bool(ps["generate_bushes"]))
 	if cart_paths_check != null and ps.has("generate_cart_paths"):
-		cart_paths_check.button_pressed = bool(ps["generate_cart_paths"])
+		cart_paths_check.set_pressed_no_signal(bool(ps["generate_cart_paths"]))
 	if bunkers_3d_check != null and ps.has("generate_3d_bunkers"):
-		bunkers_3d_check.button_pressed = bool(ps["generate_3d_bunkers"])
+		bunkers_3d_check.set_pressed_no_signal(bool(ps["generate_3d_bunkers"]))
 	if roads_buildings_check != null and ps.has("generate_roads_buildings"):
-		roads_buildings_check.button_pressed = bool(ps["generate_roads_buildings"])
+		roads_buildings_check.set_pressed_no_signal(bool(ps["generate_roads_buildings"]))
+	if ultra_fescue_wildflowers_check != null and ps.has("generate_ultra_fescue_wildflowers"):
+		ultra_fescue_wildflowers_check.set_pressed_no_signal(bool(ps["generate_ultra_fescue_wildflowers"]))
+	if ultra_mountain_scenery_check != null and ps.has("generate_ultra_mountain_scenery"):
+		ultra_mountain_scenery_check.set_pressed_no_signal(bool(ps["generate_ultra_mountain_scenery"]))
+	_is_loading_preset_ui = false
 
 
 func _apply_preset(preset: String) -> void:
@@ -895,6 +996,8 @@ func _apply_preset(preset: String) -> void:
 
 
 func _on_generation_option_changed(_val = null) -> void:
+	if _is_loading_preset_ui:
+		return
 	_save_ui_to_preset(_current_preset)
 	_update_preset_buttons_visual()
 	_save_search_settings()
@@ -911,23 +1014,23 @@ func _update_preset_buttons_visual() -> void:
 	btn_preset_low.set_pressed_no_signal(active == "low")
 	btn_preset_medium.set_pressed_no_signal(active == "medium")
 	btn_preset_high.set_pressed_no_signal(active == "high")
+	if btn_preset_ultra != null:
+		btn_preset_ultra.set_pressed_no_signal(active == "ultra")
+
+	ThemeManager.apply_nav_button_style(btn_preset_low, 6)
+	ThemeManager.apply_nav_button_style(btn_preset_medium, 6)
+	ThemeManager.apply_nav_button_style(btn_preset_high, 6)
+	if btn_preset_ultra != null:
+		ThemeManager.apply_nav_button_style(btn_preset_ultra, 6)
 
 	if active == "low":
 		ThemeManager.apply_primary_button_style(btn_preset_low, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_medium, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_high, 6)
-	elif active == "high":
-		ThemeManager.apply_nav_button_style(btn_preset_low, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_medium, 6)
-		ThemeManager.apply_primary_button_style(btn_preset_high, 6)
 	elif active == "medium":
-		ThemeManager.apply_nav_button_style(btn_preset_low, 6)
 		ThemeManager.apply_primary_button_style(btn_preset_medium, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_high, 6)
-	else:
-		ThemeManager.apply_nav_button_style(btn_preset_low, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_medium, 6)
-		ThemeManager.apply_nav_button_style(btn_preset_high, 6)
+	elif active == "high":
+		ThemeManager.apply_primary_button_style(btn_preset_high, 6)
+	elif active == "ultra" and btn_preset_ultra != null:
+		ThemeManager.apply_primary_button_style(btn_preset_ultra, 6)
 
 
 func _on_reset_defaults_pressed() -> void:
@@ -990,7 +1093,7 @@ func _load_search_settings() -> void:
 			force_online_check.button_pressed = cfg.get_value("search_filter", "force_online", false)
 
 		_current_preset = cfg.get_value("course_generation", "preset", default_preset)
-		for p: String in ["low", "medium", "high"]:
+		for p: String in ["low", "medium", "high", "ultra"]:
 			var section: String = "course_generation_" + p
 			if cfg.has_section(section):
 				for key in _preset_settings[p].keys():
@@ -1033,7 +1136,7 @@ func _save_search_settings() -> void:
 		cfg.set_value("search_filter", "force_online", force_online_check.button_pressed)
 
 	cfg.set_value("course_generation", "preset", _current_preset)
-	for p: String in ["low", "medium", "high"]:
+	for p: String in ["low", "medium", "high", "ultra"]:
 		var section: String = "course_generation_" + p
 		var ps: Dictionary = _preset_settings[p]
 		for key in ps.keys():
@@ -1213,6 +1316,9 @@ func _on_download_pressed() -> void:
 	download_button.disabled = true
 	cancel_button.disabled = true
 	spinner.visible = true
+	if _progress_bar != null:
+		_progress_bar.visible = true
+		_progress_bar.value = 12.0
 	if notice_panel != null:
 		notice_panel.visible = false
 
@@ -1232,6 +1338,8 @@ func _on_download_pressed() -> void:
 	_download_in_progress = false
 	spinner.visible = false
 	if success:
+		if _progress_bar != null:
+			_progress_bar.value = 100.0
 		if not is_cached and not is_rate_limit_bypassed():
 			record_osm_download_success(course_name)
 		status_label.add_theme_color_override("font_color", Color(0.4, 0.9, 0.4, 1.0))
@@ -1245,12 +1353,15 @@ func _on_download_pressed() -> void:
 				status_label.text = "Successfully loaded cached course: " + course_name + "!"
 			else:
 				status_label.text = "Successfully generated course: " + course_name + "!"
+		_UIToast.show_toast(get_tree().current_scene if get_tree() != null and get_tree().current_scene != null else self, "Course ready: " + course_name, "success")
 		course_downloaded.emit(course_name)
 		# Wait 1.5 seconds before auto-closing
 		await get_tree().create_timer(1.5).timeout
 		if is_instance_valid(self):
 			queue_free()
 	else:
+		if _progress_bar != null:
+			_progress_bar.visible = false
 		if notice_panel != null:
 			notice_panel.visible = false
 		status_label.add_theme_color_override("font_color", Color(1.0, 0.65, 0.65, 1.0))
@@ -1264,6 +1375,7 @@ func _on_download_pressed() -> void:
 				status_label.text = "Error: Failed to load cached course '" + course_name + "'. Please check that cached geometry files are present."
 			else:
 				status_label.text = "Error: Course generation timed out or failed. Please retry the download, and if it continues to fail, please log a bug."
+		_UIToast.show_toast(self, "Failed to download " + course_name, "error")
 		_set_ui_disabled(false)
 		download_button.disabled = false
 		cancel_button.disabled = false
@@ -1311,6 +1423,8 @@ func _set_ui_disabled(disabled: bool) -> void:
 func _update_progress_status(msg: String) -> void:
 	if _download_in_progress and is_instance_valid(self):
 		status_label.text = msg
+		if _progress_bar != null and _progress_bar.visible:
+			_progress_bar.value = minf(94.0, _progress_bar.value + 12.0)
 
 
 func _apply_course_generation_settings_to_loader() -> void:
@@ -1326,16 +1440,26 @@ func _apply_course_generation_settings_to_loader() -> void:
 	var gen_cart_paths := false
 	var gen_bunkers := false
 	var gen_roads_buildings := false
+	var gen_ultra_fescue := false
+	var gen_ultra_mountains := false
 
-	for p in ["low", "medium", "high"]:
+	var tree_presets: Array[String] = ["low", "medium", "high"]
+	if _current_preset == "ultra":
+		tree_presets.append("ultra")
+	for p in tree_presets:
+		var ps_t: Dictionary = _preset_settings.get(p, {})
+		max_trees_val = maxi(max_trees_val, int(ps_t.get("max_trees", 2000)))
+
+	for p in ["low", "medium", "high", "ultra"]:
 		var ps: Dictionary = _preset_settings.get(p, {})
-		max_trees_val = maxi(max_trees_val, int(ps.get("max_trees", 2000)))
 		if bool(ps.get("generate_water_long_grass", false)): gen_water_grass = true
 		if bool(ps.get("create_18_hole_permutations", false)): perm_18 = true
 		if bool(ps.get("generate_bushes", false)): gen_bushes = true
 		if bool(ps.get("generate_cart_paths", false)): gen_cart_paths = true
 		if bool(ps.get("generate_3d_bunkers", false)): gen_bunkers = true
 		if bool(ps.get("generate_roads_buildings", false)): gen_roads_buildings = true
+		if bool(ps.get("generate_ultra_fescue_wildflowers", false)): gen_ultra_fescue = true
+		if bool(ps.get("generate_ultra_mountain_scenery", false)): gen_ultra_mountains = true
 
 	if "MaxTrees" in _loader:
 		_loader.set("MaxTrees", max_trees_val)
@@ -1351,6 +1475,10 @@ func _apply_course_generation_settings_to_loader() -> void:
 		_loader.set("Generate3dBunkers", gen_bunkers)
 	if "GenerateRoadsAndBuildings" in _loader:
 		_loader.set("GenerateRoadsAndBuildings", gen_roads_buildings)
+	if "GenerateUltraFescueWildflowers" in _loader:
+		_loader.set("GenerateUltraFescueWildflowers", gen_ultra_fescue)
+	if "GenerateUltraMountainScenery" in _loader:
+		_loader.set("GenerateUltraMountainScenery", gen_ultra_mountains)
 	if "GraphicPresetSettings" in _loader:
 		_loader.set("GraphicPresetSettings", _preset_settings)
 	if "HasCustomGenerationSettings" in _loader:

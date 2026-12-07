@@ -176,11 +176,12 @@ internal sealed class SquareConnectionSession : IAsyncDisposable
 
         var forceUpdate = !_clubCode.Equals(clubCode, StringComparison.OrdinalIgnoreCase);
         _clubCode = clubCode;
-        _logInfo($"SetClub requested. clubCode={_clubCode}, forceUpdate={forceUpdate}");
+        var shouldWriteClub = forceUpdate || IsPutterClub(_clubCode);
+        _logInfo($"SetClub requested. clubCode={_clubCode}, forceUpdate={forceUpdate}, shouldWriteClub={shouldWriteClub}");
 
         if (_isConnected)
         {
-            if (forceUpdate)
+            if (shouldWriteClub)
             {
                 await WriteCommandAsync(SquareCommandBuilder.Club(NextSequence(), _clubCode, _handedness), cancellationToken);
                 await _delayAsync(_options.ConnectionReadyDelay, cancellationToken);
@@ -686,8 +687,18 @@ internal sealed class SquareConnectionSession : IAsyncDisposable
         await _delayAsync(_options.ConnectionReadyDelay, CancellationToken.None);
         if (_isConnected)
         {
+            if (IsPutterClub(_clubCode))
+            {
+                await WriteCommandAsync(SquareCommandBuilder.Club(NextSequence(), _clubCode, _handedness), CancellationToken.None);
+                await _delayAsync(TimeSpan.FromMilliseconds(500), CancellationToken.None);
+            }
             await SetReadyAsync();
         }
+    }
+
+    private static bool IsPutterClub(string clubCode)
+    {
+        return string.Equals(clubCode, SquareCommandBuilder.PutterClubCode, StringComparison.OrdinalIgnoreCase);
     }
 
     private byte NextSequence()

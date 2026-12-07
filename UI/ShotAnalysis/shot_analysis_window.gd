@@ -3,6 +3,8 @@ extends Control
 const FirestoreClient = preload("res://Utils/Cloud/firestore_client.gd")
 const ShotAnalyticsEngineScript = preload("res://Utils/shot_analytics_engine.gd")
 const AnalyticsVisualWidgetsScript = preload("res://UI/ShotAnalysis/analytics_visual_widgets.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
 
 const GROUP_COLORS: Array[Color] = [
 	Color(0.1, 0.85, 1.0),
@@ -150,15 +152,28 @@ func _build_interface() -> void:
 	root.add_theme_constant_override("separation", 10)
 	margins.add_child(root)
 
+	var title_row := HBoxContainer.new()
+	title_row.add_theme_constant_override("separation", 10)
+	root.add_child(title_row)
+	title_row.add_child(_UIIcons.create_icon_rect("chart_bars", 22, ThemeManager.COLOR_ACCENT_CYAN))
+
 	var title := Label.new()
 	title.text = "SHOT DATA ANALYSIS"
-	title.add_theme_font_size_override("font_size", 20)
-	title.add_theme_color_override("font_color", Color(0.78, 0.88, 1.0))
-	root.add_child(title)
+	ThemeManager.apply_display_font(title, 24, "bold")
+	title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	title_row.add_child(title)
 
 	var tabs := TabContainer.new()
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	var tab_panel := StyleBoxFlat.new()
+	tab_panel.bg_color = ThemeManager.COLOR_BG_SLATE
+	tab_panel.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	tab_panel.set_border_width_all(1)
+	tab_panel.set_corner_radius_all(10)
+	tab_panel.set_content_margin_all(12)
+	tabs.add_theme_stylebox_override("panel", tab_panel)
+	tabs.add_theme_font_override("font", ThemeManager.get_ui_font("semibold"))
 	root.add_child(tabs)
 
 	var data_tab := VBoxContainer.new()
@@ -172,23 +187,31 @@ func _build_interface() -> void:
 	toolbar.add_theme_constant_override("separation", 8)
 	data_tab.add_child(toolbar)
 	_new_group_button = Button.new()
-	_new_group_button.text = "＋ New Group"
+	_new_group_button.text = "New Group"
+	_new_group_button.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_primary_button_style(_new_group_button, 8)
+	_UIIcons.apply_button_icon(_new_group_button, "plus", 16, Color.WHITE)
 	_new_group_button.pressed.connect(_on_add_group_pressed)
 	toolbar.add_child(_new_group_button)
 	var help := Label.new()
 	help.text = "Edit group names, move shots between groups, or uncheck shots to exclude them from averages."
 	help.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	help.add_theme_color_override("font_color", Color(0.68, 0.74, 0.82))
+	ThemeManager.apply_ui_font(help, 13, "regular")
+	help.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	toolbar.add_child(help)
 	_upload_status = Label.new()
 	_upload_status.custom_minimum_size.x = 170
 	_upload_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_upload_status.add_theme_color_override("font_color", Color(0.68, 0.74, 0.82))
+	ThemeManager.apply_ui_font(_upload_status, 12, "medium")
+	_upload_status.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	toolbar.add_child(_upload_status)
 	_upload_button = Button.new()
 	_upload_button.text = "Upload to Portal"
+	_upload_button.focus_mode = Control.FOCUS_ALL
 	_upload_button.tooltip_text = "Upload a copy of this analysis session to your signed-in player portal"
+	ThemeManager.apply_secondary_button_style(_upload_button, 8)
+	_UIIcons.apply_button_icon(_upload_button, "cloud_sync", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	_upload_button.pressed.connect(_upload_analysis_to_portal)
 	toolbar.add_child(_upload_button)
 
@@ -197,6 +220,7 @@ func _build_interface() -> void:
 	horizontal_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	horizontal_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	horizontal_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ThemeManager.apply_scroll_container_style(horizontal_scroll, 24)
 	data_tab.add_child(horizontal_scroll)
 
 	var vertical_scroll := ScrollContainer.new()
@@ -204,6 +228,7 @@ func _build_interface() -> void:
 	vertical_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vertical_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	vertical_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	ThemeManager.apply_scroll_container_style(vertical_scroll, 24)
 	horizontal_scroll.add_child(vertical_scroll)
 
 	_spreadsheet = VBoxContainer.new()
@@ -220,14 +245,16 @@ func _build_interface() -> void:
 	var chart_toolbar := HBoxContainer.new()
 	chart_tab.add_child(chart_toolbar)
 	var chart_title := Label.new()
-	chart_title.text = "Shot Flight & Landing Dispersion"
+	chart_title.text = "SHOT FLIGHT & LANDING DISPERSION"
 	chart_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	chart_title.add_theme_font_size_override("font_size", 16)
+	ThemeManager.apply_display_font(chart_title, 20, "bold")
+	chart_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	chart_toolbar.add_child(chart_title)
 	_mode_selector = OptionButton.new()
 	_mode_selector.add_item("Best shot")
 	_mode_selector.add_item("Group average")
 	_mode_selector.add_item("Best overall (distance + accuracy)")
+	ThemeManager.apply_option_button_style(_mode_selector, 14, Vector2(240, 44))
 	_mode_selector.item_selected.connect(func(_index: int):
 		_update_chart()
 	)
@@ -250,6 +277,8 @@ func _build_interface() -> void:
 	var coach_scroll := ScrollContainer.new()
 	coach_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	coach_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	coach_scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(coach_scroll, 24)
 	coaching_tab.add_child(coach_scroll)
 
 	_coaching_container = VBoxContainer.new()
@@ -459,8 +488,9 @@ func _render_group(group: Dictionary) -> void:
 	var label_edit := LineEdit.new()
 	label_edit.text = str(group.get("label", "Group"))
 	label_edit.placeholder_text = "Group label"
-	label_edit.custom_minimum_size.x = 280
+	label_edit.custom_minimum_size = Vector2(280, 42)
 	label_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_input_style(label_edit, 6)
 	label_edit.text_submitted.connect(func(value: String):
 		_rename_group(group_id, value)
 	)
@@ -469,12 +499,16 @@ func _render_group(group: Dictionary) -> void:
 	)
 	heading.add_child(label_edit)
 	var count_label := Label.new()
-	count_label.add_theme_color_override("font_color", Color(0.72, 0.78, 0.86))
+	ThemeManager.apply_mono_font(count_label, 12, "medium")
+	count_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	heading.add_child(count_label)
 	_group_counts[group_id] = count_label
 	var delete_button := Button.new()
 	delete_button.text = "Delete"
+	delete_button.focus_mode = Control.FOCUS_ALL
 	delete_button.tooltip_text = "Delete this group and its shots from Shot Data Analysis only"
+	ThemeManager.apply_danger_button_style(delete_button, 8)
+	_UIIcons.apply_button_icon(delete_button, "trash", 15, Color.WHITE)
 	delete_button.pressed.connect(_confirm_delete_group.bind(group_id))
 	heading.add_child(delete_button)
 
@@ -530,15 +564,16 @@ func _confirm_delete_group(group_id: int) -> void:
 		if int(group["id"]) == group_id:
 			group_label = str(group.get("label", group_label))
 			break
-	var dialog := ConfirmationDialog.new()
-	dialog.title = "Delete Shot Group"
-	dialog.dialog_text = "Delete \"%s\" and its shots from Shot Data Analysis? Shots on the range will not be deleted." % group_label
-	dialog.ok_button_text = "Delete Group"
-	dialog.confirmed.connect(_delete_group.bind(group_id))
-	dialog.confirmed.connect(dialog.queue_free)
-	dialog.canceled.connect(dialog.queue_free)
-	get_tree().root.add_child(dialog)
-	dialog.popup_centered()
+	var host: Node = get_tree().root if (is_inside_tree() and get_tree() != null) else self
+	_UIModalFrame.confirm(
+		host,
+		"DELETE SHOT GROUP",
+		"Delete \"%s\" and its shots from Shot Data Analysis? Shots on the range will not be deleted." % group_label,
+		"Delete Group",
+		true,
+		_delete_group.bind(group_id),
+		"Cancel"
+	)
 
 
 func _delete_group(group_id: int) -> void:
@@ -595,7 +630,8 @@ func _make_shot_row(record_index: int, group_id: int) -> HBoxContainer:
 		cell.custom_minimum_size.x = 112
 		cell.clip_text = true
 		cell.tooltip_text = "%s: %s" % [_column_label(key), _format_value(_display_stat_value(key, _get_stat_value(shot, key)))]
-		cell.add_theme_color_override("font_color", Color(0.86, 0.89, 0.94))
+		ThemeManager.apply_mono_font(cell, 12, "medium")
+		cell.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 		row.add_child(cell)
 	return row
 
@@ -605,8 +641,12 @@ func _add_cell(row: HBoxContainer, text: String, width: float, is_header: bool) 
 	cell.text = text
 	cell.custom_minimum_size.x = width
 	cell.clip_text = true
-	cell.add_theme_color_override("font_color", Color(0.72, 0.82, 0.96) if is_header else Color.WHITE)
-	cell.add_theme_font_size_override("font_size", 11)
+	if is_header:
+		ThemeManager.apply_ui_font(cell, 11, "bold")
+		cell.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	else:
+		ThemeManager.apply_mono_font(cell, 12, "medium")
+		cell.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	row.add_child(cell)
 
 
@@ -761,26 +801,23 @@ func _update_coaching_tab() -> void:
 
 	# 1. Active "One-Thing Focus" Hero Banner
 	var hero := PanelContainer.new()
-	var h_style := StyleBoxFlat.new()
-	h_style.bg_color = Color(0.08, 0.13, 0.20, 0.96)
-	h_style.border_width_left = 4
-	h_style.border_color = Color(0.24, 0.85, 0.56, 0.95)
-	h_style.content_margin_left = 14
-	h_style.content_margin_right = 14
-	h_style.content_margin_top = 10
-	h_style.content_margin_bottom = 10
-	hero.add_theme_stylebox_override("panel", h_style)
+	ThemeManager.apply_broadcast_card_style(hero, ThemeManager.COLOR_ACCENT_EMERALD, true, 10, 14)
 	var h_vbox := VBoxContainer.new()
 	h_vbox.add_theme_constant_override("separation", 4)
+	var f_hdr := HBoxContainer.new()
+	f_hdr.add_theme_constant_override("separation", 8)
+	f_hdr.add_child(_UIIcons.create_icon_rect("target_reticle", 18, ThemeManager.COLOR_ACCENT_EMERALD))
 	var f_title := Label.new()
-	f_title.text = "🎯 Active Focus: %s (Est. -%.1f strokes/rd)" % [str(focus.get("title", "Ball Flight Stability")), float(focus.get("estimated_strokes_saved", 0.5))]
-	f_title.add_theme_font_size_override("font_size", 16)
-	f_title.add_theme_color_override("font_color", Color(0.45, 0.96, 0.70))
-	h_vbox.add_child(f_title)
+	f_title.text = "ACTIVE FOCUS: %s (Est. -%.1f strokes/rd)" % [str(focus.get("title", "Ball Flight Stability")), float(focus.get("estimated_strokes_saved", 0.5))]
+	ThemeManager.apply_display_font(f_title, 18, "bold")
+	f_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+	f_hdr.add_child(f_title)
+	h_vbox.add_child(f_hdr)
 	var f_why := Label.new()
 	f_why.text = str(focus.get("why", ""))
 	f_why.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	f_why.add_theme_color_override("font_color", Color(0.86, 0.92, 0.98))
+	ThemeManager.apply_ui_font(f_why, 13, "regular")
+	f_why.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	h_vbox.add_child(f_why)
 	hero.add_child(h_vbox)
 	_coaching_container.add_child(hero)
@@ -806,11 +843,17 @@ func _update_coaching_tab() -> void:
 	cards_row.add_theme_constant_override("separation", 12)
 	cards_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 
+	var loss_card := PanelContainer.new()
+	loss_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_broadcast_card_style(loss_card, ThemeManager.COLOR_ACCENT_GOLD, false, 10, 12)
+	var loss_hb := HBoxContainer.new()
+	loss_hb.add_theme_constant_override("separation", 8)
+	loss_hb.add_child(_UIIcons.create_icon_rect("rangefinder", 18, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
 	var loss_lbl := Label.new()
 	loss_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	loss_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	if bool(loss.get("has_data", false)):
-		loss_lbl.text = "📏 Potential Carry: %.1f yds (Leaking %.1f yds — Strike: %.1f · Launch/Spin: %.1f · Curve: %.1f)" % [
+		loss_lbl.text = "Potential Carry: %.1f yds (Leaking %.1f yds — Strike: %.1f · Launch/Spin: %.1f · Curve: %.1f)" % [
 			float(loss.get("potential_carry_yds", 0.0)),
 			float(loss.get("total_lost_yds", 0.0)),
 			float(loss.get("smash_loss_yards", loss.get("smash_loss_yds", 0.0))),
@@ -818,21 +861,33 @@ func _update_coaching_tab() -> void:
 			float(loss.get("curve_loss_yds", 0.0))
 		]
 	else:
-		loss_lbl.text = "📏 Distance Loss: Include club speed telemetry to unlock missing yards attribution."
-	loss_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.58))
-	cards_row.add_child(loss_lbl)
+		loss_lbl.text = "Distance Loss: Include club speed telemetry to unlock missing yards attribution."
+	ThemeManager.apply_ui_font(loss_lbl, 13, "medium")
+	loss_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	loss_hb.add_child(loss_lbl)
+	loss_card.add_child(loss_hb)
+	cards_row.add_child(loss_card)
 
+	var aim_card := PanelContainer.new()
+	aim_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_broadcast_card_style(aim_card, ThemeManager.COLOR_ACCENT_CYAN, false, 10, 12)
+	var aim_hb := HBoxContainer.new()
+	aim_hb.add_theme_constant_override("separation", 8)
+	aim_hb.add_child(_UIIcons.create_icon_rect("target_reticle", 18, ThemeManager.COLOR_ACCENT_CYAN))
 	var aim_lbl := Label.new()
 	aim_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	aim_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	var shift_yds: float = float(aim.get("shift_yds", 0.0))
 	var shift_dir: String = str(aim.get("shift_dir", ""))
 	if not shift_dir.is_empty() and shift_yds >= 2.0:
-		aim_lbl.text = "🧭 Aim Shift: Aim %.1f yds %s to raise corridor rate from %d%% to ~%d%%." % [shift_yds, shift_dir, int(recent.get("pct_in_corridor", 0)), int(aim.get("projected_pct_in_corridor", 0))]
+		aim_lbl.text = "Aim Shift: Aim %.1f yds %s to raise corridor rate from %d%% to ~%d%%." % [shift_yds, shift_dir, int(recent.get("pct_in_corridor", 0)), int(aim.get("projected_pct_in_corridor", 0))]
 	else:
-		aim_lbl.text = "🧭 Aim & Miss Driver: %s (%d%% Stock Shape)" % [str(attr.get("miss_pattern", "Centered")), int(bf.get("pct_functional_stock", 0))]
-	aim_lbl.add_theme_color_override("font_color", Color(0.65, 0.90, 1.0))
-	cards_row.add_child(aim_lbl)
+		aim_lbl.text = "Aim & Miss Driver: %s (%d%% Stock Shape)" % [str(attr.get("miss_pattern", "Centered")), int(bf.get("pct_functional_stock", 0))]
+	ThemeManager.apply_ui_font(aim_lbl, 13, "medium")
+	aim_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	aim_hb.add_child(aim_lbl)
+	aim_card.add_child(aim_hb)
+	cards_row.add_child(aim_card)
 
 	_coaching_container.add_child(cards_row)
 

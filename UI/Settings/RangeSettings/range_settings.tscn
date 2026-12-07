@@ -3,18 +3,18 @@
 [ext_resource type="Script" uid="uid://coaq5bnt4i7s6" path="res://UI/Settings/RangeSettings/range_settings.gd" id="1_btrk3"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_settings_bg"]
-bg_color = Color(0.06, 0.09, 0.13, 0.96)
-border_width_left = 2
-border_width_top = 2
-border_width_right = 2
-border_width_bottom = 2
-border_color = Color(0.24, 0.44, 0.65, 0.6)
-corner_radius_top_left = 16
-corner_radius_top_right = 16
-corner_radius_bottom_right = 16
-corner_radius_bottom_left = 16
-shadow_color = Color(0, 0, 0, 0.6)
-shadow_size = 20
+bg_color = Color(0.035, 0.055, 0.088, 0.98)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.58, 0.64, 0.72, 0.22)
+corner_radius_top_left = 14
+corner_radius_top_right = 14
+corner_radius_bottom_right = 14
+corner_radius_bottom_left = 14
+shadow_color = Color(0, 0, 0, 0.65)
+shadow_size = 24
 
 [node name="RangeSettings" type="PanelContainer"]
 anchors_preset = 15
@@ -49,18 +49,18 @@ layout_mode = 2
 [node name="SettingsTitle" type="Label" parent="MarginContainer/VBoxContainer/HeaderHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+theme_override_colors/font_color = Color(0.97, 0.98, 0.99, 1)
 theme_override_font_sizes/font_size = 28
-text = "⚙ Settings"
-horizontal_alignment = 1
+text = "SETTINGS HUB"
+horizontal_alignment = 0
 vertical_alignment = 1
 
 [node name="HeaderCloseButton" type="Button" parent="MarginContainer/VBoxContainer/HeaderHBox"]
 custom_minimum_size = Vector2(48, 48)
 layout_mode = 2
 tooltip_text = "Close Settings"
-theme_override_font_sizes/font_size = 20
-text = "✕"
+theme_override_font_sizes/font_size = 18
+text = ""
 
 [node name="TabContainer" type="TabContainer" parent="MarginContainer/VBoxContainer"]
 layout_mode = 2

@@ -3,18 +3,18 @@
 [ext_resource type="Script" path="res://UI/AchievementPopup/achievement_popup.gd" id="1_script"]
 
 [sub_resource type="StyleBoxFlat" id="StyleBoxFlat_toast"]
-bg_color = Color(0.05, 0.08, 0.12, 0.96)
-border_width_left = 3
+bg_color = Color(0.0392157, 0.0666667, 0.105882, 0.96)
+border_width_left = 1
 border_width_top = 3
-border_width_right = 3
-border_width_bottom = 3
-border_color = Color(0.98, 0.78, 0.2, 0.95)
-corner_radius_top_left = 14
-corner_radius_top_right = 14
-corner_radius_bottom_left = 14
-corner_radius_bottom_right = 14
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(0.960784, 0.619608, 0.0431373, 0.9)
+corner_radius_top_left = 12
+corner_radius_top_right = 12
+corner_radius_bottom_right = 12
+corner_radius_bottom_left = 12
 shadow_color = Color(0, 0, 0, 0.65)
-shadow_size = 16
+shadow_size = 18
 shadow_offset = Vector2(0, 6)
 
 [node name="AchievementPopup" type="CanvasLayer"]
@@ -73,9 +73,9 @@ theme_override_constants/separation = 4
 
 [node name="HeaderLabel" type="Label" parent="PopupControl/PanelContainer/MarginContainer/HBoxContainer/VBoxContainer"]
 layout_mode = 2
-theme_override_colors/font_color = Color(1, 0.88, 0.4, 1)
-theme_override_font_sizes/font_size = 14
-text = "🏆 ACHIEVEMENT UNLOCKED"
+theme_override_colors/font_color = Color(0.984314, 0.74902, 0.141176, 1)
+theme_override_font_sizes/font_size = 12
+text = "ACHIEVEMENT UNLOCKED"
 
 [node name="TitleLabel" type="Label" parent="PopupControl/PanelContainer/MarginContainer/HBoxContainer/VBoxContainer"]
 layout_mode = 2

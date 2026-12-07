@@ -1,0 +1,21 @@
+SIL OPEN FONT LICENSE (OFL) Version 1.1 Notice
+=============================================
+
+The bundled font files in this directory are licensed under the SIL Open Font License, Version 1.1:
+
+1. Barlow Condensed
+   Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow)
+   Source: https://fonts.google.com/specimen/Barlow+Condensed
+   Files: BarlowCondensed-SemiBold.ttf, BarlowCondensed-Bold.ttf, BarlowCondensed-ExtraBold.ttf
+
+2. Plus Jakarta Sans
+   Copyright 2020 The Plus Jakarta Sans Project Authors (https://github.com/tokotype/PlusJakartaSans)
+   Source: https://fonts.google.com/specimen/Plus+Jakarta+Sans
+   Files: PlusJakartaSans-Regular.ttf, PlusJakartaSans-Medium.ttf, PlusJakartaSans-SemiBold.ttf, PlusJakartaSans-Bold.ttf
+
+3. JetBrains Mono
+   Copyright 2020 The JetBrains Mono Project Authors (https://github.com/JetBrains/JetBrainsMono)
+   Source: https://fonts.google.com/specimen/JetBrains+Mono
+   Files: JetBrainsMono-Medium.ttf, JetBrainsMono-Bold.ttf
+
+License Text: https://scripts.sil.org/OFL

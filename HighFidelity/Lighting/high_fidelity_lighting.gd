@@ -57,6 +57,56 @@ static func apply(scene_root: Node) -> void:
 			stack.append(child)
 
 
+static func apply_ultra(scene_root: Node) -> void:
+	if scene_root == null or not scene_root.is_inside_tree():
+		return
+
+	var viewport = scene_root.get_viewport()
+	if viewport != null:
+		if "use_taa" in viewport:
+			viewport.use_taa = false
+		if "msaa_3d" in viewport:
+			viewport.msaa_3d = Viewport.MSAA_4X
+		if "scaling_3d_mode" in viewport:
+			viewport.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		if "scaling_3d_scale" in viewport:
+			viewport.scaling_3d_scale = 1.0
+
+	# Fast High-Precision Soft Shadow Filter + 4096 Atlas (keeps 50+ FPS GPU speed while crisp near golfer!)
+	RenderingServer.directional_soft_shadow_filter_set_quality(
+		RenderingServer.SHADOW_QUALITY_SOFT_HIGH
+	)
+	RenderingServer.directional_shadow_atlas_set_size(4096, true)
+
+	var stack: Array[Node] = [scene_root]
+	while not stack.is_empty():
+		var node = stack.pop_back()
+
+		if node is WorldEnvironment and node.environment != null:
+			_apply_ultra_environment_settings(node.environment)
+			if node.camera_attributes != null and node.camera_attributes is CameraAttributesPractical:
+				(node.camera_attributes as CameraAttributesPractical).dof_blur_far_enabled = false
+			var skydome = node.get_node_or_null("Skydome")
+			if skydome != null:
+				if "fog_visible" in skydome:
+					skydome.fog_visible = false
+				if "clouds_coverage" in skydome:
+					skydome.clouds_coverage = clampf(float(skydome.clouds_coverage), 0.38, 0.58)
+
+		elif node is Camera3D:
+			if node.attributes != null and node.attributes is CameraAttributesPractical:
+				(node.attributes as CameraAttributesPractical).dof_blur_far_enabled = false
+			# Ensure distant 3D alpine mountain range (up to 2,800m) never clips against Camera far plane
+			if node.far < 4500.0 and node.projection == Camera3D.PROJECTION_PERSPECTIVE:
+				node.far = 4500.0
+
+		elif node is DirectionalLight3D:
+			_apply_ultra_directional_light_settings(node)
+
+		for child in node.get_children():
+			stack.append(child)
+
+
 static func remove(scene_root: Node) -> void:
 	if scene_root == null:
 		return
@@ -257,4 +307,77 @@ static func _restore_directional_light_settings(light: DirectionalLight3D) -> vo
 	light.light_angular_distance = orig.get("light_angular_distance", 0.0)
 	light.shadow_bias = orig.get("shadow_bias", 0.03)
 	light.shadow_normal_bias = orig.get("shadow_normal_bias", 2.0)
+
+
+static func _apply_ultra_environment_settings(env: Environment) -> void:
+	if env == null:
+		return
+	_apply_environment_settings(env)
+
+	# Calibrated Cinema Filmic / AgX Grading matching PurePlay Silvertip (natural olive/emerald/straw, crisp snow & clouds)
+	env.tonemap_exposure = 1.00
+	env.tonemap_white = 6.5
+
+	# Deeper multi-scale contact SSAO for grass tussocks, overhanging bunker lips & conifer floors
+	env.ssao_enabled = true
+	env.ssao_radius = 1.40
+	env.ssao_intensity = 1.20
+	env.ssao_power = 1.45
+	env.ssao_detail = 0.58
+	env.ssao_horizon = 0.06
+
+	# Pond water Screen-Space Reflections (balanced 32-step budget for crisp 50-60+ FPS)
+	env.ssr_enabled = true
+	env.ssr_max_steps = 32
+	env.ssr_fade_in = 0.15
+	env.ssr_fade_out = 2.0
+	env.ssr_depth_tolerance = 0.25
+
+	# Cool Alpine Aerial Perspective & Far Valley Mist (clear playable yardages 0-320m, natural blue depth 320m-2600m)
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_light_color = Color(0.70, 0.81, 0.94)
+	env.fog_light_energy = 0.88
+	env.fog_sun_scatter = 0.18
+	env.fog_density = 0.42
+	env.fog_sky_affect = 0.12
+	env.fog_aerial_perspective = 0.36
+	if "fog_depth_begin" in env:
+		env.set("fog_depth_begin", 320.0)
+	if "fog_depth_end" in env:
+		env.set("fog_depth_end", 2400.0)
+	if "fog_depth_curve" in env:
+		env.set("fog_depth_curve", 1.55)
+
+	if env.sky != null:
+		env.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+		env.sky.radiance_size = Sky.RADIANCE_SIZE_512
+
+	# Crisp alpine sunlight-to-shadow contrast (cool sky fill in shadowed valleys)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.54
+	env.ambient_light_energy = 0.32
+	env.ambient_light_color = Color(0.66, 0.79, 0.94)
+
+	env.glow_enabled = true
+	env.glow_intensity = 0.16
+	env.glow_bloom = 0.0
+
+
+static func _apply_ultra_directional_light_settings(light: DirectionalLight3D) -> void:
+	if light == null:
+		return
+	_apply_directional_light_settings(light)
+	light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	light.directional_shadow_max_distance = 520.0
+	light.directional_shadow_blend_splits = true
+	light.directional_shadow_split_1 = 0.024
+	light.directional_shadow_split_2 = 0.095
+	light.directional_shadow_split_3 = 0.30
+	light.shadow_opacity = 0.93
+	light.light_color = Color(1.0, 0.96, 0.89)
+	light.light_energy = maxf(light.light_energy, 1.48)
+	light.light_angular_distance = 0.38
+	light.shadow_bias = 0.016
+	light.shadow_normal_bias = 1.50
 

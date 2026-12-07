@@ -646,7 +646,8 @@ func _setup_range_ground() -> void:
 	# 4. High-Quality Volumetric 3D Trees & Distant Mountain Horizon
 	_spawn_range_trees()
 	_spawn_mountain_backdrop()
-	MobilePerformance.apply_graphics_quality(self, "High")
+	var loft_q: String = GlobalSettings.get_graphics_quality() if GlobalSettings != null else "High"
+	MobilePerformance.apply_graphics_quality(self, loft_q)
 
 
 func _create_yardage_stripe(dist_x: float) -> void:

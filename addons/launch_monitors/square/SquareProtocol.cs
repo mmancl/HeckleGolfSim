@@ -250,11 +250,11 @@ public static class SquareProtocol
 
     private static bool IsPlausible(SquareShotMetrics metrics)
     {
-        var isPutt = metrics.ShotType == "putt";
+        var allowNegativeLaunch = metrics.ShotType == "putt" || metrics.BallSpeedMps <= 20.0f;
         return metrics.BallSpeedMps > 0
             && metrics.BallSpeedMps < 250
             && metrics.TotalSpinRpm >= 0
             && metrics.TotalSpinRpm < 30_000
-            && (isPutt ? metrics.VerticalAngle >= -15.0f : metrics.VerticalAngle >= 0);
+            && (allowNegativeLaunch ? metrics.VerticalAngle >= -15.0f : metrics.VerticalAngle >= 0);
     }
 }

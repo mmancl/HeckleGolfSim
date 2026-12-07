@@ -2,18 +2,31 @@ extends Control
 
 const ScorecardBadge = preload("res://UI/scorecard_badge.gd")
 const HoleShotPathDiagram = preload("res://UI/hole_shot_path_diagram.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+const _UIShellHeader = preload("res://UI/Components/ui_shell_header.gd")
+const _UITabPills = preload("res://UI/Components/ui_tab_pills.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
 
 @onready var matches_list_vbox = VBoxContainer.new()
-@onready var delete_confirm_dialog = ConfirmationDialog.new()
-@onready var clear_unstarred_confirm_dialog = ConfirmationDialog.new()
-@onready var star_limit_dialog = AcceptDialog.new()
 
 var history_dir_path: String = MultiplayerManager.MATCH_HISTORY_DIR
 var _filter_starred_only: bool = false
+var _filter_category: String = "all"
+var _filter_player: String = "All Players"
+var _filter_search: String = ""
+var _selected_match_id: String = ""
+
 var _filter_all_btn: Button = null
 var _filter_starred_btn: Button = null
+var _category_pills: _UITabPills = null
+var _player_filter_opt: OptionButton = null
+var _search_input: LineEdit = null
 var _limits_info_lbl: Label = null
 var _clear_unstarred_btn: Button = null
+var _detail_panel: PanelContainer = null
+var _detail_vbox: VBoxContainer = null
 
 var selected_match_to_delete: Dictionary = {}
 var scorecard_overlay: ColorRect
@@ -27,154 +40,245 @@ var _scorecard_scroll: ScrollContainer = null
 var _scorecard_close_btn: Button = null
 var _is_refreshing_scorecard: bool = false
 
+
+func _show_alert_modal(title_text: String, msg_text: String) -> void:
+	var modal := _UIModalFrame.new()
+	modal.configure(title_text, "warning", 500.0, ThemeManager.COLOR_ACCENT_GOLD)
+	var lbl := Label.new()
+	lbl.text = msg_text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ThemeManager.apply_ui_font(lbl, 15, "regular")
+	lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	modal.body_container.add_child(lbl)
+	var ok_btn := modal.add_footer_button("OK", "primary", func(): modal.close(), 120.0)
+	add_child(modal)
+	modal.open(ok_btn)
+
+
 func _ready() -> void:
 	name = "HistoryMenu"
-	
-	# Background Cabo Texture
-	var bg_texture = TextureRect.new()
+
+	# Deep Obsidian Base
+	var base_bg := ColorRect.new()
+	base_bg.name = "ObsidianBase"
+	base_bg.color = ThemeManager.COLOR_BG_OBSIDIAN
+	base_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(base_bg)
+
+	# Full-color History Atmosphere Texture
+	var bg_texture := TextureRect.new()
 	bg_texture.name = "Background"
-	bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
+	var hist_bg_path := "res://assets/images/menu/history_color.jpg"
+	if ResourceLoader.exists(hist_bg_path):
+		bg_texture.texture = load(hist_bg_path)
+	else:
+		bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
 	bg_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg_texture.stretch_mode = TextureRect.STRETCH_SCALE
-	bg_texture.anchor_left = 0.0
-	bg_texture.anchor_right = 1.0
-	bg_texture.anchor_top = 0.0
-	bg_texture.anchor_bottom = 1.0
-	bg_texture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bg_texture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bg_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg_texture.modulate = Color(1.0, 1.0, 1.0, 0.36)
+	bg_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(bg_texture)
-	
-	# Dark semi-transparent color overlay for glassmorphism
-	var glass_panel = ColorRect.new()
-	glass_panel.color = Color(0.05, 0.08, 0.05, 0.82)
-	glass_panel.anchor_left = 0.0
-	glass_panel.anchor_right = 1.0
-	glass_panel.anchor_top = 0.0
-	glass_panel.anchor_bottom = 1.0
-	add_child(glass_panel)
-	
+
+	# Directional Obsidian-Slate Scrim (UH6)
+	var scrim_tex := TextureRect.new()
+	scrim_tex.name = "DirectionalScrim"
+	scrim_tex.texture = ThemeManager.create_vertical_scrim_texture(0.62, 0.78, 0.94)
+	scrim_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim_tex.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim_tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scrim_tex)
+
 	# Main layout margin
-	var main_margin = MarginContainer.new()
-	main_margin.add_theme_constant_override("margin_left", 60)
-	main_margin.add_theme_constant_override("margin_right", 60)
-	main_margin.add_theme_constant_override("margin_top", 40)
-	main_margin.add_theme_constant_override("margin_bottom", 40)
-	main_margin.anchor_left = 0.0
-	main_margin.anchor_right = 1.0
-	main_margin.anchor_top = 0.0
-	main_margin.anchor_bottom = 1.0
+	var main_margin := MarginContainer.new()
+	main_margin.add_theme_constant_override("margin_left", 36)
+	main_margin.add_theme_constant_override("margin_right", 36)
+	main_margin.add_theme_constant_override("margin_top", 24)
+	main_margin.add_theme_constant_override("margin_bottom", 24)
+	main_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(main_margin)
-	
-	var main_vbox = VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 24)
+
+	var main_vbox := VBoxContainer.new()
+	main_vbox.add_theme_constant_override("separation", 16)
 	main_margin.add_child(main_vbox)
-	
-	# Header with Title & Back Button
-	var header_hbox = HBoxContainer.new()
-	main_vbox.add_child(header_hbox)
-	
-	var title_lbl = Label.new()
-	title_lbl.text = "Match History"
-	title_lbl.add_theme_font_size_override("font_size", 42)
-	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
-	header_hbox.add_child(title_lbl)
-	
-	var spacer = Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_hbox.add_child(spacer)
-	
-	var back_btn = Button.new()
-	back_btn.text = "Main Menu"
-	back_btn.icon = load("res://UI/MainMenu/images/menu.svg")
-	back_btn.expand_icon = true
-	back_btn.custom_minimum_size = Vector2(160, 48)
-	back_btn.add_theme_font_size_override("font_size", 18)
-	ThemeManager.apply_nav_button_style(back_btn)
-	back_btn.pressed.connect(func(): SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn"))
-	header_hbox.add_child(back_btn)
-	
+
+	# Broadcast Shell Header
+	var shell_header := _UIShellHeader.new()
+	shell_header.configure("SESSION ARCHIVE", "SCORECARDS, COURSE ROUNDS & SHOT REVIEW", "Main Menu", true)
+	shell_header.back_pressed.connect(func(): SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn"))
+	main_vbox.add_child(shell_header)
+
 	# Filter & Actions Toolbar
-	var toolbar_hbox = HBoxContainer.new()
-	toolbar_hbox.add_theme_constant_override("separation", 12)
-	main_vbox.add_child(toolbar_hbox)
-	
+	var toolbar_card := PanelContainer.new()
+	ThemeManager.apply_glass_pill_style(toolbar_card, ThemeManager.COLOR_BORDER_SUBTLE, 12)
+	main_vbox.add_child(toolbar_card)
+
+	var toolbar_hbox := HBoxContainer.new()
+	toolbar_hbox.add_theme_constant_override("separation", 10)
+	toolbar_card.add_child(toolbar_hbox)
+
+	_category_pills = _UITabPills.new()
+	_category_pills.set_tabs([
+		{"id": "all", "label": "All Sessions", "icon": "calendar"},
+		{"id": "course", "label": "Course Rounds", "icon": "flag_pin"},
+		{"id": "range", "label": "Driving Range", "icon": "rangefinder"},
+		{"id": "minigames", "label": "Minigames", "icon": "trophy"},
+	], "all")
+	_category_pills.tab_selected.connect(func(tid: String):
+		_filter_category = tid
+		_render_history_list()
+	)
+	toolbar_hbox.add_child(_category_pills)
+
 	_filter_all_btn = Button.new()
 	_filter_all_btn.name = "FilterAllButton"
 	_filter_all_btn.text = "All (0)"
-	_filter_all_btn.custom_minimum_size = Vector2(120, 42)
+	_filter_all_btn.focus_mode = Control.FOCUS_ALL
+	_filter_all_btn.custom_minimum_size = Vector2(96, 42)
 	_filter_all_btn.pressed.connect(func():
 		_filter_starred_only = false
 		_render_history_list()
 	)
 	toolbar_hbox.add_child(_filter_all_btn)
-	
+
 	_filter_starred_btn = Button.new()
 	_filter_starred_btn.name = "FilterStarredButton"
 	_filter_starred_btn.text = "★ Favorited (0)"
-	_filter_starred_btn.custom_minimum_size = Vector2(165, 42)
+	_filter_starred_btn.focus_mode = Control.FOCUS_ALL
+	_filter_starred_btn.custom_minimum_size = Vector2(150, 42)
 	_filter_starred_btn.pressed.connect(func():
 		_filter_starred_only = true
 		_render_history_list()
 	)
 	toolbar_hbox.add_child(_filter_starred_btn)
-	
-	var toolbar_spacer = Control.new()
+
+	_player_filter_opt = OptionButton.new()
+	_player_filter_opt.name = "PlayerFilterOpt"
+	_player_filter_opt.custom_minimum_size = Vector2(150, 42)
+	_player_filter_opt.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_option_button_style(_player_filter_opt, 14, Vector2(150, 42))
+	_player_filter_opt.add_item("All Players")
+	_player_filter_opt.item_selected.connect(func(idx: int):
+		_filter_player = _player_filter_opt.get_item_text(idx)
+		_render_history_list()
+	)
+	toolbar_hbox.add_child(_player_filter_opt)
+
+	_search_input = LineEdit.new()
+	_search_input.name = "HistorySearchInput"
+	_search_input.placeholder_text = "Search course or date..."
+	_search_input.custom_minimum_size = Vector2(180, 42)
+	_search_input.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_input_style(_search_input, 8)
+	_search_input.text_changed.connect(func(txt: String):
+		_filter_search = txt.strip_edges().to_lower()
+		_render_history_list()
+	)
+	_search_input.gui_input.connect(func(ev: InputEvent):
+		if has_node("/root/VirtualKeyboardManager"):
+			var vkm = get_node("/root/VirtualKeyboardManager")
+			if vkm.is_controller_mode_active():
+				if (ev is InputEventJoypadButton and ev.pressed and ev.button_index == JOY_BUTTON_A) or ev.is_action_pressed("ui_accept"):
+					vkm.open_for(_search_input, true)
+					get_viewport().set_input_as_handled()
+	)
+	toolbar_hbox.add_child(_search_input)
+
+	var toolbar_spacer := Control.new()
 	toolbar_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	toolbar_hbox.add_child(toolbar_spacer)
-	
+
 	_limits_info_lbl = Label.new()
 	_limits_info_lbl.name = "LimitsInfoLabel"
-	_limits_info_lbl.text = "Max %d / player  •  ★ Max %d / player" % [MultiplayerManager.MAX_HISTORY_PER_PLAYER, MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER]
-	_limits_info_lbl.add_theme_font_size_override("font_size", 14)
-	_limits_info_lbl.add_theme_color_override("font_color", Color(0.7, 0.78, 0.72))
+	_limits_info_lbl.text = "Max %d / player · Fav Max %d" % [MultiplayerManager.MAX_HISTORY_PER_PLAYER, MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER]
+	ThemeManager.apply_ui_font(_limits_info_lbl, 12, "semibold")
+	_limits_info_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	_limits_info_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	toolbar_hbox.add_child(_limits_info_lbl)
-	
+
 	_clear_unstarred_btn = Button.new()
 	_clear_unstarred_btn.name = "ClearUnstarredButton"
 	_clear_unstarred_btn.text = "Clear Unfavorited"
-	_clear_unstarred_btn.custom_minimum_size = Vector2(180, 42)
-	_clear_unstarred_btn.tooltip_text = "Remove all unfavorited matches. Favorited matches (★) are kept."
-	apply_button_style(_clear_unstarred_btn, Color(0.62, 0.22, 0.22, 0.85))
+	_clear_unstarred_btn.focus_mode = Control.FOCUS_ALL
+	_clear_unstarred_btn.custom_minimum_size = Vector2(165, 42)
+	_clear_unstarred_btn.tooltip_text = "Remove all unfavorited matches. Favorited matches are kept."
+	ThemeManager.apply_danger_button_style(_clear_unstarred_btn, 8)
+	_UIIcons.apply_button_icon(_clear_unstarred_btn, "trash", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 	_clear_unstarred_btn.pressed.connect(_on_clear_unstarred_pressed)
 	toolbar_hbox.add_child(_clear_unstarred_btn)
-	
-	# Scrollable area for matches list
-	var scroll_container = ScrollContainer.new()
+
+	# Master-Detail Split View
+	var split_hbox := HBoxContainer.new()
+	split_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	split_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	split_hbox.add_theme_constant_override("separation", 20)
+	main_vbox.add_child(split_hbox)
+
+	# Left Session Feed (~42% width)
+	var feed_card := PanelContainer.new()
+	feed_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feed_card.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	feed_card.size_flags_stretch_ratio = 0.44
+	ThemeManager.apply_broadcast_card_style(feed_card, ThemeManager.COLOR_ACCENT_EMERALD, false, 14, 14)
+	split_hbox.add_child(feed_card)
+
+	var scroll_container := ScrollContainer.new()
 	scroll_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll_container.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(scroll_container, 28)
-	main_vbox.add_child(scroll_container)
-	
+	scroll_container.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll_container.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll_container, 14)
+	TouchScrollHelper.attach_to(scroll_container)
+	feed_card.add_child(scroll_container)
+
+	var feed_pad := MarginContainer.new()
+	feed_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	feed_pad.add_theme_constant_override("margin_left", 2)
+	feed_pad.add_theme_constant_override("margin_right", 18)
+	feed_pad.add_theme_constant_override("margin_top", 2)
+	feed_pad.add_theme_constant_override("margin_bottom", 2)
+	scroll_container.add_child(feed_pad)
+
 	matches_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	matches_list_vbox.add_theme_constant_override("separation", 16)
-	scroll_container.add_child(matches_list_vbox)
-	
-	# Deletion Confirmation Dialog
-	delete_confirm_dialog.title = "Delete Match"
-	delete_confirm_dialog.dialog_text = "Are you sure you want to delete this match from history?"
-	delete_confirm_dialog.min_size = Vector2(480, 180)
-	ThemeManager.apply_dialog_style(delete_confirm_dialog)
-	delete_confirm_dialog.confirmed.connect(_confirm_delete_match)
-	add_child(delete_confirm_dialog)
-	
-	# Clear Unfavorited Confirmation Dialog
-	clear_unstarred_confirm_dialog.title = "Clear Unfavorited History"
-	clear_unstarred_confirm_dialog.dialog_text = "Clear all unfavorited matches from history?\n\nFavorited matches (★) will not be cleared."
-	clear_unstarred_confirm_dialog.min_size = Vector2(520, 190)
-	ThemeManager.apply_dialog_style(clear_unstarred_confirm_dialog)
-	clear_unstarred_confirm_dialog.confirmed.connect(_confirm_clear_unstarred)
-	add_child(clear_unstarred_confirm_dialog)
-	
-	# Favorited Limit Alert Dialog
-	star_limit_dialog.title = "Favorited Limit Reached"
-	star_limit_dialog.min_size = Vector2(520, 180)
-	ThemeManager.apply_dialog_style(star_limit_dialog)
-	add_child(star_limit_dialog)
-	
+	matches_list_vbox.add_theme_constant_override("separation", 12)
+	feed_pad.add_child(matches_list_vbox)
+
+	# Right Detail Canvas (~56% width)
+	_detail_panel = PanelContainer.new()
+	_detail_panel.name = "DetailCanvasPanel"
+	_detail_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_detail_panel.size_flags_stretch_ratio = 0.56
+	ThemeManager.apply_broadcast_card_style(_detail_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 14, 18)
+	split_hbox.add_child(_detail_panel)
+
+	var detail_scroll := ScrollContainer.new()
+	detail_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	detail_scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(detail_scroll, 14)
+	TouchScrollHelper.attach_to(detail_scroll)
+	_detail_panel.add_child(detail_scroll)
+
+	var detail_pad := MarginContainer.new()
+	detail_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	detail_pad.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	detail_pad.add_theme_constant_override("margin_left", 2)
+	detail_pad.add_theme_constant_override("margin_right", 14)
+	detail_pad.add_theme_constant_override("margin_top", 2)
+	detail_pad.add_theme_constant_override("margin_bottom", 2)
+	detail_scroll.add_child(detail_pad)
+
+	_detail_vbox = VBoxContainer.new()
+	_detail_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_detail_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_detail_vbox.add_theme_constant_override("separation", 14)
+	detail_pad.add_child(_detail_vbox)
+
 	# Setup Scorecard overlay
 	_setup_scorecard_overlay()
-	
+
 	# Load and render matches
 	_render_history_list()
 	call_deferred("_grab_initial_focus")
@@ -200,18 +304,6 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ufg.is_modal_active():
 			return
 	if event.is_action_pressed("ui_cancel"):
-		if delete_confirm_dialog != null and delete_confirm_dialog.visible:
-			delete_confirm_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
-		if clear_unstarred_confirm_dialog != null and clear_unstarred_confirm_dialog.visible:
-			clear_unstarred_confirm_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
-		if star_limit_dialog != null and star_limit_dialog.visible:
-			star_limit_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
 		if scorecard_overlay != null and scorecard_overlay.visible:
 			_close_scorecard()
 			get_viewport().set_input_as_handled()
@@ -321,112 +413,210 @@ func _update_toolbar_state(total_count: int, starred_count: int) -> void:
 	var unstarred_count: int = maxi(0, total_count - starred_count)
 	if _filter_all_btn != null:
 		_filter_all_btn.text = "All (%d)" % total_count
-		apply_button_style(_filter_all_btn, Color(0.22, 0.52, 0.32, 0.92) if not _filter_starred_only else Color(0.18, 0.24, 0.22, 0.8))
+		if not _filter_starred_only:
+			ThemeManager.apply_primary_button_style(_filter_all_btn, 8)
+		else:
+			ThemeManager.apply_secondary_button_style(_filter_all_btn, 8)
 		_filter_all_btn.custom_minimum_size.y = 42
 	if _filter_starred_btn != null:
 		_filter_starred_btn.text = "★ Favorited (%d)" % starred_count
-		apply_button_style(_filter_starred_btn, Color(0.75, 0.58, 0.14, 0.95) if _filter_starred_only else Color(0.18, 0.24, 0.22, 0.8))
+		if _filter_starred_only:
+			apply_button_style(_filter_starred_btn, ThemeManager.COLOR_ACCENT_GOLD)
+		else:
+			ThemeManager.apply_secondary_button_style(_filter_starred_btn, 8)
 		_filter_starred_btn.custom_minimum_size.y = 42
 	if _clear_unstarred_btn != null:
 		_clear_unstarred_btn.disabled = (unstarred_count == 0)
 		_clear_unstarred_btn.text = "Clear Unfavorited (%d)" % unstarred_count if unstarred_count > 0 else "Clear Unfavorited"
 
+
+func _match_matches_category(match_data: Dictionary) -> bool:
+	if _filter_category == "all":
+		return true
+	var g_mode: String = str(match_data.get("game_mode", "Standard")).to_lower()
+	var is_range: bool = g_mode.contains("range") or g_mode.contains("practice") or g_mode.contains("drill")
+	var is_minigame: bool = g_mode.contains("closest") or g_mode.contains("putting") or g_mode.contains("chipping") or g_mode.contains("minigame") or g_mode.contains("shape") or g_mode.contains("loft")
+	match _filter_category:
+		"range":
+			return is_range
+		"minigames":
+			return is_minigame
+		"course":
+			return not is_range and not is_minigame
+	return true
+
+
+func _compute_match_hero_metric(match_data: Dictionary) -> Dictionary:
+	var players_array: Array = match_data.get("players", [])
+	if players_array.is_empty():
+		return {"text": "--", "color": ThemeManager.COLOR_TEXT_MUTED}
+	var p0: Dictionary = players_array[0] if players_array[0] is Dictionary else {}
+	var hole_scores: Dictionary = p0.get("hole_scores", {})
+	var hole_pars: Dictionary = match_data.get("hole_pars", {})
+	var total_strokes: int = 0
+	var total_par: int = 0
+	var holes_played: int = 0
+	for h_id in hole_scores:
+		var s = hole_scores[h_id]
+		if s != null:
+			total_strokes += int(round(float(s)))
+			total_par += int(round(float(hole_pars.get(h_id, 4))))
+			holes_played += 1
+	if holes_played == 0:
+		return {"text": "0 HOLES", "color": ThemeManager.COLOR_TEXT_MUTED}
+	var g_mode: String = str(match_data.get("game_mode", "Standard"))
+	if g_mode == "Closest to Pin":
+		return {"text": "%d PTS" % total_strokes, "color": ThemeManager.COLOR_ACCENT_GOLD_BRIGHT}
+	var diff: int = total_strokes - total_par
+	var diff_str: String = "E" if diff == 0 else (("+%d" % diff) if diff > 0 else ("%d" % diff))
+	var col: Color = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT if diff < 0 else (ThemeManager.COLOR_ACCENT_EMERALD if diff == 0 else ThemeManager.COLOR_TEXT_SECONDARY)
+	return {"text": "%d (%s)" % [total_strokes, diff_str], "color": col}
+
+
 func _render_history_list() -> void:
-	# Clear previous entries
 	for child in matches_list_vbox.get_children():
 		child.queue_free()
-		
+
 	var history = _load_history()
+
+	# Populate player filter options without resetting selection if valid
+	if _player_filter_opt != null:
+		var seen_players: Array[String] = []
+		for m in history:
+			for p in m.get("players", []):
+				var p_n: String = str(p.get("name", ""))
+				if not p_n.is_empty() and not seen_players.has(p_n):
+					seen_players.append(p_n)
+		seen_players.sort()
+		var prev_sel: String = _filter_player
+		_player_filter_opt.clear()
+		_player_filter_opt.add_item("All Players")
+		var sel_idx: int = 0
+		for i in range(seen_players.size()):
+			_player_filter_opt.add_item(seen_players[i])
+			if seen_players[i] == prev_sel:
+				sel_idx = i + 1
+		_player_filter_opt.selected = sel_idx
+		if sel_idx == 0:
+			_filter_player = "All Players"
+
 	var starred_count: int = 0
 	var filtered_history: Array = []
 	for m in history:
 		var is_starred: bool = bool(m.get("starred", false))
 		if is_starred:
 			starred_count += 1
-		if not _filter_starred_only or is_starred:
-			filtered_history.append(m)
+		if _filter_starred_only and not is_starred:
+			continue
+		if not _match_matches_category(m):
+			continue
+		if _filter_player != "All Players":
+			var has_p := false
+			for p in m.get("players", []):
+				if str(p.get("name", "")) == _filter_player:
+					has_p = true
+					break
+			if not has_p:
+				continue
+		if not _filter_search.is_empty():
+			var hay := (str(m.get("course_title", "")) + " " + str(m.get("formatted_date", "")) + " " + str(m.get("game_mode", ""))).to_lower()
+			if not hay.contains(_filter_search):
+				continue
+		filtered_history.append(m)
 
 	_update_toolbar_state(history.size(), starred_count)
 
 	if filtered_history.is_empty():
-		var empty_lbl = Label.new()
+		var empty_lbl := Label.new()
 		if history.is_empty():
-			empty_lbl.text = "No matches played yet."
+			empty_lbl.text = "No sessions recorded yet."
+		elif _filter_starred_only:
+			empty_lbl.text = "No favorited matches yet. Click Favorite on any match to protect it from being cleared."
 		else:
-			empty_lbl.text = "No favorited matches yet. Click ☆ Favorite on any match to protect it from being cleared."
-		empty_lbl.add_theme_font_size_override("font_size", 20)
+			empty_lbl.text = "No matching sessions found for current filters."
+		ThemeManager.apply_ui_font(empty_lbl, 16, "medium")
 		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		empty_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		empty_lbl.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+		empty_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 		matches_list_vbox.add_child(empty_lbl)
+		_render_detail_preview({})
 		return
-		
+
+	var selected_match: Dictionary = {}
+	for m in filtered_history:
+		if str(m.get("match_id", "")) == _selected_match_id:
+			selected_match = m
+			break
+	if selected_match.is_empty():
+		selected_match = filtered_history[0]
+		_selected_match_id = str(selected_match.get("match_id", ""))
+	_render_detail_preview(selected_match)
+
 	for match_data in filtered_history:
+		var m_id: String = str(match_data.get("match_id", ""))
 		var is_starred: bool = bool(match_data.get("starred", false))
-		var item_panel = PanelContainer.new()
-		var item_style = StyleBoxFlat.new()
-		item_style.bg_color = Color(0.17, 0.17, 0.12, 0.9) if is_starred else Color(0.12, 0.16, 0.14, 0.85)
-		item_style.corner_radius_top_left = 8
-		item_style.corner_radius_top_right = 8
-		item_style.corner_radius_bottom_left = 8
-		item_style.corner_radius_bottom_right = 8
-		item_style.border_width_left = 2 if is_starred else 1
-		item_style.border_width_right = 2 if is_starred else 1
-		item_style.border_width_top = 2 if is_starred else 1
-		item_style.border_width_bottom = 2 if is_starred else 1
-		item_style.border_color = Color(0.95, 0.78, 0.25, 0.65) if is_starred else Color(0.2, 0.3, 0.2, 0.3)
-		item_style.content_margin_left = 20
-		item_style.content_margin_right = 20
-		item_style.content_margin_top = 14
-		item_style.content_margin_bottom = 14
-		item_panel.add_theme_stylebox_override("panel", item_style)
+		var is_selected: bool = (m_id == _selected_match_id)
+
+		var item_panel := PanelContainer.new()
+		var accent_col := ThemeManager.COLOR_ACCENT_EMERALD if is_selected else (ThemeManager.COLOR_ACCENT_GOLD if is_starred else Color.TRANSPARENT)
+		ThemeManager.apply_broadcast_card_style(item_panel, accent_col, is_selected, 10, 14)
 		matches_list_vbox.add_child(item_panel)
-		
-		var item_hbox = HBoxContainer.new()
-		item_hbox.add_theme_constant_override("separation", 24)
-		item_panel.add_child(item_hbox)
-		
+
+		var item_vbox := VBoxContainer.new()
+		item_vbox.add_theme_constant_override("separation", 10)
+		item_panel.add_child(item_vbox)
+
+		var top_hbox := HBoxContainer.new()
+		top_hbox.add_theme_constant_override("separation", 12)
+		item_vbox.add_child(top_hbox)
+
+		# Mode SVG icon badge
+		var g_mode: String = str(match_data.get("game_mode", "Standard"))
+		var mode_icon_id: String = "flag_pin"
+		if g_mode.to_lower().contains("closest") or g_mode.to_lower().contains("putting") or g_mode.to_lower().contains("chipping"):
+			mode_icon_id = "trophy"
+		var icon_badge := PanelContainer.new()
+		icon_badge.custom_minimum_size = Vector2(38, 38)
+		icon_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ThemeManager.apply_glass_pill_style(icon_badge, ThemeManager.COLOR_ACCENT_GOLD if is_starred else ThemeManager.COLOR_BORDER_STRONG, 10)
+		var ic := _UIIcons.create_icon_rect(mode_icon_id, 18, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT if is_starred else ThemeManager.COLOR_ACCENT_EMERALD)
+		ic.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_badge.add_child(ic)
+		top_hbox.add_child(icon_badge)
+
 		# Info column
-		var info_vbox = VBoxContainer.new()
+		var info_vbox := VBoxContainer.new()
 		info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		item_hbox.add_child(info_vbox)
-		
-		var title_hbox = HBoxContainer.new()
+		info_vbox.add_theme_constant_override("separation", 2)
+		top_hbox.add_child(info_vbox)
+
+		var title_hbox := HBoxContainer.new()
 		title_hbox.add_theme_constant_override("separation", 8)
 		info_vbox.add_child(title_hbox)
-		
+
 		if is_starred:
-			var star_badge = Label.new()
-			star_badge.text = "★"
-			star_badge.add_theme_font_size_override("font_size", 22)
-			star_badge.add_theme_color_override("font_color", Color(1.0, 0.84, 0.25))
-			title_hbox.add_child(star_badge)
-		
-		var course_lbl = Label.new()
+			title_hbox.add_child(_UIIcons.create_icon_rect("medal_star", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
+
+		var course_lbl := Label.new()
 		course_lbl.text = match_data.get("course_title", "Unknown Course")
-		course_lbl.add_theme_font_size_override("font_size", 22)
-		course_lbl.add_theme_color_override("font_color", Color.WHITE)
+		course_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		course_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_display_font(course_lbl, 20, "bold")
+		course_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 		title_hbox.add_child(course_lbl)
 
-		var mode_lbl = Label.new()
-		var g_mode = match_data.get("game_mode", "Standard")
-		mode_lbl.text = "[%s]" % g_mode
-		mode_lbl.add_theme_font_size_override("font_size", 16)
-		mode_lbl.add_theme_color_override("font_color", Color(0.35, 0.75, 0.9))
-		title_hbox.add_child(mode_lbl)
-		
-		var status_lbl = Label.new()
-		var is_finished = match_data.get("is_finished", false)
-		if is_finished:
-			status_lbl.text = "[Finished]"
-			status_lbl.add_theme_color_override("font_color", Color(0.3, 0.8, 0.3))
-		else:
-			status_lbl.text = "[In Progress]"
-			status_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
-		status_lbl.add_theme_font_size_override("font_size", 16)
-		title_hbox.add_child(status_lbl)
-		
-		var players_lbl = Label.new()
+		var is_finished: bool = bool(match_data.get("is_finished", false))
+		var status_pill := PanelContainer.new()
+		ThemeManager.apply_glass_pill_style(status_pill, ThemeManager.COLOR_ACCENT_EMERALD if is_finished else ThemeManager.COLOR_ACCENT_GOLD, 999)
+		var status_lbl := Label.new()
+		status_lbl.text = "FINISHED" if is_finished else "IN PROGRESS"
+		ThemeManager.apply_ui_font(status_lbl, 10, "bold")
+		status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS if is_finished else ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+		status_pill.add_child(status_lbl)
+		title_hbox.add_child(status_pill)
+
 		var players_array = match_data.get("players", [])
 		var names = []
 		for p in players_array:
@@ -434,76 +624,199 @@ func _render_history_list() -> void:
 			if not p.get("team", "").is_empty() and g_mode == "2v2 Scramble":
 				p_str += " (%s)" % p.get("team")
 			names.append(p_str)
-		players_lbl.text = "Players: " + ", ".join(names)
-		players_lbl.add_theme_font_size_override("font_size", 16)
-		players_lbl.add_theme_color_override("font_color", Color(0.75, 0.8, 0.75))
-		info_vbox.add_child(players_lbl)
-		
-		var date_lbl = Label.new()
-		date_lbl.text = match_data.get("formatted_date", "Unknown Date")
-		date_lbl.add_theme_font_size_override("font_size", 13)
-		date_lbl.add_theme_color_override("font_color", Color(0.55, 0.6, 0.55))
-		info_vbox.add_child(date_lbl)
-		
-		# Action buttons
-		var btn_hbox = HBoxContainer.new()
-		btn_hbox.add_theme_constant_override("separation", 12)
-		item_hbox.add_child(btn_hbox)
-		
-		var star_btn = Button.new()
+		var meta_lbl := Label.new()
+		meta_lbl.text = "%s · %s · %s" % [g_mode, match_data.get("formatted_date", "Unknown Date"), ", ".join(names)]
+		meta_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ThemeManager.apply_ui_font(meta_lbl, 12, "medium")
+		meta_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		info_vbox.add_child(meta_lbl)
+
+		# Hero Metric on right
+		var hero_info := _compute_match_hero_metric(match_data)
+		var hero_lbl := Label.new()
+		hero_lbl.text = hero_info["text"]
+		ThemeManager.apply_mono_font(hero_lbl, 19, "bold")
+		hero_lbl.add_theme_color_override("font_color", hero_info["color"])
+		hero_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		top_hbox.add_child(hero_lbl)
+
+		# Action buttons row
+		var btn_hbox := HBoxContainer.new()
+		btn_hbox.add_theme_constant_override("separation", 8)
+		item_vbox.add_child(btn_hbox)
+
+		var inspect_btn := Button.new()
+		inspect_btn.text = "Viewing" if is_selected else "Inspect"
+		inspect_btn.custom_minimum_size = Vector2(96, 40)
+		inspect_btn.focus_mode = Control.FOCUS_ALL
+		if is_selected:
+			ThemeManager.apply_primary_button_style(inspect_btn, 8)
+		else:
+			ThemeManager.apply_nav_button_style(inspect_btn, 8)
+		inspect_btn.pressed.connect(func():
+			_selected_match_id = m_id
+			_render_history_list()
+		)
+		btn_hbox.add_child(inspect_btn)
+
+		var star_btn := Button.new()
 		star_btn.name = "StarButton"
-		star_btn.text = "★ Favorited" if is_starred else "☆ Favorite"
-		star_btn.custom_minimum_size = Vector2(134, 48)
+		star_btn.text = "Favorited" if is_starred else "Favorite"
+		star_btn.custom_minimum_size = Vector2(114, 40)
+		star_btn.focus_mode = Control.FOCUS_ALL
 		star_btn.tooltip_text = "Unfavorite match (protected from clearing)" if is_starred else "Favorite match to keep it from being cleared (max %d per player)" % MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER
-		apply_button_style(star_btn, Color(0.75, 0.58, 0.14, 0.92) if is_starred else Color(0.24, 0.28, 0.30, 0.85))
-		var m_id_for_star: String = str(match_data.get("match_id", ""))
+		if is_starred:
+			apply_button_style(star_btn, ThemeManager.COLOR_ACCENT_GOLD)
+		else:
+			ThemeManager.apply_secondary_button_style(star_btn, 8)
+		_UIIcons.apply_button_icon(star_btn, "medal_star", 14, ThemeManager.COLOR_TEXT_PRIMARY)
 		star_btn.pressed.connect(func():
-			_on_toggle_star_match(m_id_for_star, not is_starred)
+			_on_toggle_star_match(m_id, not is_starred)
 		)
 		btn_hbox.add_child(star_btn)
-		
+
 		if not is_finished:
-			var resume_btn = Button.new()
+			var resume_btn := Button.new()
 			resume_btn.text = "Resume"
-			resume_btn.custom_minimum_size = Vector2(120, 48)
-			apply_button_style(resume_btn, Color(0.72, 0.56, 0.24, 0.85)) # Gold
+			resume_btn.custom_minimum_size = Vector2(100, 40)
+			resume_btn.focus_mode = Control.FOCUS_ALL
+			ThemeManager.apply_primary_button_style(resume_btn, 8)
+			_UIIcons.apply_button_icon(resume_btn, "play_triangle", 14, ThemeManager.COLOR_TEXT_PRIMARY)
 			resume_btn.pressed.connect(func():
 				MultiplayerManager.resume_match(match_data)
 			)
 			btn_hbox.add_child(resume_btn)
-			
-		var card_btn = Button.new()
+
+		var card_btn := Button.new()
 		card_btn.text = "Scorecard"
-		card_btn.custom_minimum_size = Vector2(120, 48)
-		apply_button_style(card_btn, Color(0.24, 0.46, 0.72, 0.85)) # Blue
+		card_btn.custom_minimum_size = Vector2(115, 40)
+		card_btn.focus_mode = Control.FOCUS_ALL
+		ThemeManager.apply_secondary_button_style(card_btn, 8)
+		_UIIcons.apply_button_icon(card_btn, "chart_bars", 14, ThemeManager.COLOR_ACCENT_CYAN)
 		card_btn.pressed.connect(func():
+			_selected_match_id = m_id
 			_show_scorecard(match_data)
 		)
 		btn_hbox.add_child(card_btn)
-		
-		var delete_btn = Button.new()
+
+		var delete_btn := Button.new()
 		delete_btn.name = "DeleteButton"
 		delete_btn.text = "Delete"
-		delete_btn.custom_minimum_size = Vector2(100, 48)
-		apply_button_style(delete_btn, Color(0.72, 0.24, 0.24, 0.85)) # Red
+		delete_btn.custom_minimum_size = Vector2(92, 40)
+		delete_btn.focus_mode = Control.FOCUS_ALL
+		ThemeManager.apply_danger_button_style(delete_btn, 8)
 		if is_starred:
 			delete_btn.disabled = true
 			delete_btn.tooltip_text = "Unfavorite this match first to delete it"
 		else:
 			delete_btn.pressed.connect(func():
 				selected_match_to_delete = match_data
-				delete_confirm_dialog.popup_centered()
+				_UIModalFrame.confirm(self, "Delete Match", "Are you sure you want to delete this match from history?", "Delete Match", true, _confirm_delete_match)
 			)
 		btn_hbox.add_child(delete_btn)
+
+
+func _render_detail_preview(match_data: Dictionary) -> void:
+	if _detail_vbox == null:
+		return
+	for child in _detail_vbox.get_children():
+		child.queue_free()
+
+	if match_data.is_empty():
+		var center := CenterContainer.new()
+		center.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		var lbl := Label.new()
+		lbl.text = "Select a session card on the left to inspect its scorecard."
+		ThemeManager.apply_ui_font(lbl, 16, "medium")
+		lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		center.add_child(lbl)
+		_detail_vbox.add_child(center)
+		return
+
+	var work_data: Dictionary = match_data.duplicate(true)
+	if work_data.has("players") and typeof(work_data["players"]) == TYPE_ARRAY:
+		work_data["players"] = MultiplayerManager.deserialize_players(work_data["players"])
+
+	var head_row := HBoxContainer.new()
+	head_row.add_theme_constant_override("separation", 12)
+	_detail_vbox.add_child(head_row)
+
+	var title_col := VBoxContainer.new()
+	title_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	title_col.add_theme_constant_override("separation", 2)
+	head_row.add_child(title_col)
+
+	var title_lbl := Label.new()
+	title_lbl.text = str(work_data.get("course_title", "Course")).to_upper()
+	ThemeManager.apply_display_font(title_lbl, 26, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	title_col.add_child(title_lbl)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "%s  ·  %s" % [str(work_data.get("game_mode", "Standard")), str(work_data.get("formatted_date", "Date"))]
+	ThemeManager.apply_ui_font(sub_lbl, 13, "semibold")
+	sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	title_col.add_child(sub_lbl)
+
+	var open_full_btn := Button.new()
+	open_full_btn.text = "Full Scorecard & Shot Review"
+	open_full_btn.custom_minimum_size = Vector2(230, 44)
+	open_full_btn.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_primary_button_style(open_full_btn, 8)
+	_UIIcons.apply_button_icon(open_full_btn, "rangefinder", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+	open_full_btn.pressed.connect(func(): _show_scorecard(match_data))
+	head_row.add_child(open_full_btn)
+
+	# Inline Broadcast Scorecard Grid
+	var grid_scroll := ScrollContainer.new()
+	grid_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	grid_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	grid_scroll.custom_minimum_size = Vector2(0, 212)
+	ThemeManager.apply_scroll_container_style(grid_scroll, 14)
+	_detail_vbox.add_child(grid_scroll)
+
+	var grid_pad := MarginContainer.new()
+	grid_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid_pad.add_theme_constant_override("margin_bottom", 20)
+	grid_scroll.add_child(grid_pad)
+
+	var preview_grid := GridContainer.new()
+	preview_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	preview_grid.add_theme_constant_override("h_separation", 2)
+	preview_grid.add_theme_constant_override("v_separation", 2)
+	grid_pad.add_child(preview_grid)
+
+	var saved_hole_idx := _scorecard_selected_hole_index
+	_scorecard_selected_hole_index = -1
+	_populate_grid_scorecard(preview_grid, work_data)
+	_scorecard_selected_hole_index = saved_hole_idx
+
+	# Legend for geometric golf symbols
+	var legend_row := HBoxContainer.new()
+	legend_row.add_theme_constant_override("separation", 18)
+	_detail_vbox.add_child(legend_row)
+	var legend_items := [
+		["Eagle (-2+)", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT],
+		["Birdie (-1)", ThemeManager.COLOR_ACCENT_EMERALD],
+		["Par (E)", ThemeManager.COLOR_TEXT_PRIMARY],
+		["Bogey (+1)", Color("#94A3B8")],
+		["Double+ (+2)", ThemeManager.COLOR_ACCENT_CRIMSON],
+	]
+	for item in legend_items:
+		var lbl := Label.new()
+		lbl.text = item[0]
+		ThemeManager.apply_ui_font(lbl, 12, "semibold")
+		lbl.add_theme_color_override("font_color", item[1])
+		legend_row.add_child(lbl)
+
 
 func _on_toggle_star_match(match_id: String, target_starred: bool) -> void:
 	var res: Dictionary = MultiplayerManager.set_match_starred(match_id, target_starred, history_dir_path)
 	if not res.get("ok", false):
-		if star_limit_dialog != null:
-			star_limit_dialog.dialog_text = str(res.get("error", "Unable to update favorite status."))
-			star_limit_dialog.popup_centered()
+		_show_alert_modal("Favorited Limit Reached", str(res.get("error", "Unable to update favorite status.")))
 		return
 	_render_history_list()
+
 
 func _on_clear_unstarred_pressed() -> void:
 	var history = _load_history()
@@ -513,38 +826,39 @@ func _on_clear_unstarred_pressed() -> void:
 			unstarred_count += 1
 	if unstarred_count == 0:
 		return
-	clear_unstarred_confirm_dialog.dialog_text = "Clear %d unfavorited match(es) from history?\n\nFavorited matches (★) will not be cleared." % unstarred_count
-	clear_unstarred_confirm_dialog.popup_centered()
+	var msg := "Clear %d unfavorited match(es) from history?\n\nFavorited matches will not be cleared." % unstarred_count
+	_UIModalFrame.confirm(self, "Clear Unfavorited History", msg, "Clear Unfavorited", true, _confirm_clear_unstarred)
+
 
 func _confirm_clear_unstarred() -> void:
 	MultiplayerManager.clear_unstarred_history(history_dir_path)
 	_render_history_list()
 
+
 func _confirm_delete_match() -> void:
 	if selected_match_to_delete.is_empty():
 		return
-		
+
 	if bool(selected_match_to_delete.get("starred", false)):
 		selected_match_to_delete.clear()
 		return
-		
+
 	var match_id = selected_match_to_delete.get("match_id", "")
 	if not match_id.is_empty():
 		var file_path = history_dir_path.path_join(match_id + ".json")
 		if FileAccess.file_exists(file_path):
 			DirAccess.remove_absolute(file_path)
 			print("[HistoryMenu] Deleted match history file: " + file_path)
-			
+
 	selected_match_to_delete.clear()
 	_render_history_list()
 
+
 func _show_scorecard(match_data: Dictionary) -> void:
-	# Ensure player data is deserialized (positions, shot_stats, etc. converted back to Vector3)
 	if match_data.has("players") and typeof(match_data["players"]) == TYPE_ARRAY:
 		match_data["players"] = MultiplayerManager.deserialize_players(match_data["players"])
 	_current_scorecard_match_data = match_data
 
-	# Select default hole: first hole that has shot data, or hole 0
 	var hole_ids = _get_match_hole_ids(_current_scorecard_match_data)
 	_scorecard_selected_hole_index = 0
 	for idx in range(hole_ids.size()):
@@ -552,44 +866,44 @@ func _show_scorecard(match_data: Dictionary) -> void:
 			_scorecard_selected_hole_index = idx
 			break
 
-	# Clear scorecard panel container children except background/structure
 	var card_panel = scorecard_overlay.get_node_or_null("CardPanel") as PanelContainer
 	if card_panel == null and scorecard_overlay.get_child_count() > 0:
 		card_panel = scorecard_overlay.get_child(0) as PanelContainer
 	if card_panel == null:
 		return
-		
+
 	for child in card_panel.get_children():
 		child.queue_free()
-		
+
 	var card_vbox = VBoxContainer.new()
 	card_vbox.add_theme_constant_override("separation", 16)
 	card_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
 	card_panel.add_child(card_vbox)
-	
+
 	# Header title
 	var head_hbox = HBoxContainer.new()
+	head_hbox.add_theme_constant_override("separation", 10)
 	card_vbox.add_child(head_hbox)
-	
+
+	if bool(match_data.get("starred", false)):
+		head_hbox.add_child(_UIIcons.create_icon_rect("medal_star", 22, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
+
 	var g_mode = match_data.get("game_mode", "Standard")
-	var star_prefix = "★ " if bool(match_data.get("starred", false)) else ""
 	var title_lbl = Label.new()
-	title_lbl.text = "%sScorecard - %s [%s Mode]" % [star_prefix, match_data.get("course_title", "Course"), g_mode]
-	title_lbl.add_theme_font_size_override("font_size", 28)
-	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
-	title_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-	title_lbl.add_theme_constant_override("outline_size", 4)
+	title_lbl.text = "Scorecard - %s [%s Mode]" % [match_data.get("course_title", "Course"), g_mode]
+	ThemeManager.apply_display_font(title_lbl, 28, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 	head_hbox.add_child(title_lbl)
-	
+
 	var date_lbl = Label.new()
 	date_lbl.text = "Played on: %s" % match_data.get("formatted_date", "Date")
-	date_lbl.add_theme_font_size_override("font_size", 16)
-	date_lbl.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	ThemeManager.apply_ui_font(date_lbl, 15, "medium")
+	date_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	date_lbl.size_flags_vertical = Control.SIZE_SHRINK_END
 	date_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	date_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	head_hbox.add_child(date_lbl)
-	
+
 	# Combined scroll area: grid scorecard + shot review
 	_scorecard_scroll = ScrollContainer.new()
 	_scorecard_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -597,7 +911,8 @@ func _show_scorecard(match_data: Dictionary) -> void:
 	_scorecard_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scorecard_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	_scorecard_scroll.follow_focus = true
-	ThemeManager.apply_scroll_container_style(_scorecard_scroll, 28)
+	ThemeManager.apply_scroll_container_style(_scorecard_scroll)
+	TouchScrollHelper.attach_to(_scorecard_scroll)
 	card_vbox.add_child(_scorecard_scroll)
 	
 	# Scrollable content vbox (grid + shot review stacked vertically)
@@ -869,7 +1184,7 @@ func _populate_grid_scorecard(grid: GridContainer, match_data: Dictionary) -> vo
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.add_theme_color_override("font_color", fg)
-		label.add_theme_font_size_override("font_size", font_size)
+		ThemeManager.apply_mono_font(label, font_size, "bold" if (is_header or is_active) else "medium")
 		if is_header or is_active:
 			label.add_theme_color_override("font_outline_color", Color.BLACK)
 			label.add_theme_constant_override("outline_size", 3)
@@ -903,6 +1218,8 @@ func _populate_grid_scorecard(grid: GridContainer, match_data: Dictionary) -> vo
 		cell.add_theme_stylebox_override("panel", style)
 		
 		var widget = ScorecardBadge.create_score_widget(text, par, is_ctp, font_size)
+		if widget != null and widget.get("_label") != null:
+			ThemeManager.apply_mono_font(widget._label, font_size, "bold")
 		cell.add_child(widget)
 		parent_grid.add_child(cell)
 		return cell
@@ -1137,10 +1454,11 @@ func _populate_grid_scorecard(grid: GridContainer, match_data: Dictionary) -> vo
 		
 		# Email stats button next to player name
 		var email_btn = Button.new()
-		email_btn.text = "✉"
-		email_btn.custom_minimum_size = Vector2(30, 30)
-		email_btn.add_theme_font_size_override("font_size", 13)
-		apply_button_style(email_btn, Color(0.18, 0.45, 0.30, 0.9)) # Emerald Green
+		email_btn.text = ""
+		email_btn.tooltip_text = "Email player scorecard"
+		email_btn.custom_minimum_size = Vector2(32, 32)
+		ThemeManager.apply_primary_button_style(email_btn, 6)
+		_UIIcons.apply_button_icon(email_btn, "mail", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 		email_btn.pressed.connect(func():
 			_email_player_stats(p, match_data)
 		)

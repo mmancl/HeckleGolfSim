@@ -8,6 +8,10 @@ extends Control
 
 const CourseFingerprintScript = preload("res://Utils/Cloud/course_fingerprint.gd")
 const BudgetPausedBannerScript = preload("res://UI/Account/budget_paused_banner.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
 
 # â”€â”€ TOP BAR & MODE SELECTOR â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 @onready var back_button: Button = %BackButton
@@ -270,45 +274,82 @@ func _ready() -> void:
 
 
 func _apply_styles() -> void:
-	ThemeManager.apply_nav_button_style(back_button, 6)
-	ThemeManager.apply_nav_button_style(account_button, 6)
+	var bg_panel := get_node_or_null("BackgroundPanel") as ColorRect
+	if bg_panel != null:
+		bg_panel.color = Color(0.027, 0.047, 0.075, 0.86)
+
+	var top_title := get_node_or_null("MainMargin/RootVBox/TopBar/TitleLabel") as Label
+	if top_title != null:
+		ThemeManager.apply_display_font(top_title, 32, "bold")
+		top_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
+	if user_status_label != null:
+		ThemeManager.apply_ui_font(user_status_label, 14, "semibold")
+		user_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+
+	var content_stack := get_node_or_null("MainMargin/RootVBox/ContentStack") as PanelContainer
+	if content_stack != null:
+		ThemeManager.apply_broadcast_card_style(content_stack, ThemeManager.COLOR_ACCENT_CYAN, false, 14, 18)
+
+	if course_install_banner != null:
+		ThemeManager.apply_broadcast_card_style(course_install_banner, ThemeManager.COLOR_ACCENT_GOLD, false, 10, 10)
+	if t_host_success_panel != null:
+		ThemeManager.apply_broadcast_card_style(t_host_success_panel, ThemeManager.COLOR_ACCENT_EMERALD, false, 10, 12)
+	if room_code_label != null:
+		ThemeManager.apply_mono_font(room_code_label, 26, "bold")
+		room_code_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
+	if t_host_success_code_label != null:
+		ThemeManager.apply_mono_font(t_host_success_code_label, 22, "bold")
+		t_host_success_code_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_EMERALD)
+
+	ThemeManager.apply_nav_button_style(back_button, 999)
+	_UIIcons.apply_button_icon(back_button, "arrow_left", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	ThemeManager.apply_nav_button_style(account_button, 999)
+	_UIIcons.apply_button_icon(account_button, "cloud_sync", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	ThemeManager.apply_primary_button_style(host_create_button, 8)
 	ThemeManager.apply_primary_button_style(join_code_submit_button, 8)
 	ThemeManager.apply_primary_button_style(start_match_button, 8)
-	ThemeManager.apply_nav_button_style(paste_code_button, 6)
-	ThemeManager.apply_nav_button_style(refresh_browser_button, 6)
-	ThemeManager.apply_nav_button_style(copy_code_button, 6)
+	_UIIcons.apply_button_icon(start_match_button, "play_triangle", 16, Color("#F8FAFC"))
+	ThemeManager.apply_nav_button_style(paste_code_button, 8)
+	ThemeManager.apply_nav_button_style(refresh_browser_button, 8)
+	_UIIcons.apply_button_icon(refresh_browser_button, "refresh", 16, ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_nav_button_style(copy_code_button, 8)
 	ThemeManager.apply_secondary_button_style(ready_toggle_button, 8)
 	ThemeManager.apply_danger_button_style(leave_lobby_button, 8)
-	ThemeManager.apply_primary_button_style(download_course_button, 6)
-	ThemeManager.apply_input_style(join_code_input)
+	_UIIcons.apply_button_icon(leave_lobby_button, "close", 16, Color("#F8FAFC"))
+	ThemeManager.apply_primary_button_style(download_course_button, 8)
+	ThemeManager.apply_input_style(join_code_input, 8)
 
 	# Mode selector
-	ThemeManager.apply_tab_button_style(mode_matches_button, true, 8)
-	ThemeManager.apply_tab_button_style(mode_tournaments_button, false, 8)
+	ThemeManager.apply_pill_tab_style(mode_matches_button, true, ThemeManager.COLOR_ACCENT_CYAN)
+	_UIIcons.apply_button_icon(mode_matches_button, "flag_pin", 16, Color("#070C12"))
+	ThemeManager.apply_pill_tab_style(mode_tournaments_button, false, ThemeManager.COLOR_ACCENT_GOLD)
+	_UIIcons.apply_button_icon(mode_tournaments_button, "trophy", 16, ThemeManager.COLOR_TEXT_MUTED)
 
 	# Match tabs
-	ThemeManager.apply_tab_button_style(tab_host_button, true, 6)
-	ThemeManager.apply_tab_button_style(tab_join_code_button, false, 6)
-	ThemeManager.apply_tab_button_style(tab_browser_button, false, 6)
+	ThemeManager.apply_pill_tab_style(tab_host_button, true, ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_pill_tab_style(tab_join_code_button, false, ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_pill_tab_style(tab_browser_button, false, ThemeManager.COLOR_ACCENT_CYAN)
 
 	# Tournament tabs
-	ThemeManager.apply_tab_button_style(ttab_host_button, true, 6)
-	ThemeManager.apply_tab_button_style(ttab_join_button, false, 6)
-	ThemeManager.apply_tab_button_style(ttab_public_button, false, 6)
-	ThemeManager.apply_tab_button_style(ttab_standings_button, false, 6)
+	ThemeManager.apply_pill_tab_style(ttab_host_button, true, ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_join_button, false, ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_public_button, false, ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_standings_button, false, ThemeManager.COLOR_ACCENT_GOLD)
 
 	# Tournament action buttons
 	ThemeManager.apply_primary_button_style(t_host_create_button, 8)
-	ThemeManager.apply_nav_button_style(t_host_copy_code_button, 6)
-	ThemeManager.apply_nav_button_style(t_join_paste_button, 6)
+	ThemeManager.apply_nav_button_style(t_host_copy_code_button, 8)
+	ThemeManager.apply_nav_button_style(t_join_paste_button, 8)
 	ThemeManager.apply_primary_button_style(t_join_submit_button, 8)
-	ThemeManager.apply_nav_button_style(t_public_refresh_button, 6)
-	ThemeManager.apply_primary_button_style(t_standings_refresh_button, 6)
+	ThemeManager.apply_nav_button_style(t_public_refresh_button, 8)
+	_UIIcons.apply_button_icon(t_public_refresh_button, "refresh", 16, ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_primary_button_style(t_standings_refresh_button, 8)
+	_UIIcons.apply_button_icon(t_standings_refresh_button, "refresh", 16, Color("#F8FAFC"))
 
-	ThemeManager.apply_input_style(t_host_name_input)
-	ThemeManager.apply_input_style(t_end_date_input)
-	ThemeManager.apply_input_style(t_join_code_input)
+	ThemeManager.apply_input_style(t_host_name_input, 8)
+	ThemeManager.apply_input_style(t_end_date_input, 8)
+	ThemeManager.apply_input_style(t_join_code_input, 8)
 
 	for opt in [
 		course_dropdown, length_option, mode_option, turn_order_option,
@@ -410,8 +451,14 @@ func _on_cloud_service_paused_changed(is_paused: bool, _message: String) -> void
 func _switch_mode(mode: String) -> void:
 	_active_mode = mode
 	var in_matches := (mode == "matches")
-	ThemeManager.apply_tab_button_style(mode_matches_button, in_matches, 8)
-	ThemeManager.apply_tab_button_style(mode_tournaments_button, not in_matches, 8)
+	ThemeManager.apply_pill_tab_style(mode_matches_button, in_matches, ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_pill_tab_style(mode_tournaments_button, not in_matches, ThemeManager.COLOR_ACCENT_GOLD)
+	_UIIcons.apply_button_icon(mode_matches_button, "flag_pin", 16, Color("#070C12") if in_matches else ThemeManager.COLOR_TEXT_MUTED)
+	_UIIcons.apply_button_icon(mode_tournaments_button, "trophy", 16, Color("#070C12") if not in_matches else ThemeManager.COLOR_TEXT_MUTED)
+
+	var content_stack := get_node_or_null("MainMargin/RootVBox/ContentStack") as PanelContainer
+	if content_stack != null:
+		ThemeManager.apply_broadcast_card_style(content_stack, ThemeManager.COLOR_ACCENT_CYAN if in_matches else ThemeManager.COLOR_ACCENT_GOLD, false, 14, 18)
 
 	tab_bar.visible = in_matches and (_active_tab != "room")
 	tournament_tab_bar.visible = not in_matches
@@ -428,9 +475,9 @@ func _switch_tab(tab_name: String) -> void:
 	if join_status_label != null:
 		join_status_label.text = ""
 
-	ThemeManager.apply_tab_button_style(tab_host_button, tab_name == "host", 6)
-	ThemeManager.apply_tab_button_style(tab_join_code_button, tab_name == "join_code", 6)
-	ThemeManager.apply_tab_button_style(tab_browser_button, tab_name == "browser", 6)
+	ThemeManager.apply_pill_tab_style(tab_host_button, tab_name == "host", ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_pill_tab_style(tab_join_code_button, tab_name == "join_code", ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_pill_tab_style(tab_browser_button, tab_name == "browser", ThemeManager.COLOR_ACCENT_CYAN)
 
 	host_view.visible = (tab_name == "host")
 	join_code_view.visible = (tab_name == "join_code")
@@ -450,10 +497,10 @@ func _switch_tab(tab_name: String) -> void:
 func _switch_t_tab(t_tab: String) -> void:
 	_active_t_tab = t_tab
 
-	ThemeManager.apply_tab_button_style(ttab_host_button, t_tab == "t_host", 6)
-	ThemeManager.apply_tab_button_style(ttab_join_button, t_tab == "t_join", 6)
-	ThemeManager.apply_tab_button_style(ttab_public_button, t_tab == "t_public", 6)
-	ThemeManager.apply_tab_button_style(ttab_standings_button, t_tab == "t_standings", 6)
+	ThemeManager.apply_pill_tab_style(ttab_host_button, t_tab == "t_host", ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_join_button, t_tab == "t_join", ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_public_button, t_tab == "t_public", ThemeManager.COLOR_ACCENT_GOLD)
+	ThemeManager.apply_pill_tab_style(ttab_standings_button, t_tab == "t_standings", ThemeManager.COLOR_ACCENT_GOLD)
 
 	host_view.visible = false
 	join_code_view.visible = false
@@ -854,8 +901,12 @@ func _clear_browser_list() -> void:
 
 
 func _add_browser_lobby_row(lobby_data: Dictionary) -> void:
+	var status: String = str(lobby_data.get("status", "lobby"))
+	var is_in_progress: bool = (status == "in_progress" or status == "active")
+	var accent := ThemeManager.COLOR_ACCENT_CYAN if is_in_progress else ThemeManager.COLOR_ACCENT_EMERALD
+
 	var card := PanelContainer.new()
-	ThemeManager.apply_card_panel_style(card, false, 8, 12, 10, 12, 10)
+	ThemeManager.apply_broadcast_card_style(card, accent, false, 10, 14)
 
 	var hbox := HBoxContainer.new()
 	hbox.add_theme_constant_override("separation", 16)
@@ -863,32 +914,41 @@ func _add_browser_lobby_row(lobby_data: Dictionary) -> void:
 
 	var info_vbox := VBoxContainer.new()
 	info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_vbox.add_theme_constant_override("separation", 4)
 	hbox.add_child(info_vbox)
 
-	var status: String = str(lobby_data.get("status", "lobby"))
-	var is_in_progress: bool = (status == "in_progress" or status == "active")
-	var status_tag: String = "[In Progress]" if is_in_progress else "[In Lobby]"
+	var status_tag: String = "IN PROGRESS" if is_in_progress else "IN LOBBY"
+
+	var top_hbox := HBoxContainer.new()
+	top_hbox.add_theme_constant_override("separation", 10)
+	info_vbox.add_child(top_hbox)
 
 	var title_lbl := Label.new()
-	title_lbl.text = "%s â€” %s (%s) %s" % [
+	title_lbl.text = "%s  -  %s (%s)" % [
 		lobby_data.get("course_title", "Unknown Course"),
 		lobby_data.get("course_length", "Full 18"),
-		lobby_data.get("game_mode", "Standard"),
-		status_tag
+		lobby_data.get("game_mode", "Standard")
 	]
-	title_lbl.add_theme_font_size_override("font_size", 15)
-	info_vbox.add_child(title_lbl)
+	ThemeManager.apply_display_font(title_lbl, 20, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	top_hbox.add_child(title_lbl)
+
+	var tag_lbl := Label.new()
+	tag_lbl.text = status_tag
+	ThemeManager.apply_ui_font(tag_lbl, 11, "bold")
+	tag_lbl.add_theme_color_override("font_color", accent)
+	top_hbox.add_child(tag_lbl)
 
 	var host_lbl := Label.new()
 	var player_cnt: int = int(lobby_data.get("player_count", 1))
 	var max_p: int = int(lobby_data.get("max_players", 4))
-	host_lbl.text = "Host: %s | Players: %d/%d" % [
+	host_lbl.text = "Host: %s  |  Players: %d/%d" % [
 		lobby_data.get("host_name", "Host"),
 		player_cnt,
 		max_p
 	]
+	ThemeManager.apply_mono_font(host_lbl, 13, "medium")
 	host_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	host_lbl.add_theme_font_size_override("font_size", 13)
 	info_vbox.add_child(host_lbl)
 
 	var match_id: String = str(lobby_data.get("match_id", ""))
@@ -897,25 +957,28 @@ func _add_browser_lobby_row(lobby_data: Dictionary) -> void:
 		var spectate_btn := Button.new()
 		spectate_btn.name = "SpectateBtn"
 		spectate_btn.text = "Spectate"
-		spectate_btn.custom_minimum_size = Vector2(110, 38)
-		ThemeManager.apply_primary_button_style(spectate_btn, 6)
+		spectate_btn.custom_minimum_size = Vector2(118, 42)
+		ThemeManager.apply_primary_button_style(spectate_btn, 8)
+		_UIIcons.apply_button_icon(spectate_btn, "eye", 15, Color("#F8FAFC"))
 		spectate_btn.pressed.connect(func(): _on_spectate_browser_match(match_id, lobby_data))
 		hbox.add_child(spectate_btn)
 	else:
 		if player_cnt < max_p:
 			var join_btn := Button.new()
 			join_btn.name = "JoinBtn"
-			join_btn.text = "Join"
-			join_btn.custom_minimum_size = Vector2(90, 38)
-			ThemeManager.apply_primary_button_style(join_btn, 6)
+			join_btn.text = "JOIN MATCH"
+			join_btn.custom_minimum_size = Vector2(130, 42)
+			ThemeManager.apply_primary_button_style(join_btn, 8)
+			_UIIcons.apply_button_icon(join_btn, "play_triangle", 14, Color("#F8FAFC"))
 			join_btn.pressed.connect(func(): _on_join_browser_lobby(match_id))
 			hbox.add_child(join_btn)
 
 		var spectate_btn := Button.new()
 		spectate_btn.name = "SpectateBtn"
 		spectate_btn.text = "Spectate"
-		spectate_btn.custom_minimum_size = Vector2(90, 38)
-		ThemeManager.apply_secondary_button_style(spectate_btn, 6)
+		spectate_btn.custom_minimum_size = Vector2(106, 42)
+		ThemeManager.apply_secondary_button_style(spectate_btn, 8)
+		_UIIcons.apply_button_icon(spectate_btn, "eye", 15, ThemeManager.COLOR_ACCENT_CYAN)
 		spectate_btn.pressed.connect(func(): _on_spectate_browser_match(match_id, lobby_data))
 		hbox.add_child(spectate_btn)
 
@@ -964,7 +1027,7 @@ func _on_lobby_updated(meta: Dictionary, devices: Dictionary, golfers: Dictionar
 
 	var sess := _get_session()
 	var cur_code: String = sess.current_join_code if sess != null else ""
-	room_code_label.text = cur_code if not cur_code.is_empty() else "â€”"
+	room_code_label.text = cur_code if not cur_code.is_empty() else "--"
 
 	var course: Dictionary = meta.get("course", {})
 	var settings: Dictionary = meta.get("settings", {})
@@ -1012,22 +1075,6 @@ func _render_room_golfers(golfers: Dictionary, devices: Dictionary) -> void:
 
 	for slot_id in sorted_slots:
 		var g = golfers[slot_id]
-		var card := PanelContainer.new()
-		ThemeManager.apply_card_panel_style(card, false, 8, 12, 8, 12, 8)
-
-		var hbox := HBoxContainer.new()
-		hbox.add_theme_constant_override("separation", 16)
-		card.add_child(hbox)
-
-		var name_lbl := Label.new()
-		name_lbl.text = "%s. %s (%s Tee)" % [
-			str(int(g.get("order", 0)) + 1),
-			g.get("name", "Player"),
-			g.get("tee", "Blue")
-		]
-		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hbox.add_child(name_lbl)
-
 		var owner_uid: String = g.get("owner_uid", "")
 		var dev = devices.get(owner_uid, {})
 		var dev_ready: bool = bool(dev.get("ready", false))
@@ -1036,26 +1083,62 @@ func _render_room_golfers(golfers: Dictionary, devices: Dictionary) -> void:
 		if owner_uid == my_uid and _is_downloading_course:
 			dev_course_downloading = true
 
+		var row_accent := ThemeManager.COLOR_ACCENT_EMERALD if (dev_course_ready and dev_ready) else (ThemeManager.COLOR_ACCENT_GOLD if dev_course_downloading else (ThemeManager.COLOR_ACCENT_CRIMSON if not dev_course_ready else Color.TRANSPARENT))
+		var card := PanelContainer.new()
+		ThemeManager.apply_broadcast_card_style(card, row_accent, false, 10, 12)
+
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 14)
+		card.add_child(hbox)
+
+		# Child 0: name_lbl (contract for test_online_lobby_and_course_check.gd)
+		var name_lbl := Label.new()
+		name_lbl.text = "%s. %s (%s Tee)" % [
+			str(int(g.get("order", 0)) + 1),
+			g.get("name", "Player"),
+			g.get("tee", "Blue")
+		]
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_ui_font(name_lbl, 16, "semibold")
+		name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		hbox.add_child(name_lbl)
+
+		# Child 1: status_lbl (MUST remain hbox.get_child(1) for test_online_lobby_and_course_check.gd!)
 		var status_lbl := Label.new()
+		ThemeManager.apply_ui_font(status_lbl, 14, "bold")
+		var led_color := ThemeManager.COLOR_TEXT_MUTED
 		if not dev_course_ready:
 			if dev_course_downloading:
 				status_lbl.text = "Downloading Course..."
 				status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WARNING)
+				led_color = ThemeManager.COLOR_TEXT_WARNING
 			else:
 				status_lbl.text = "Missing Course"
 				status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DANGER)
+				led_color = ThemeManager.COLOR_TEXT_DANGER
 		elif dev_ready:
 			status_lbl.text = "Ready"
 			status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+			led_color = ThemeManager.COLOR_TEXT_SUCCESS
 		else:
 			status_lbl.text = "Not Ready"
 			status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		hbox.add_child(status_lbl)
 
+		# Child 2: Readiness LED dot
+		var led := Panel.new()
+		led.custom_minimum_size = Vector2(10, 10)
+		led.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var led_style := StyleBoxFlat.new()
+		led_style.bg_color = led_color
+		led_style.set_corner_radius_all(99)
+		led.add_theme_stylebox_override("panel", led_style)
+		hbox.add_child(led)
+
 		if is_host and owner_uid != my_uid:
 			var kick_btn := Button.new()
 			kick_btn.text = "Kick"
-			ThemeManager.apply_danger_button_style(kick_btn, 4)
+			ThemeManager.apply_danger_button_style(kick_btn, 6)
 			kick_btn.pressed.connect(func():
 				if sess != null:
 					sess.kick_device(owner_uid)
@@ -1156,6 +1239,7 @@ func _on_copy_code_pressed() -> void:
 	if not code.is_empty():
 		DisplayServer.clipboard_set(code)
 		copy_code_button.text = "Copied!"
+		_UIToast.show_toast(self, "Lobby code copied: " + code, "success")
 		get_tree().create_timer(1.5).timeout.connect(func():
 			if is_instance_valid(copy_code_button):
 				copy_code_button.text = "Copy Code"
@@ -1165,7 +1249,15 @@ func _on_copy_code_pressed() -> void:
 func _on_leave_lobby_pressed() -> void:
 	var sess := _get_session()
 	if sess != null and sess.is_host and sess.match_meta.get("status", "") == "lobby":
-		confirm_leave_dialog.popup_centered()
+		_UIModalFrame.confirm(
+			self,
+			"LEAVE LOBBY?",
+			"Leaving as host will cancel and close the lobby for all players. Are you sure?",
+			"Leave Lobby",
+			true,
+			func(): _confirm_leave_lobby(),
+			"Stay in Lobby"
+		)
 	else:
 		_confirm_leave_lobby()
 
@@ -1291,6 +1383,7 @@ func _on_t_copy_code_pressed() -> void:
 	if not _t_last_created_code.is_empty():
 		DisplayServer.clipboard_set(_t_last_created_code)
 		t_host_copy_code_button.text = "Copied!"
+		_UIToast.show_toast(self, "Tournament code copied: " + _t_last_created_code, "success")
 		get_tree().create_timer(1.5).timeout.connect(func():
 			if is_instance_valid(t_host_copy_code_button):
 				t_host_copy_code_button.text = "Copy Code"
@@ -1331,7 +1424,7 @@ func _on_t_join_submit_pressed() -> void:
 		var end_unix: int = ts_svc.call("_parse_date_utc", end_str)
 		var end_formatted: String = ts_svc.format_end_date(end_unix)
 		_show_t_status(
-			"Joined! Course: %s (%s) â€” Ends %s" % [
+			"Joined! Course: %s (%s) - Ends %s" % [
 				t_data.get("course_title", ""),
 				t_data.get("course_length", ""),
 				end_formatted
@@ -1388,8 +1481,9 @@ func _clear_t_public_list() -> void:
 
 func _add_t_public_row(t_doc: Dictionary) -> void:
 	var ts_svc := _get_tournament_service()
+	var is_ended: bool = ts_svc != null and ts_svc.is_tournament_ended(t_doc)
 	var card := PanelContainer.new()
-	ThemeManager.apply_card_panel_style(card, false, 8, 12, 10, 12, 10)
+	ThemeManager.apply_broadcast_card_style(card, ThemeManager.COLOR_TEXT_DIM if is_ended else ThemeManager.COLOR_ACCENT_GOLD, not is_ended, 10, 14)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 6)
@@ -1399,23 +1493,36 @@ func _add_t_public_row(t_doc: Dictionary) -> void:
 	hrow.add_theme_constant_override("separation", 12)
 	vbox.add_child(hrow)
 
+	hrow.add_child(_UIIcons.create_icon_rect("trophy", 22, ThemeManager.COLOR_TEXT_DIM if is_ended else ThemeManager.COLOR_ACCENT_GOLD))
+
 	var info_vbox := VBoxContainer.new()
 	info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info_vbox.add_theme_constant_override("separation", 4)
 	hrow.add_child(info_vbox)
 
-	var is_ended: bool = ts_svc != null and ts_svc.is_tournament_ended(t_doc)
-	var status_str: String = "[Ended]" if is_ended else "[Open]"
+	var status_str: String = "ENDED" if is_ended else "OPEN"
+
+	var title_hbox := HBoxContainer.new()
+	title_hbox.add_theme_constant_override("separation", 8)
+	info_vbox.add_child(title_hbox)
 
 	var title_lbl := Label.new()
-	title_lbl.text = "%s â€” %s %s" % [
+	title_lbl.text = "%s  -  %s" % [
 		t_doc.get("name", "Tournament"),
-		t_doc.get("course_title", "Unknown Course"),
-		status_str
+		t_doc.get("course_title", "Unknown Course")
 	]
-	title_lbl.add_theme_font_size_override("font_size", 15)
+	ThemeManager.apply_display_font(title_lbl, 20, "bold")
 	if is_ended:
 		title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	info_vbox.add_child(title_lbl)
+	else:
+		title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	title_hbox.add_child(title_lbl)
+
+	var badge_lbl := Label.new()
+	badge_lbl.text = status_str
+	ThemeManager.apply_ui_font(badge_lbl, 11, "bold")
+	badge_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED if is_ended else ThemeManager.COLOR_ACCENT_GOLD)
+	title_hbox.add_child(badge_lbl)
 
 	var details_lbl := Label.new()
 	var player_cnt: int = int(t_doc.get("player_count", 0))
@@ -1425,14 +1532,14 @@ func _add_t_public_row(t_doc: Dictionary) -> void:
 		end_unix = ts_svc.call("_parse_date_utc", t_doc.get("end_date_utc", ""))
 	var end_str: String = ts_svc.format_end_date(end_unix) if ts_svc != null else t_doc.get("end_date_utc", "")
 
-	details_lbl.text = "Host: %s | %s | %s | Players: %d/%d | Ends: %s" % [
+	details_lbl.text = "Host: %s  |  %s  |  %s  |  Players: %d/%d  |  Ends: %s" % [
 		t_doc.get("host_name", "Host"),
 		t_doc.get("course_length", "Full 18"),
 		t_doc.get("game_mode", "Standard"),
 		player_cnt, max_p, end_str
 	]
+	ThemeManager.apply_mono_font(details_lbl, 12, "medium")
 	details_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	details_lbl.add_theme_font_size_override("font_size", 12)
 	info_vbox.add_child(details_lbl)
 
 	# Action buttons
@@ -1442,17 +1549,21 @@ func _add_t_public_row(t_doc: Dictionary) -> void:
 
 	var is_joined: bool = ts_svc != null and ts_svc.is_joined(t_doc.get("tournament_id", ""))
 	if is_joined:
+		var joined_hbox := HBoxContainer.new()
+		joined_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		joined_hbox.add_theme_constant_override("separation", 4)
+		joined_hbox.add_child(_UIIcons.create_icon_rect("check", 14, ThemeManager.COLOR_TEXT_SUCCESS))
 		var joined_lbl := Label.new()
-		joined_lbl.text = "âœ“ Joined"
+		joined_lbl.text = "Joined"
+		ThemeManager.apply_ui_font(joined_lbl, 13, "bold")
 		joined_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
-		joined_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		btn_vbox.add_child(joined_lbl)
+		joined_hbox.add_child(joined_lbl)
+		btn_vbox.add_child(joined_hbox)
 	elif not is_ended and player_cnt < max_p:
 		var join_btn := Button.new()
 		join_btn.text = "Join"
-		join_btn.custom_minimum_size = Vector2(100, 36)
-		ThemeManager.apply_primary_button_style(join_btn, 6)
-		var t_id: String = t_doc.get("tournament_id", "")
+		join_btn.custom_minimum_size = Vector2(110, 38)
+		ThemeManager.apply_primary_button_style(join_btn, 8)
 		var join_code: String = t_doc.get("join_code", "")
 		join_btn.pressed.connect(func(): _on_t_quick_join(join_code, t_doc))
 		btn_vbox.add_child(join_btn)
@@ -1465,8 +1576,9 @@ func _add_t_public_row(t_doc: Dictionary) -> void:
 
 	var standings_btn := Button.new()
 	standings_btn.text = "Standings"
-	standings_btn.custom_minimum_size = Vector2(100, 36)
-	ThemeManager.apply_secondary_button_style(standings_btn, 6)
+	standings_btn.custom_minimum_size = Vector2(110, 38)
+	ThemeManager.apply_secondary_button_style(standings_btn, 8)
+	_UIIcons.apply_button_icon(standings_btn, "leaderboard_podium", 14, ThemeManager.COLOR_ACCENT_GOLD)
 	var t_id_for_standings: String = t_doc.get("tournament_id", "")
 	standings_btn.pressed.connect(func(): _open_standings_for(t_id_for_standings, t_doc))
 	btn_vbox.add_child(standings_btn)
@@ -1561,7 +1673,7 @@ func _on_t_standings_load_pressed() -> void:
 	t_standings_tournament_dropdown.clear()
 	for t_doc in docs:
 		var ended: bool = ts_svc.is_tournament_ended(t_doc)
-		var label: String = "%s â€” %s [%s]" % [
+		var label: String = "%s - %s [%s]" % [
 			t_doc.get("name", "Tournament"),
 			t_doc.get("course_title", ""),
 			"Ended" if ended else "Open"
@@ -1610,7 +1722,7 @@ func _load_standings_for_id(tournament_id: String) -> void:
 	var end_unix: int = ts_svc.call("_parse_date_utc", meta.get("end_date_utc", ""))
 	var end_formatted: String = ts_svc.format_end_date(end_unix)
 
-	var status_str: String = "ENDED â€” Winners Locked" if ended else "OPEN â€” Ends %s" % end_formatted
+	var status_str: String = "ENDED - Winners Locked" if ended else "OPEN - Ends %s" % end_formatted
 	t_standings_meta.text = "%s | %s (%s) | %s" % [
 		t_name,
 		meta.get("course_title", ""),
@@ -1646,31 +1758,31 @@ func _render_standings_table(entries: Array, meta: Dictionary) -> void:
 		expected_holes = 9
 
 	# Header row
+	var header_panel := PanelContainer.new()
+	ThemeManager.apply_table_header_style(header_panel)
+	t_standings_list.add_child(header_panel)
+
 	var header_hbox := HBoxContainer.new()
 	header_hbox.add_theme_constant_override("separation", 8)
-	t_standings_list.add_child(header_hbox)
+	header_panel.add_child(header_hbox)
 
 	for col_text in ["#", "Player", "Tee", "Holes", "Total", "To Par", "Status"]:
 		var lbl := Label.new()
 		lbl.text = col_text
-		lbl.add_theme_font_size_override("font_size", 13)
+		ThemeManager.apply_ui_font(lbl, 12, "bold")
 		lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		match col_text:
 			"#":
-				lbl.custom_minimum_size = Vector2(32, 0)
+				lbl.custom_minimum_size = Vector2(36, 0)
 			"Player":
 				lbl.custom_minimum_size = Vector2(160, 0)
 				lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			"Tee", "Status":
-				lbl.custom_minimum_size = Vector2(80, 0)
+				lbl.custom_minimum_size = Vector2(84, 0)
 			_:
-				lbl.custom_minimum_size = Vector2(64, 0)
+				lbl.custom_minimum_size = Vector2(68, 0)
 				lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		header_hbox.add_child(lbl)
-
-	# Separator
-	var sep := HSeparator.new()
-	t_standings_list.add_child(sep)
 
 	# Entry rows
 	for rank_idx in range(entries.size()):
@@ -1679,10 +1791,7 @@ func _render_standings_table(entries: Array, meta: Dictionary) -> void:
 		var is_mine: bool = (entry.get("uid", "") == my_uid)
 
 		var row_panel := PanelContainer.new()
-		if is_mine:
-			ThemeManager.apply_card_panel_style(row_panel, true, 4, 10, 4, 10, 4)
-		else:
-			ThemeManager.apply_card_panel_style(row_panel, false, 4, 10, 4, 10, 4)
+		ThemeManager.apply_table_row_style(row_panel, rank_idx % 2 == 0, is_mine, ThemeManager.COLOR_ACCENT_GOLD)
 		t_standings_list.add_child(row_panel)
 
 		var row_hbox := HBoxContainer.new()
@@ -1690,12 +1799,14 @@ func _render_standings_table(entries: Array, meta: Dictionary) -> void:
 		row_panel.add_child(row_hbox)
 
 		var rank_lbl := Label.new()
-		rank_lbl.custom_minimum_size = Vector2(32, 0)
-		rank_lbl.add_theme_font_size_override("font_size", 14)
+		rank_lbl.custom_minimum_size = Vector2(36, 0)
+		ThemeManager.apply_mono_font(rank_lbl, 14, "bold")
 		if e_status == "submitted":
 			rank_lbl.text = "#%d" % (rank_idx + 1)
+			if rank_idx == 0:
+				rank_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 		else:
-			rank_lbl.text = "â€”"
+			rank_lbl.text = "--"
 		row_hbox.add_child(rank_lbl)
 
 		var name_lbl := Label.new()
@@ -1705,35 +1816,35 @@ func _render_standings_table(entries: Array, meta: Dictionary) -> void:
 		if is_mine:
 			name_lbl.text += " (You)"
 			name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
-		name_lbl.add_theme_font_size_override("font_size", 14)
+		ThemeManager.apply_ui_font(name_lbl, 14, "semibold" if is_mine else "regular")
 		row_hbox.add_child(name_lbl)
 
 		var tee_lbl := Label.new()
-		tee_lbl.custom_minimum_size = Vector2(80, 0)
+		tee_lbl.custom_minimum_size = Vector2(84, 0)
 		tee_lbl.text = entry.get("tee", "Blue")
-		tee_lbl.add_theme_font_size_override("font_size", 13)
+		ThemeManager.apply_ui_font(tee_lbl, 13, "regular")
 		row_hbox.add_child(tee_lbl)
 
 		var holes_done: int = int(entry.get("holes_completed", 0))
 		var holes_lbl := Label.new()
-		holes_lbl.custom_minimum_size = Vector2(64, 0)
+		holes_lbl.custom_minimum_size = Vector2(68, 0)
 		holes_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		holes_lbl.text = "%d/%d" % [holes_done, expected_holes]
-		holes_lbl.add_theme_font_size_override("font_size", 13)
+		ThemeManager.apply_mono_font(holes_lbl, 13, "medium")
 		row_hbox.add_child(holes_lbl)
 
 		var total_lbl := Label.new()
-		total_lbl.custom_minimum_size = Vector2(64, 0)
+		total_lbl.custom_minimum_size = Vector2(68, 0)
 		total_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		var total: int = int(entry.get("total_strokes", 0))
-		total_lbl.text = str(total) if total > 0 else "â€”"
-		total_lbl.add_theme_font_size_override("font_size", 14)
+		total_lbl.text = str(total) if total > 0 else "--"
+		ThemeManager.apply_mono_font(total_lbl, 14, "bold")
 		row_hbox.add_child(total_lbl)
 
 		var to_par_lbl := Label.new()
-		to_par_lbl.custom_minimum_size = Vector2(64, 0)
+		to_par_lbl.custom_minimum_size = Vector2(68, 0)
 		to_par_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		to_par_lbl.add_theme_font_size_override("font_size", 14)
+		ThemeManager.apply_mono_font(to_par_lbl, 14, "bold")
 		if e_status in ["submitted", "in_progress"]:
 			var tp: int = int(entry.get("to_par", 0))
 			if tp < 0:
@@ -1745,15 +1856,15 @@ func _render_standings_table(entries: Array, meta: Dictionary) -> void:
 				to_par_lbl.text = "+%d" % tp
 				to_par_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DANGER)
 		else:
-			to_par_lbl.text = "â€”"
+			to_par_lbl.text = "--"
 		row_hbox.add_child(to_par_lbl)
 
 		var status_lbl := Label.new()
-		status_lbl.custom_minimum_size = Vector2(80, 0)
-		status_lbl.add_theme_font_size_override("font_size", 12)
+		status_lbl.custom_minimum_size = Vector2(84, 0)
+		ThemeManager.apply_ui_font(status_lbl, 12, "semibold")
 		match e_status:
 			"submitted":
-				status_lbl.text = "âœ“ Final"
+				status_lbl.text = "Final"
 				status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 			"in_progress":
 				status_lbl.text = "Playing..."

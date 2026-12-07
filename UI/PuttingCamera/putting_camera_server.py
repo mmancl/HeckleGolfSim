@@ -65,6 +65,7 @@ def start_parent_watchdog(parent_pid: int):
 class CameraManager:
     def __init__(self):
         self.lock = threading.Lock()
+        self.frame_cond = threading.Condition(self.lock)
         self.cap = None
         self.active_index = -1
         self._running = False
@@ -117,18 +118,20 @@ class CameraManager:
             ret, frame = cap.read()
             if ret and frame is not None:
                 ts = time.monotonic_ns()
-                with self.lock:
+                with self.frame_cond:
                     self._last_frame = frame
                     self._last_ts_ns = ts
                     self._frame_id += 1
+                    self.frame_cond.notify_all()
             else:
                 time.sleep(0.005)
 
     def select_camera(self, index: int) -> bool:
-        with self.lock:
+        with self.frame_cond:
             if self.active_index == index and self.cap is not None and self.cap.isOpened():
                 return True
             self._running = False
+            self.frame_cond.notify_all()
             if self.cap is not None:
                 self.cap.release()
                 self.cap = None
@@ -179,8 +182,9 @@ class CameraManager:
                 return False
 
     def close(self):
-        with self.lock:
+        with self.frame_cond:
             self._running = False
+            self.frame_cond.notify_all()
             if self.cap is not None:
                 self.cap.release()
                 self.cap = None
@@ -265,12 +269,15 @@ class PuttingCameraHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
 
             last_id = -1
-            encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), 60]
+            encode_param = [int(cv2.IMWRITE_JPEG_QUALITY), 65]
             try:
                 while True:
-                    with camera_mgr.lock:
+                    with camera_mgr.frame_cond:
+                        while camera_mgr._running and camera_mgr._frame_id == last_id:
+                            camera_mgr.frame_cond.wait(timeout=0.05)
                         frame = camera_mgr._last_frame
                         frame_id = camera_mgr._frame_id
+                        ts_ns = camera_mgr._last_ts_ns
                         running = camera_mgr._running
 
                     if not running or frame is None:
@@ -285,14 +292,15 @@ class PuttingCameraHandler(http.server.BaseHTTPRequestHandler):
                         ret, jpg = cv2.imencode('.jpg', frame, encode_param)
                         if ret:
                             jpg_bytes = jpg.tobytes()
+                            cap_usec = int(ts_ns // 1000) if ts_ns > 0 else int(time.monotonic_ns() // 1000)
                             header = (
                                 b"--frame\r\n"
                                 b"Content-Type: image/jpeg\r\n"
+                                b"X-Capture-Usec: " + str(cap_usec).encode("ascii") + b"\r\n"
                                 b"Content-Length: " + str(len(jpg_bytes)).encode("ascii") + b"\r\n\r\n"
                             )
                             self.wfile.write(header + jpg_bytes + b"\r\n")
                             self.wfile.flush()
-                    time.sleep(0.01)
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return

@@ -52,15 +52,17 @@ if (-not (Test-Path (Join-Path $RepoRoot "project.godot"))) {
 
 $scriptPath = Join-Path $PSScriptRoot "monthly_osm_course_sync.py"
 
-# Default to All 50 US States + European Golf Countries
+# Default to All 50 US States + European Golf Countries, capped at 5,000 total courses
 $defaultArgs = @("--threads", "8", "--max-courses", "2500")
 $hasPreset = $false
 $hasIdxType = $false
+$hasMaxTotal = $false
 
 if ($PassThruArgs) {
     foreach ($arg in $PassThruArgs) {
         if ($arg -eq "--preset" -or $arg -eq "--regions") { $hasPreset = $true }
         if ($arg -eq "--idx-type") { $hasIdxType = $true }
+        if ($arg -eq "--max-total-courses") { $hasMaxTotal = $true }
     }
 }
 
@@ -69,6 +71,9 @@ if (-not $hasPreset) {
 }
 if (-not $hasIdxType) {
     $defaultArgs += @("--idx-type", "sparse_mem_array")
+}
+if (-not $hasMaxTotal) {
+    $defaultArgs += @("--max-total-courses", "5000")
 }
 
 $finalPyArgs = $defaultArgs
@@ -100,6 +105,7 @@ if (-not (Test-Path $cacheDir)) {
 }
 
 $fileCount = (Get-ChildItem -Path $cacheDir -Filter "*.json.gz" -File -ErrorAction SilentlyContinue | Measure-Object).Count
+$assetCount = (Get-ChildItem -Path $cacheDir -Filter "*.assets" -File -ErrorAction SilentlyContinue | Measure-Object).Count
 if ($fileCount -eq 0) {
     Write-Host "[WARNING] No .json.gz geometry files found in $cacheDir; skipping packaging." -ForegroundColor Yellow
     exit 0
@@ -109,7 +115,7 @@ Write-Host ""
 Write-Host "==========================================================" -ForegroundColor Cyan
 Write-Host " Packaging Cached Geometry Archive for iOS & Cloud Builds " -ForegroundColor Cyan
 Write-Host "==========================================================" -ForegroundColor Cyan
-Write-Host "Found $fileCount pre-packaged course geometry files in Courses/CachedGeometry." -ForegroundColor Gray
+Write-Host "Found $fileCount pre-packaged course geometry files and $assetCount elevation/aerial .assets files in Courses/CachedGeometry." -ForegroundColor Gray
 
 $distDir = Join-Path $RepoRoot "dist"
 if (-not (Test-Path $distDir)) {

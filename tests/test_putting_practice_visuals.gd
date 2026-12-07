@@ -61,6 +61,24 @@ func _run_tests() -> void:
 	assert(practice.target_ring.global_position.distance_to(practice.holes[4]) < 0.01, "TargetRing must move to hole 4")
 	print("Test 5 PASS: Flags shown on all holes except target; TargetRing shown only on target")
 
+	# 6. No 3D long grass in PuttingPractice
+	assert(MobilePerformance.is_putting_minigame_node(practice), "MobilePerformance.is_putting_minigame_node must detect PuttingPractice")
+	var hf_grass = load("res://HighFidelity/Foliage/high_fidelity_grass.gd").new()
+	practice.add_child(hf_grass)
+	hf_grass.setup(practice)
+	assert(hf_grass.get_node_or_null("DeepRoughBladesMultiMesh") == null, "HighFidelityGrass must not build DeepRoughBladesMultiMesh in PuttingPractice")
+	var addr_mmi = hf_grass.get_node_or_null("AddressTurfMultiMesh")
+	if addr_mmi != null:
+		assert(not addr_mmi.visible, "AddressTurfMultiMesh must be hidden in PuttingPractice")
+	var rough_mmi = hf_grass.get_node_or_null("RoughFescueMultiMesh")
+	if rough_mmi != null:
+		assert(not rough_mmi.visible, "RoughFescueMultiMesh must be hidden in PuttingPractice")
+	var uf_grass = load("res://HighFidelity/Foliage/ultra_fidelity_grass.gd").new()
+	practice.add_child(uf_grass)
+	uf_grass.setup(practice)
+	assert(uf_grass.get_node_or_null("RegularRoughMultiMesh") == null, "UltraFidelityGrass must not build RegularRoughMultiMesh in PuttingPractice")
+	print("Test 6 PASS: 3D long grass suppressed in PuttingPractice")
+
 	practice.queue_free()
 	print("=== ALL PUTTING PRACTICE VISUALS TESTS PASSED ===")
 	quit(0)

@@ -6,6 +6,7 @@ const AimDistanceIndicator = preload("res://UI/aim_distance_indicator.gd")
 const WeatherLightingController = preload("res://Courses/Range/weather_lighting_controller.gd")
 const RainPhysics = preload("res://Utils/rain_physics.gd")
 const BallTypePhysics = preload("res://Utils/ball_type_physics.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
 
 var track_points : bool = false
 var trail_timer : float = 0.0
@@ -128,6 +129,17 @@ var _continuous_aim_angle_init: bool = false
 var _last_aim_dist_yards: int = -1
 var _aim_distance_indicator: AimDistanceIndicator = null
 var _weather_lighting_controller: WeatherLightingController = null
+var _aim_metrics_row: HBoxContainer = null
+var _aim_dist_val_lbl: Label = null
+var _aim_elev_icon: TextureRect = null
+var _aim_elev_val_lbl: Label = null
+var _aim_lie_icon: TextureRect = null
+var _aim_lie_name_lbl: Label = null
+var _aim_lie_pct_lbl: Label = null
+var _aim_wind_sep: ColorRect = null
+var _aim_wind_box: HBoxContainer = null
+var _aim_wind_icon: TextureRect = null
+var _aim_wind_val_lbl: Label = null
 
 func is_actively_aiming() -> bool:
 	return _was_keyboard_aiming or _was_screen_aiming or is_screen_aiming or (_aim_distance_indicator != null and _aim_distance_indicator.is_indicator_active())
@@ -588,6 +600,11 @@ func _ready() -> void:
 	if has_node("Sky3D"):
 		MobilePerformance.optimize_sky3d($Sky3D)
 	MobilePerformance.optimize_scene(self)
+	if is_driving_range and get_tree() != null and get_tree().root != null and get_tree().root.get_node_or_null("HighFidelityBuilder") != null:
+		if ResourceLoader.exists("res://HighFidelity/Core/high_fidelity_builder.gd"):
+			var hf_script = load("res://HighFidelity/Core/high_fidelity_builder.gd")
+			if hf_script != null:
+				hf_script.remove_high_fidelity(get_tree().root)
 	var range_quality = GlobalSettings.get_graphics_quality() if GlobalSettings != null else "High"
 	MobilePerformance.apply_graphics_quality(self, range_quality)
 	setup_depth_of_field()
@@ -801,16 +818,18 @@ func _ready() -> void:
 	)
 	zoom_vbox.add_child(grid_toggle_btn)
 
-	# Create Aim Distance Badge background Panel
+	# Create Aim Distance Badge background Panel (Obsidian-Glass matching HUD)
 	var badge = Panel.new()
 	badge.name = "AimDistanceBadge"
 	var badge_style = StyleBoxFlat.new()
-	badge_style.bg_color = Color(0.08, 0.08, 0.08, 0.8) # Premium dark translucent
+	badge_style.bg_color = Color(0.039, 0.068, 0.110, 0.90)
 	badge_style.border_width_left = 1
 	badge_style.border_width_top = 1
 	badge_style.border_width_right = 1
 	badge_style.border_width_bottom = 1
-	badge_style.border_color = Color(0.3, 0.3, 0.3, 0.8)
+	badge_style.border_color = Color(0.58, 0.64, 0.72, 0.24)
+	badge_style.shadow_color = Color(0, 0, 0, 0.38)
+	badge_style.shadow_size = 8
 	badge_style.corner_radius_top_left = 12
 	badge_style.corner_radius_top_right = 12
 	badge_style.corner_radius_bottom_left = 12
@@ -825,22 +844,146 @@ func _ready() -> void:
 	badge.offset_bottom = 76
 	canvas.add_child(badge)
 
-	# Create AimDistanceLabel (path remains MapCanvas/AimDistanceLabel!)
+	# Structured Icon + Vertical-Bar Separated Metrics Row inside AimDistanceBadge
+	var make_vsep := func() -> ColorRect:
+		var sep := ColorRect.new()
+		sep.custom_minimum_size = Vector2(1, 14)
+		sep.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		sep.color = Color(0.58, 0.64, 0.72, 0.38)
+		sep.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return sep
+
+	var make_seg_box := func(sep_px: int = 5) -> HBoxContainer:
+		var box := HBoxContainer.new()
+		box.alignment = BoxContainer.ALIGNMENT_CENTER
+		box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		box.add_theme_constant_override("separation", sep_px)
+		box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		return box
+
+	var metrics_row := HBoxContainer.new()
+	metrics_row.name = "AimMetricsRow"
+	metrics_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	metrics_row.add_theme_constant_override("separation", 12)
+	metrics_row.anchor_left = 0.0
+	metrics_row.anchor_right = 1.0
+	metrics_row.offset_left = 14
+	metrics_row.offset_right = -14
+	metrics_row.offset_top = 2
+	metrics_row.offset_bottom = 25
+	metrics_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(metrics_row)
+	_aim_metrics_row = metrics_row
+
+	# 1. Aim Distance
+	var aim_seg: HBoxContainer = make_seg_box.call(5)
+	var aim_icon := _UIIcons.create_icon_rect("target_reticle", 14, ThemeManager.COLOR_ACCENT_CYAN)
+	aim_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	aim_seg.add_child(aim_icon)
+	var aim_kicker := Label.new()
+	aim_kicker.text = "AIM"
+	ThemeManager.apply_ui_font(aim_kicker, 10, "semibold")
+	aim_kicker.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	aim_seg.add_child(aim_kicker)
+	_aim_dist_val_lbl = Label.new()
+	_aim_dist_val_lbl.name = "AimValueLabel"
+	_aim_dist_val_lbl.text = "---"
+	ThemeManager.apply_mono_font(_aim_dist_val_lbl, 13, "bold")
+	_aim_dist_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	aim_seg.add_child(_aim_dist_val_lbl)
+	metrics_row.add_child(aim_seg)
+
+	metrics_row.add_child(make_vsep.call())
+
+	# 2. Elevation
+	var elev_seg: HBoxContainer = make_seg_box.call(5)
+	_aim_elev_icon = _UIIcons.create_icon_rect("elevation_up", 14, Color("#94A3B8"))
+	_aim_elev_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	elev_seg.add_child(_aim_elev_icon)
+	var elev_kicker := Label.new()
+	elev_kicker.text = "ELEV"
+	ThemeManager.apply_ui_font(elev_kicker, 10, "semibold")
+	elev_kicker.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	elev_seg.add_child(elev_kicker)
+	_aim_elev_val_lbl = Label.new()
+	_aim_elev_val_lbl.name = "ElevValueLabel"
+	_aim_elev_val_lbl.text = "0 FT"
+	ThemeManager.apply_mono_font(_aim_elev_val_lbl, 13, "bold")
+	_aim_elev_val_lbl.add_theme_color_override("font_color", Color("#CBD5E1"))
+	elev_seg.add_child(_aim_elev_val_lbl)
+	metrics_row.add_child(elev_seg)
+
+	# 3. Wind (to the right of Elevation, left of Ball Lie; always visible)
+	_aim_wind_sep = make_vsep.call()
+	_aim_wind_sep.visible = true
+	metrics_row.add_child(_aim_wind_sep)
+
+	_aim_wind_box = make_seg_box.call(5)
+	_aim_wind_box.name = "AimWindSegment"
+	_aim_wind_box.visible = true
+	_aim_wind_icon = _UIIcons.create_icon_rect("wind_arrow", 14, ThemeManager.COLOR_TEXT_MUTED)
+	_aim_wind_icon.pivot_offset = Vector2(7, 7)
+	_aim_wind_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	_aim_wind_box.add_child(_aim_wind_icon)
+	var wind_kicker := Label.new()
+	wind_kicker.text = "WIND"
+	ThemeManager.apply_ui_font(wind_kicker, 10, "semibold")
+	wind_kicker.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	_aim_wind_box.add_child(wind_kicker)
+	_aim_wind_val_lbl = Label.new()
+	_aim_wind_val_lbl.name = "AimWindValueLabel"
+	_aim_wind_val_lbl.text = "OFF"
+	ThemeManager.apply_mono_font(_aim_wind_val_lbl, 13, "bold")
+	_aim_wind_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	_aim_wind_box.add_child(_aim_wind_val_lbl)
+	metrics_row.add_child(_aim_wind_box)
+
+	metrics_row.add_child(make_vsep.call())
+
+	# 4. Ball Lie & Shot Percentage
+	var lie_seg: HBoxContainer = make_seg_box.call(5)
+	_aim_lie_icon = _UIIcons.create_icon_rect("golf_ball", 14, Color("#34D399"))
+	_aim_lie_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	lie_seg.add_child(_aim_lie_icon)
+	_aim_lie_name_lbl = Label.new()
+	_aim_lie_name_lbl.name = "LieNameLabel"
+	_aim_lie_name_lbl.text = "FAIRWAY"
+	ThemeManager.apply_ui_font(_aim_lie_name_lbl, 11, "bold")
+	_aim_lie_name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	lie_seg.add_child(_aim_lie_name_lbl)
+	_aim_lie_pct_lbl = Label.new()
+	_aim_lie_pct_lbl.name = "LiePctLabel"
+	_aim_lie_pct_lbl.text = "100%"
+	ThemeManager.apply_mono_font(_aim_lie_pct_lbl, 12, "bold")
+	_aim_lie_pct_lbl.add_theme_color_override("font_color", Color("#34D399"))
+	lie_seg.add_child(_aim_lie_pct_lbl)
+	metrics_row.add_child(lie_seg)
+
+	# Subtle hairline divider separating top metrics row from time-of-day / weather bar
+	var row_div := ColorRect.new()
+	row_div.name = "AimRowDivider"
+	row_div.anchor_left = 0.0
+	row_div.anchor_right = 1.0
+	row_div.offset_left = 14
+	row_div.offset_right = -14
+	row_div.offset_top = 26
+	row_div.offset_bottom = 27
+	row_div.color = Color(0.58, 0.64, 0.72, 0.18)
+	row_div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.add_child(row_div)
+
+	# Create AimDistanceLabel (path remains MapCanvas/AimDistanceLabel! Hidden when AimMetricsRow renders)
 	var aim_lbl = RichTextLabel.new()
 	aim_lbl.name = "AimDistanceLabel"
 	aim_lbl.bbcode_enabled = true
 	aim_lbl.scroll_active = false
 	aim_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	aim_lbl.text = "[center]🎯 Aim: --- | ⛰️ Elevation: 0 Feet | 🟢 Fairway[/center]"
-	aim_lbl.add_theme_font_size_override("normal_font_size", 16)
-	aim_lbl.add_theme_font_size_override("bold_font_size", 20)
-	var bold_var = FontVariation.new()
-	bold_var.base_font = aim_lbl.get_theme_font("font")
-	bold_var.variation_embolden = 1.8
-	aim_lbl.add_theme_font_override("bold_font", bold_var)
-	aim_lbl.add_theme_color_override("default_color", Color(0.96, 0.98, 1.0))
-	aim_lbl.add_theme_constant_override("outline_size", 4)
-	aim_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.85))
+	aim_lbl.text = "[center]AIM ---  •  ELEV 0 FT  •  FAIRWAY[/center]"
+	aim_lbl.add_theme_font_override("normal_font", ThemeManager.get_ui_font("semibold"))
+	aim_lbl.add_theme_font_override("bold_font", ThemeManager.get_ui_font("bold"))
+	aim_lbl.add_theme_font_size_override("normal_font_size", 14)
+	aim_lbl.add_theme_font_size_override("bold_font_size", 15)
+	aim_lbl.add_theme_color_override("default_color", Color("#F8FAFC"))
 	aim_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	aim_lbl.anchor_left = 0.5
 	aim_lbl.anchor_right = 0.5
@@ -848,7 +991,7 @@ func _ready() -> void:
 	aim_lbl.offset_top = 18
 	aim_lbl.offset_right = 260
 	aim_lbl.offset_bottom = 46
-	aim_lbl.visible = true
+	aim_lbl.visible = false
 	canvas.add_child(aim_lbl)
 
 	# Create Weather & Lighting Controller (Moon/Sun slider and Sun/Rain toggle)
@@ -2027,6 +2170,10 @@ func _on_tcp_client_hit_ball(data: Dictionary) -> void:
 	if _is_remote_turn_locked():
 		print("[Range] Remote turn or replay in progress — ignoring hit.")
 		return
+	var is_dynamic_course := not current_hole_location.is_zero_approx()
+	if is_dynamic_course and not practice_mode_active and (_shot_active or (has_node("Player") and $Player.ball != null and $Player.get_ball_state() != PhysicsEnums.BallState.REST)):
+		print("[Range] Shot already active or ball not at rest during course play — ignoring hit.")
+		return
 	var speed: float = float(data.get("BallSpeed", data.get("Speed", 0.0)))
 	var shot_type = str(data.get("ShotType", "")).to_lower()
 	if speed <= 0.1 or shot_type == "practice":
@@ -2224,6 +2371,8 @@ func _process(delta: float) -> void:
 var shot_history: Array[Dictionary] = []
 var _shot_sequence_id: int = 0
 var _shot_transition_active: bool = false
+var _defer_turn_advance_for_quick_replay: bool = false
+var _quick_replay_deferred_turn_ready: bool = false
 var _shot_trace_overlay: Node3D = null
 
 func is_shot_transition_active() -> bool:
@@ -2619,6 +2768,12 @@ func _on_golf_ball_rest(_ball_data) -> void:
 			_shot_transition_active = false
 			return
 		else:
+			if _defer_turn_advance_for_quick_replay:
+				_quick_replay_deferred_turn_ready = true
+				_skip_requested = false
+				_shot_transition_active = false
+				return
+
 			# Wait for the ball reset delay so the player can watch the ball finish rolling
 			if not _skip_requested:
 				var reset_delay = GlobalSettings.range_settings.ball_reset_timer.value
@@ -3019,6 +3174,9 @@ func _on_range_ui_hit_shot(data: Dictionary) -> void:
 	if _is_remote_turn_locked():
 		print("[Range] Remote turn or replay in progress — ignoring range UI shot.")
 		return
+	if _shot_active or (has_node("Player") and $Player.ball != null and $Player.get_ball_state() != PhysicsEnums.BallState.REST):
+		print("[Range] Shot already active or ball not at rest — ignoring range UI shot.")
+		return
 	if has_node("Player"):
 		$Player._on_range_ui_hit_shot(data)
 		
@@ -3325,7 +3483,7 @@ func _on_map_button_pressed() -> void:
 		var ball_at_rest = $Player and $Player.get_ball_state() == PhysicsEnums.BallState.REST
 		aim_line.visible = is_aerial_view or (has_minimap and ball_at_rest)
 	if has_node("MapCanvas/AimDistanceLabel"):
-		$MapCanvas/AimDistanceLabel.visible = true
+		$MapCanvas/AimDistanceLabel.visible = (_aim_metrics_row == null or not is_instance_valid(_aim_metrics_row))
 	if has_node("PinMarker"):
 		$PinMarker.visible = is_aerial_view or has_minimap
 
@@ -5011,7 +5169,7 @@ func _spawn_driving_range_elements() -> void:
 	_spawn_mountain_backdrop()
 	if has_node("DrivingRangeTrees"):
 		var q = GlobalSettings.get_graphics_quality() if GlobalSettings != null else "High"
-		MobilePerformance.apply_graphics_quality($DrivingRangeTrees, q)
+		MobilePerformance.apply_graphics_quality(self, q)
 
 
 
@@ -7027,37 +7185,46 @@ func _update_aim_distance_label_text() -> void:
 			is_imperial = (gs.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL)
 
 	var base_text := ""
+	var aim_val_short := ""
 	if on_green:
 		var dist_ft = int(round(dist_m * 3.28084)) if has_valid_dist else int(round(current_aim_distance_yards * 3.0))
-		base_text = "🎯 Aim %d Feet" % dist_ft
+		aim_val_short = "%d FT" % dist_ft
 	else:
 		if is_imperial:
 			var dist_yds = int(round(dist_m * 1.09361)) if has_valid_dist else int(round(current_aim_distance_yards))
-			base_text = "🎯 Aim %d Yards" % dist_yds
+			aim_val_short = "%d YDS" % dist_yds
 		else:
 			var dist_meters = int(round(dist_m)) if has_valid_dist else int(round(current_aim_distance_yards * 0.9144))
-			base_text = "🎯 Aim %d Meters" % dist_meters
+			aim_val_short = "%d M" % dist_meters
+	base_text = "AIM %s" % aim_val_short
 	
 	var elev_diff_m = current_aim_elevation_diff_m
 	
 	var elev_text := ""
+	var elev_val_short := ""
+	var elev_sign := 0
 	if is_imperial:
 		var elev_ft = elev_diff_m * 3.28084
 		var elev_int = int(round(elev_ft))
 		if elev_int == 0:
-			elev_text = "⛰️ Elevation 0 Feet"
+			elev_val_short = "0 FT"
 		elif elev_int > 0:
-			elev_text = "⛰️ Elevation ▲ %d Feet" % elev_int
+			elev_val_short = "+%d FT" % elev_int
+			elev_sign = 1
 		else:
-			elev_text = "⛰️ Elevation ▼ %d Feet" % abs(elev_int)
+			elev_val_short = "-%d FT" % abs(elev_int)
+			elev_sign = -1
 	else:
 		var elev_m_rounded = snappedf(elev_diff_m, 0.1)
 		if abs(elev_m_rounded) < 0.05:
-			elev_text = "⛰️ Elevation 0.0 Meters"
+			elev_val_short = "0.0 M"
 		elif elev_m_rounded > 0.0:
-			elev_text = "⛰️ Elevation ▲ %.1f Meters" % elev_m_rounded
+			elev_val_short = "+%.1f M" % elev_m_rounded
+			elev_sign = 1
 		else:
-			elev_text = "⛰️ Elevation ▼ %.1f Meters" % abs(elev_m_rounded)
+			elev_val_short = "-%.1f M" % abs(elev_m_rounded)
+			elev_sign = -1
+	elev_text = "ELEV %s" % elev_val_short
 
 	# Get the active player's reduction/lie or single player's
 	var reduction = 0.0
@@ -7073,36 +7240,32 @@ func _update_aim_distance_label_text() -> void:
 			reduction = $Player.current_shot_reduction
 			lie_type = $Player.current_lie_type
 			
-	var emoji := "🟢"
-	var name_str := "Fairway"
+	var name_str := "FAIRWAY"
 	match lie_type:
 		"green":
-			emoji = "⛳"
-			name_str = "Green"
+			name_str = "GREEN"
 		"fringe":
-			emoji = "🌱"
-			name_str = "Fringe"
+			name_str = "FRINGE"
 		"fairway":
-			emoji = "🟢"
-			name_str = "Fairway"
+			name_str = "FAIRWAY"
 		"teebox":
-			emoji = "🏌️"
-			name_str = "Tee Box"
+			name_str = "TEE BOX"
 		"rough":
-			emoji = "🌿"
-			name_str = "Rough"
+			name_str = "ROUGH"
 		"sand":
-			emoji = "🏖️"
-			name_str = "Sand"
+			name_str = "BUNKER"
 			
 	var lie_text := ""
 	if reduction > 0.0:
-		lie_text = "%s %s (-%d%%)" % [emoji, name_str, int(reduction * 100.0)]
+		lie_text = "%s (-%d%%)" % [name_str, int(reduction * 100.0)]
 	else:
-		lie_text = "%s %s (0%%)" % [emoji, name_str]
+		lie_text = "%s (100%%)" % name_str
 
 	var wind_text := ""
 	var plain_wind_text := ""
+	var wind_short := ""
+	var wind_angle_rad := 0.0
+	var wind_spd_mph := 0.0
 	var is_wind := false
 	var gs = null
 	if is_inside_tree() and get_tree().root.has_node("GlobalSettings"):
@@ -7122,36 +7285,94 @@ func _update_aim_distance_label_text() -> void:
 			fallback_fwd = $Player.ball.get_target_dir()
 		var wind_info: Dictionary = gs.get_relative_wind_arrow_and_angle(ball_pos, aim_target_pos, fallback_fwd)
 		var arrow_symbol: String = wind_info.get("arrow", "↑")
-		var spd_val: int = int(round(wind_info.get("speed_mph", 0.0)))
+		wind_spd_mph = float(wind_info.get("speed_mph", 0.0))
+		wind_angle_rad = float(wind_info.get("angle_rad", 0.0))
+		var spd_val: int = int(round(wind_spd_mph))
+		wind_short = "%s %d MPH" % [arrow_symbol, spd_val]
 		
 		if label is RichTextLabel or label.get("bbcode_enabled") == true:
-			wind_text = "💨 [b][outline_size=2][outline_color=#f5faff]%s[/outline_color][/outline_size][/b] Wind %d MPH" % [arrow_symbol, spd_val]
+			wind_text = "WIND [b]%s[/b]" % wind_short
 		else:
-			wind_text = "💨 %s Wind %d MPH" % [arrow_symbol, spd_val]
-		plain_wind_text = "💨 %s Wind %d MPH" % [arrow_symbol, spd_val]
+			wind_text = "WIND %s" % wind_short
+		plain_wind_text = "WIND %s" % wind_short
 
 	var plain_full_text := ""
 	if is_wind and not wind_text.is_empty():
-		label.text = "[center]%s | %s | %s | %s[/center]" % [base_text, elev_text, lie_text, wind_text] if (label is RichTextLabel or label.get("bbcode_enabled") == true) else "%s | %s | %s | %s" % [base_text, elev_text, lie_text, wind_text]
-		plain_full_text = "%s | %s | %s | %s" % [base_text, elev_text, lie_text, plain_wind_text]
+		label.text = "[center]%s  •  %s  •  %s  •  %s[/center]" % [base_text, elev_text, wind_text, lie_text] if (label is RichTextLabel or label.get("bbcode_enabled") == true) else "%s  •  %s  •  %s  •  %s" % [base_text, elev_text, wind_text, lie_text]
+		plain_full_text = "%s  •  %s  •  %s  •  %s" % [base_text, elev_text, plain_wind_text, lie_text]
 	else:
-		label.text = "[center]%s | %s | %s[/center]" % [base_text, elev_text, lie_text] if (label is RichTextLabel or label.get("bbcode_enabled") == true) else "%s | %s | %s" % [base_text, elev_text, lie_text]
-		plain_full_text = "%s | %s | %s" % [base_text, elev_text, lie_text]
+		label.text = "[center]%s  •  %s  •  %s[/center]" % [base_text, elev_text, lie_text] if (label is RichTextLabel or label.get("bbcode_enabled") == true) else "%s  •  %s  •  %s" % [base_text, elev_text, lie_text]
+		plain_full_text = "%s  •  %s  •  %s" % [base_text, elev_text, lie_text]
 
-	var font: Font = label.get_theme_font("font")
-	var font_sz: int = label.get_theme_font_size("normal_font_size") if label is RichTextLabel else label.get_theme_font_size("font_size")
-	if font_sz <= 0:
-		font_sz = 18
-	var text_w: float = 0.0
-	if font != null:
-		text_w = font.get_string_size(plain_full_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz).x
-	if text_w <= 0.0:
-		text_w = label.get_minimum_size().x
-	if text_w <= 0.0:
-		text_w = plain_full_text.length() * 9.5
+	var half_w: float = 260.0
+	if _aim_metrics_row != null and is_instance_valid(_aim_metrics_row):
+		label.visible = false
+		if _aim_dist_val_lbl != null:
+			_aim_dist_val_lbl.text = aim_val_short
+		if _aim_elev_val_lbl != null:
+			_aim_elev_val_lbl.text = elev_val_short
+		if _aim_elev_icon != null and _aim_elev_val_lbl != null:
+			if elev_sign > 0:
+				_aim_elev_icon.texture = _UIIcons.get_icon("elevation_up", 24)
+				_aim_elev_icon.modulate = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
+				_aim_elev_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+			elif elev_sign < 0:
+				_aim_elev_icon.texture = _UIIcons.get_icon("elevation_down", 24)
+				_aim_elev_icon.modulate = Color("#38BDF8")
+				_aim_elev_val_lbl.add_theme_color_override("font_color", Color("#38BDF8"))
+			else:
+				_aim_elev_icon.texture = _UIIcons.get_icon("elevation_up", 24)
+				_aim_elev_icon.modulate = Color("#94A3B8")
+				_aim_elev_val_lbl.add_theme_color_override("font_color", Color("#CBD5E1"))
+		if _aim_wind_sep != null and _aim_wind_box != null and _aim_wind_val_lbl != null:
+			_aim_wind_sep.visible = true
+			_aim_wind_box.visible = true
+			if is_wind and not wind_short.is_empty():
+				if wind_spd_mph < 0.8:
+					_aim_wind_val_lbl.text = "CALM"
+					_aim_wind_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+					if _aim_wind_icon != null:
+						_aim_wind_icon.modulate = ThemeManager.COLOR_TEXT_SECONDARY
+						_aim_wind_icon.rotation = wind_angle_rad
+				else:
+					_aim_wind_val_lbl.text = wind_short
+					_aim_wind_val_lbl.add_theme_color_override("font_color", Color("#E0F2FE"))
+					if _aim_wind_icon != null:
+						_aim_wind_icon.modulate = ThemeManager.COLOR_ACCENT_CYAN
+						_aim_wind_icon.rotation = wind_angle_rad
+			else:
+				_aim_wind_val_lbl.text = "OFF"
+				_aim_wind_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+				if _aim_wind_icon != null:
+					_aim_wind_icon.modulate = ThemeManager.COLOR_TEXT_MUTED
+					_aim_wind_icon.rotation = 0.0
+		if _aim_lie_icon != null and _aim_lie_name_lbl != null and _aim_lie_pct_lbl != null:
+			_aim_lie_icon.texture = _UIIcons.get_icon("flag_pin" if lie_type == "green" else "golf_ball", 24)
+			_aim_lie_name_lbl.text = name_str
+			var lie_color := Color("#34D399")
+			if reduction > 0.0:
+				_aim_lie_pct_lbl.text = "-%d%%" % int(reduction * 100.0)
+				lie_color = Color("#FB923C") if lie_type == "sand" else Color("#FBBF24")
+			else:
+				_aim_lie_pct_lbl.text = "100%"
+			_aim_lie_icon.modulate = lie_color
+			_aim_lie_pct_lbl.add_theme_color_override("font_color", lie_color)
+		var row_w: float = _aim_metrics_row.get_combined_minimum_size().x
+		half_w = maxf(260.0, ceil((row_w / 2.0) + 22.0))
+	else:
+		var font: Font = label.get_theme_font("font")
+		var font_sz: int = label.get_theme_font_size("normal_font_size") if label is RichTextLabel else label.get_theme_font_size("font_size")
+		if font_sz <= 0:
+			font_sz = 18
+		var text_w: float = 0.0
+		if font != null:
+			text_w = font.get_string_size(plain_full_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz).x
+		if text_w <= 0.0:
+			text_w = label.get_minimum_size().x
+		if text_w <= 0.0:
+			text_w = plain_full_text.length() * 9.5
+		half_w = maxf(ceil((text_w / 2.0) + 18.0), 240.0)
 
-	var half_w: float = ceil((text_w / 2.0) + 18.0)
-	half_w = maxf(half_w, 240.0)
 	label.offset_left = -half_w
 	label.offset_right = half_w
 	if has_node("MapCanvas/AimDistanceBadge"):

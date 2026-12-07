@@ -69,6 +69,22 @@ func skip_to_end() -> void:
 	_finish_replay()
 
 
+func cancel() -> void:
+	if not _is_replaying:
+		return
+	_is_replaying = false
+	if is_instance_valid(_current_ball):
+		if "is_replaying_remote_shot" in _current_ball:
+			_current_ball.is_replaying_remote_shot = false
+		if "state" in _current_ball:
+			_current_ball.state = PhysicsEnums.BallState.REST
+	_current_ball = null
+	_current_tracer = null
+	_current_shot_event = {}
+	_current_profile = {}
+	_elapsed_s = 0.0
+
+
 func _process(delta: float) -> void:
 	if not _is_replaying:
 		return

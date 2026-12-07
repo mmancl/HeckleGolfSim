@@ -1,4 +1,4 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://UI/BatteryWarningModal/battery_warning_modal.gd" id="1_modal"]
 
@@ -13,7 +13,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.06, 0.09, 0.85)
+color = Color(0.02, 0.032, 0.055, 0.82)
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 anchors_preset = 15
@@ -24,60 +24,75 @@ grow_vertical = 2
 
 [node name="ModalPanel" type="PanelContainer" parent="CenterContainer"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(480, 240)
+custom_minimum_size = Vector2(440, 0)
 layout_mode = 2
+clip_contents = true
 
-[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel"]
+[node name="OuterVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel"]
+layout_mode = 2
+theme_override_constants/separation = 0
+
+[node name="TopAccentBar" type="ColorRect" parent="CenterContainer/ModalPanel/OuterVBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+color = Color(0.961, 0.62, 0.043, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel/OuterVBox"]
 layout_mode = 2
 theme_override_constants/margin_left = 28
-theme_override_constants/margin_top = 24
+theme_override_constants/margin_top = 22
 theme_override_constants/margin_right = 28
-theme_override_constants/margin_bottom = 24
+theme_override_constants/margin_bottom = 22
 
-[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer"]
 layout_mode = 2
-theme_override_constants/separation = 18
+theme_override_constants/separation = 16
 
-[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 12
 alignment = 1
 
-[node name="IconLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="IconSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(36, 36)
+layout_mode = 2
+
+[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 28
-text = "⚠️"
+theme_override_font_sizes/font_size = 24
+text = "BATTERY WARNING"
 horizontal_alignment = 1
 vertical_alignment = 1
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="PercentPillSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "Battery Warning"
-horizontal_alignment = 1
-vertical_alignment = 1
 
-[node name="HSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
-layout_mode = 2
-
-[node name="MessageLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="PercentValueLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 unique_name_in_owner = true
 layout_mode = 2
-theme_override_font_sizes/font_size = 18
-text = "Warning: Launch monitor battery has 25% left.
-Please prepare to recharge your device soon."
+theme_override_font_sizes/font_size = 32
+text = "25%"
 horizontal_alignment = 1
-autowrap_mode = 2
 
-[node name="ButtonContainer" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="MessageLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+text = "Launch monitor battery is running low. Please prepare to recharge your device soon."
+horizontal_alignment = 1
+autowrap_mode = 3
+
+[node name="ButtonContainer" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 alignment = 1
 
-[node name="ConfirmButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ButtonContainer"]
+[node name="ConfirmButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ButtonContainer"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(160, 48)
+custom_minimum_size = Vector2(180, 48)
 layout_mode = 2
 focus_mode = 2
-text = "Confirm"
+text = "Dismiss"

@@ -1,123 +1,402 @@
 class_name ThemeManager
 extends Node
 
-# --- Heckle Golf Simulator Design System Tokens ---
+# --- Heckle Golf Simulator Design System Tokens (v2: Modern Sports Broadcast & Pro Sim) ---
 
-# Palette Colors
-const COLOR_BG_OVERLAY = Color(0.05, 0.08, 0.11, 0.88)
-const COLOR_GLASS_PANEL = Color(0.07, 0.11, 0.16, 0.85)
-const COLOR_GLASS_BORDER = Color(0.24, 0.44, 0.65, 0.4)
+# Foundation v2 Surfaces & Accents
+const COLOR_BG_OBSIDIAN = Color("#070C12")
+const COLOR_BG_SLATE = Color("#0D1520")
+const COLOR_SURFACE_CARD = Color("#131F2EEB")
+const COLOR_SURFACE_CARD_HOVER = Color("#1A2B40F5")
+const COLOR_SURFACE_RECESSED = Color("#0A1019F0")
+const COLOR_SURFACE_GLASS = Color("#0F1A28E8")
 
-const COLOR_PRIMARY_NORMAL = Color(0.14, 0.52, 0.28)
-const COLOR_PRIMARY_HOVER = Color(0.18, 0.65, 0.35)
-const COLOR_PRIMARY_PRESSED = Color(0.10, 0.42, 0.22)
+const COLOR_BORDER_SUBTLE = Color("#94A3B847")
+const COLOR_BORDER_STRONG = Color("#94A3B870")
+const COLOR_BORDER_FOCUS = Color("#38BDF8")
+const COLOR_BORDER_GOLD_FOCUS = Color("#F59E0B")
 
-const COLOR_SECONDARY_NORMAL = Color(0.18, 0.34, 0.50)
-const COLOR_SECONDARY_HOVER = Color(0.24, 0.44, 0.65)
-const COLOR_SECONDARY_PRESSED = Color(0.14, 0.26, 0.38)
+const COLOR_ACCENT_EMERALD = Color("#10B981")
+const COLOR_ACCENT_EMERALD_HOVER = Color("#34D399")
+const COLOR_ACCENT_EMERALD_DARK = Color("#059669")
+const COLOR_ACCENT_GOLD = Color("#F59E0B")
+const COLOR_ACCENT_GOLD_BRIGHT = Color("#FBBF24")
+const COLOR_ACCENT_CYAN = Color("#38BDF8")
+const COLOR_ACCENT_CYAN_BRIGHT = Color("#7DD3FC")
+const COLOR_ACCENT_CRIMSON = Color("#EF4444")
 
-const COLOR_NAV_NORMAL = Color(0.13, 0.17, 0.23, 0.85)
-const COLOR_NAV_HOVER = Color(0.20, 0.27, 0.36, 0.95)
-const COLOR_NAV_PRESSED = Color(0.09, 0.12, 0.16, 0.95)
+const COLOR_TEXT_PRIMARY = Color("#F8FAFC")
+const COLOR_TEXT_SECONDARY = Color("#CBD5E1")
 
-const COLOR_DANGER_NORMAL = Color(0.65, 0.20, 0.20)
-const COLOR_DANGER_HOVER = Color(0.80, 0.26, 0.26)
-const COLOR_DANGER_PRESSED = Color(0.50, 0.15, 0.15)
+# Typography Scale
+const FONT_SIZE_HERO = 42
+const FONT_SIZE_H1 = 30
+const FONT_SIZE_H2 = 22
+const FONT_SIZE_H3 = 17
+const FONT_SIZE_BODY = 15
+const FONT_SIZE_CAPTION = 13
+const FONT_SIZE_TELEMETRY_LG = 28
+const FONT_SIZE_TELEMETRY_MD = 18
+const FONT_SIZE_TELEMETRY_SM = 13
 
-const COLOR_INPUT_BG = Color(0.08, 0.12, 0.17, 0.90)
-const COLOR_INPUT_BORDER = Color(0.24, 0.44, 0.65, 0.5)
+# Backward-Compatible Palette Tokens (UH10)
+const COLOR_BG_OVERLAY = Color(0.027, 0.047, 0.071, 0.90)
+const COLOR_GLASS_PANEL = Color(0.055, 0.088, 0.135, 0.90)
+const COLOR_GLASS_BORDER = Color(0.58, 0.64, 0.72, 0.22)
 
-const COLOR_TEXT_WHITE = Color(0.96, 0.98, 1.0)
+const COLOR_PRIMARY_NORMAL = Color(0.02, 0.59, 0.41)
+const COLOR_PRIMARY_HOVER = Color(0.06, 0.73, 0.51)
+const COLOR_PRIMARY_PRESSED = Color(0.02, 0.47, 0.34)
+
+const COLOR_SECONDARY_NORMAL = Color(0.11, 0.21, 0.34, 0.92)
+const COLOR_SECONDARY_HOVER = Color(0.16, 0.30, 0.48, 0.96)
+const COLOR_SECONDARY_PRESSED = Color(0.08, 0.15, 0.24, 0.96)
+
+const COLOR_NAV_NORMAL = Color(0.08, 0.13, 0.19, 0.88)
+const COLOR_NAV_HOVER = Color(0.13, 0.20, 0.30, 0.96)
+const COLOR_NAV_PRESSED = Color(0.05, 0.08, 0.12, 0.96)
+
+const COLOR_DANGER_NORMAL = Color(0.75, 0.18, 0.20)
+const COLOR_DANGER_HOVER = Color(0.90, 0.24, 0.26)
+const COLOR_DANGER_PRESSED = Color(0.58, 0.12, 0.14)
+
+const COLOR_INPUT_BG = Color(0.04, 0.063, 0.098, 0.95)
+const COLOR_INPUT_BORDER = Color(0.58, 0.64, 0.72, 0.28)
+
+const COLOR_TEXT_WHITE = COLOR_TEXT_PRIMARY
 const COLOR_TEXT_MUTED = Color(0.70, 0.76, 0.84)
-const COLOR_TEXT_DIM = Color(0.50, 0.56, 0.64)
+const COLOR_TEXT_DIM = Color(0.42, 0.49, 0.58)
 
 # High-contrast, mobile-readable semantic text tokens
-const COLOR_TEXT_GOLD = Color(1.0, 0.85, 0.38)       # Warm rich gold for scorecard totals, winner highlights
-const COLOR_TEXT_WARNING = Color(1.0, 0.82, 0.32)    # High-contrast warm amber for warnings / alerts
-const COLOR_TEXT_DANGER = Color(1.0, 0.42, 0.42)     # High-luminance coral red (clearly readable on dark backgrounds)
-const COLOR_TEXT_SUCCESS = Color(0.35, 0.95, 0.55)   # Vibrant mint green for under-par and ready states
-const COLOR_TEXT_ACCENT = Color(0.35, 0.82, 1.0)     # Crisp vivid cyan for section titles and headers
+const COLOR_TEXT_GOLD = Color("#FBBF24")
+const COLOR_TEXT_WARNING = Color("#FBBF24")
+const COLOR_TEXT_DANGER = Color("#F87171")
+const COLOR_TEXT_SUCCESS = Color("#34D399")
+const COLOR_TEXT_ACCENT = Color("#38BDF8")
 const COLOR_SUCCESS = COLOR_TEXT_SUCCESS
+
+# --- Font Cache & Loaders ---
+static var _font_cache: Dictionary = {}
+static var _scrim_cache: Dictionary = {}
+
+
+static func _load_font_file(path: String, variation_weight: int = 0) -> Font:
+	var cache_key := "%s:%d" % [path, variation_weight]
+	if _font_cache.has(cache_key):
+		return _font_cache[cache_key]
+
+	var base_font: Font = null
+	if FileAccess.file_exists(path):
+		var bytes := FileAccess.get_file_as_bytes(path)
+		if not bytes.is_empty():
+			var ff := FontFile.new()
+			ff.data = bytes
+			ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+			ff.hinting = TextServer.HINTING_LIGHT
+			ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
+			ff.generate_mipmaps = false
+			base_font = ff
+	if base_font == null and ResourceLoader.exists(path):
+		var loaded = ResourceLoader.load(path)
+		if loaded is Font:
+			base_font = loaded
+	if base_font == null:
+		base_font = ThemeDB.fallback_font
+
+	if variation_weight > 0 and base_font != null and base_font != ThemeDB.fallback_font:
+		var fv := FontVariation.new()
+		fv.base_font = base_font
+		fv.variation_opentype = { "wght": variation_weight }
+		_font_cache[cache_key] = fv
+		return fv
+
+	_font_cache[cache_key] = base_font
+	return base_font
+
+
+static func get_display_font(weight: String = "bold") -> Font:
+	match weight:
+		"semibold":
+			return _load_font_file("res://assets/fonts/BarlowCondensed-SemiBold.ttf")
+		"extrabold":
+			return _load_font_file("res://assets/fonts/BarlowCondensed-ExtraBold.ttf")
+		_:
+			return _load_font_file("res://assets/fonts/BarlowCondensed-Bold.ttf")
+
+
+static func get_ui_font(weight: String = "regular") -> Font:
+	match weight:
+		"medium":
+			return _load_font_file("res://assets/fonts/PlusJakartaSans-Medium.ttf", 550)
+		"semibold":
+			return _load_font_file("res://assets/fonts/PlusJakartaSans-SemiBold.ttf", 650)
+		"bold":
+			return _load_font_file("res://assets/fonts/PlusJakartaSans-Bold.ttf", 750)
+		_:
+			return _load_font_file("res://assets/fonts/PlusJakartaSans-Regular.ttf", 500)
+
+
+static func get_mono_font(weight: String = "bold") -> Font:
+	match weight:
+		"medium":
+			return _load_font_file("res://assets/fonts/JetBrainsMono-Medium.ttf", 500)
+		_:
+			return _load_font_file("res://assets/fonts/JetBrainsMono-Bold.ttf", 700)
+
+
+static func apply_display_font(ctrl: Control, size: int = FONT_SIZE_H1, weight: String = "bold") -> void:
+	if ctrl == null:
+		return
+	ctrl.add_theme_font_override("font", get_display_font(weight))
+	ctrl.add_theme_font_size_override("font_size", size)
+
+
+static func apply_ui_font(ctrl: Control, size: int = FONT_SIZE_BODY, weight: String = "regular") -> void:
+	if ctrl == null:
+		return
+	ctrl.add_theme_font_override("font", get_ui_font(weight))
+	ctrl.add_theme_font_size_override("font_size", size)
+
+
+static func apply_mono_font(ctrl: Control, size: int = FONT_SIZE_TELEMETRY_MD, weight: String = "bold") -> void:
+	if ctrl == null:
+		return
+	ctrl.add_theme_font_override("font", get_mono_font(weight))
+	ctrl.add_theme_font_size_override("font_size", size)
+
+
+static var _global_ui_theme: Theme = null
+
+static func get_global_ui_theme() -> Theme:
+	if _global_ui_theme != null:
+		return _global_ui_theme
+	var th := Theme.new()
+	th.default_font = get_ui_font("medium")
+	th.default_font_size = FONT_SIZE_BODY
+	th.set_font("font", "Label", get_ui_font("medium"))
+	th.set_font("font", "Button", get_ui_font("semibold"))
+	th.set_font("font", "CheckButton", get_ui_font("medium"))
+	th.set_font("font", "CheckBox", get_ui_font("medium"))
+	th.set_font("font", "OptionButton", get_ui_font("semibold"))
+	th.set_font("font", "LineEdit", get_ui_font("medium"))
+	th.set_font("font", "RichTextLabel", get_ui_font("medium"))
+	_global_ui_theme = th
+	return th
+
+
+static func apply_global_ui_theme(root_ctrl: Control) -> void:
+	if root_ctrl == null:
+		return
+	root_ctrl.theme = get_global_ui_theme()
+	_apply_font_tree_recursive(root_ctrl)
+
+
+static func _apply_font_tree_recursive(node: Node) -> void:
+	if node is Control:
+		var ctrl := node as Control
+		if node is SpinBox:
+			var le := (node as SpinBox).get_line_edit()
+			if le != null and not le.has_theme_font_override("font"):
+				le.add_theme_font_override("font", get_mono_font("bold"))
+		elif not ctrl.has_theme_font_override("font"):
+			if node is Label or node is CheckButton or node is CheckBox:
+				ctrl.add_theme_font_override("font", get_ui_font("medium"))
+			elif node is OptionButton or node is Button:
+				ctrl.add_theme_font_override("font", get_ui_font("semibold"))
+			elif node is LineEdit:
+				ctrl.add_theme_font_override("font", get_ui_font("medium"))
+	for child in node.get_children():
+		_apply_font_tree_recursive(child)
 
 # --- Helper Methods for Button Styling ---
 
 static func apply_primary_button_style(btn: Button, corner_radius: int = 8) -> void:
+	var n := _create_stylebox(COLOR_PRIMARY_NORMAL, Color(COLOR_ACCENT_EMERALD_HOVER.r, COLOR_ACCENT_EMERALD_HOVER.g, COLOR_ACCENT_EMERALD_HOVER.b, 0.55), corner_radius, 1, 18, 12, 18, 12)
+	n.shadow_color = Color(0.06, 0.72, 0.50, 0.22)
+	n.shadow_size = 8
 	_apply_button_styles(
 		btn,
-		_create_stylebox(COLOR_PRIMARY_NORMAL, COLOR_PRIMARY_NORMAL.lightened(0.2), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_PRIMARY_HOVER, Color(1, 1, 1, 0.3), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_PRIMARY_PRESSED, Color(1, 1, 1, 0.2), corner_radius, 1, 18, 12, 18, 12),
+		n,
+		_create_stylebox(COLOR_PRIMARY_HOVER, Color(1, 1, 1, 0.40), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_PRIMARY_PRESSED, Color(1, 1, 1, 0.20), corner_radius, 1, 18, 12, 18, 12),
 		COLOR_TEXT_WHITE
 	)
+	if btn != null:
+		btn.add_theme_font_override("font", get_ui_font("bold"))
 
 static func apply_secondary_button_style(btn: Button, corner_radius: int = 8) -> void:
 	_apply_button_styles(
 		btn,
-		_create_stylebox(COLOR_SECONDARY_NORMAL, COLOR_SECONDARY_NORMAL.lightened(0.2), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_SECONDARY_HOVER, Color(1, 1, 1, 0.3), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_SECONDARY_NORMAL, Color(0.58, 0.64, 0.72, 0.28), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_SECONDARY_HOVER, Color(COLOR_ACCENT_CYAN.r, COLOR_ACCENT_CYAN.g, COLOR_ACCENT_CYAN.b, 0.55), corner_radius, 1, 18, 12, 18, 12),
 		_create_stylebox(COLOR_SECONDARY_PRESSED, Color(1, 1, 1, 0.2), corner_radius, 1, 18, 12, 18, 12),
 		COLOR_TEXT_WHITE
 	)
+	if btn != null:
+		btn.add_theme_font_override("font", get_ui_font("semibold"))
 
 static func apply_nav_button_style(btn: Button, corner_radius: int = 8) -> void:
 	_apply_button_styles(
 		btn,
-		_create_stylebox(COLOR_NAV_NORMAL, Color(1, 1, 1, 0.15), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_NAV_HOVER, Color(1, 1, 1, 0.30), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_NAV_PRESSED, Color(1, 1, 1, 0.10), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_NAV_NORMAL, COLOR_BORDER_SUBTLE, corner_radius, 1, 16, 10, 16, 10),
+		_create_stylebox(COLOR_NAV_HOVER, COLOR_BORDER_STRONG, corner_radius, 1, 16, 10, 16, 10),
+		_create_stylebox(COLOR_NAV_PRESSED, Color(1, 1, 1, 0.12), corner_radius, 1, 16, 10, 16, 10),
 		COLOR_TEXT_WHITE
 	)
+	if btn != null:
+		btn.add_theme_font_override("font", get_ui_font("semibold"))
 
 static func apply_tab_button_style(btn: Button, is_active: bool, corner_radius: int = 8) -> void:
 	if btn == null:
 		return
 	btn.disabled = false
+	btn.add_theme_font_override("font", get_ui_font("semibold"))
 	if is_active:
-		var normal_box = _create_stylebox(Color(0.18, 0.34, 0.50, 0.95), Color(0.35, 0.82, 1.0, 0.95), corner_radius, 2, 18, 10, 18, 10)
-		var hover_box = _create_stylebox(Color(0.22, 0.40, 0.58, 0.95), Color(0.45, 0.90, 1.0, 1.0), corner_radius, 2, 18, 10, 18, 10)
-		var pressed_box = _create_stylebox(Color(0.14, 0.28, 0.42, 0.95), Color(0.35, 0.82, 1.0, 0.95), corner_radius, 2, 18, 10, 18, 10)
+		var normal_box = _create_stylebox(Color(0.09, 0.22, 0.34, 0.96), Color(COLOR_ACCENT_CYAN.r, COLOR_ACCENT_CYAN.g, COLOR_ACCENT_CYAN.b, 0.90), corner_radius, 2, 18, 10, 18, 10)
+		var hover_box = _create_stylebox(Color(0.13, 0.28, 0.42, 0.98), COLOR_ACCENT_CYAN_BRIGHT, corner_radius, 2, 18, 10, 18, 10)
+		var pressed_box = _create_stylebox(Color(0.07, 0.18, 0.28, 0.98), COLOR_ACCENT_CYAN, corner_radius, 2, 18, 10, 18, 10)
 		_apply_button_styles(btn, normal_box, hover_box, pressed_box, COLOR_TEXT_GOLD)
 		btn.add_theme_color_override("font_hover_color", COLOR_TEXT_GOLD)
 		btn.add_theme_color_override("font_focus_color", COLOR_TEXT_GOLD)
 	else:
-		var normal_box = _create_stylebox(Color(0.08, 0.12, 0.18, 0.70), Color(0.24, 0.44, 0.65, 0.30), corner_radius, 1, 18, 10, 18, 10)
-		var hover_box = _create_stylebox(Color(0.15, 0.22, 0.32, 0.85), Color(0.35, 0.65, 0.95, 0.60), corner_radius, 1, 18, 10, 18, 10)
-		var pressed_box = _create_stylebox(Color(0.06, 0.09, 0.14, 0.85), Color(0.24, 0.44, 0.65, 0.30), corner_radius, 1, 18, 10, 18, 10)
+		var normal_box = _create_stylebox(Color(0.055, 0.086, 0.133, 0.80), COLOR_BORDER_SUBTLE, corner_radius, 1, 18, 10, 18, 10)
+		var hover_box = _create_stylebox(Color(0.10, 0.16, 0.25, 0.92), COLOR_BORDER_STRONG, corner_radius, 1, 18, 10, 18, 10)
+		var pressed_box = _create_stylebox(Color(0.04, 0.06, 0.10, 0.92), COLOR_BORDER_SUBTLE, corner_radius, 1, 18, 10, 18, 10)
 		_apply_button_styles(btn, normal_box, hover_box, pressed_box, COLOR_TEXT_MUTED)
+		btn.add_theme_color_override("font_hover_color", COLOR_TEXT_WHITE)
+		btn.add_theme_color_override("font_focus_color", COLOR_TEXT_WHITE)
+
+
+static func apply_pill_tab_style(btn: Button, is_active: bool, active_accent: Color = COLOR_ACCENT_EMERALD) -> void:
+	if btn == null:
+		return
+	btn.disabled = false
+	btn.add_theme_font_override("font", get_ui_font("bold" if is_active else "semibold"))
+	if is_active:
+		var use_dark_text := active_accent.get_luminance() > 0.45
+		var txt_col := Color("#070C12") if use_dark_text else COLOR_TEXT_WHITE
+		var n := _create_stylebox(active_accent, active_accent.lightened(0.25), 999, 1, 18, 8, 18, 8)
+		var h := _create_stylebox(active_accent.lightened(0.1), Color(1, 1, 1, 0.45), 999, 1, 18, 8, 18, 8)
+		var p := _create_stylebox(active_accent.darkened(0.1), active_accent, 999, 1, 18, 8, 18, 8)
+		_apply_button_styles(btn, n, h, p, txt_col)
+		btn.add_theme_color_override("font_hover_color", txt_col)
+		btn.add_theme_color_override("font_focus_color", txt_col)
+	else:
+		var n := _create_stylebox(Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.0), 999, 0, 18, 8, 18, 8)
+		var h := _create_stylebox(Color(0.12, 0.18, 0.27, 0.70), COLOR_BORDER_SUBTLE, 999, 1, 18, 8, 18, 8)
+		var p := _create_stylebox(Color(0.08, 0.12, 0.18, 0.85), COLOR_BORDER_SUBTLE, 999, 1, 18, 8, 18, 8)
+		_apply_button_styles(btn, n, h, p, COLOR_TEXT_MUTED)
 		btn.add_theme_color_override("font_hover_color", COLOR_TEXT_WHITE)
 		btn.add_theme_color_override("font_focus_color", COLOR_TEXT_WHITE)
 
 static func apply_icon_button_style(btn: Button, corner_radius: int = 8, padding: int = 12) -> void:
 	_apply_button_styles(
 		btn,
-		_create_stylebox(COLOR_NAV_NORMAL, Color(1, 1, 1, 0.15), corner_radius, 1, padding, padding, padding, padding),
-		_create_stylebox(COLOR_NAV_HOVER, Color(1, 1, 1, 0.30), corner_radius, 1, padding, padding, padding, padding),
-		_create_stylebox(COLOR_NAV_PRESSED, Color(1, 1, 1, 0.10), corner_radius, 1, padding, padding, padding, padding),
+		_create_stylebox(COLOR_NAV_NORMAL, COLOR_BORDER_SUBTLE, corner_radius, 1, padding, padding, padding, padding),
+		_create_stylebox(COLOR_NAV_HOVER, COLOR_BORDER_STRONG, corner_radius, 1, padding, padding, padding, padding),
+		_create_stylebox(COLOR_NAV_PRESSED, Color(1, 1, 1, 0.12), corner_radius, 1, padding, padding, padding, padding),
 		COLOR_TEXT_WHITE
 	)
 
 static func apply_danger_button_style(btn: Button, corner_radius: int = 8) -> void:
 	_apply_button_styles(
 		btn,
-		_create_stylebox(COLOR_DANGER_NORMAL, COLOR_DANGER_NORMAL.lightened(0.2), corner_radius, 1, 18, 12, 18, 12),
-		_create_stylebox(COLOR_DANGER_HOVER, Color(1, 1, 1, 0.3), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_DANGER_NORMAL, Color(COLOR_ACCENT_CRIMSON.r, COLOR_ACCENT_CRIMSON.g, COLOR_ACCENT_CRIMSON.b, 0.55), corner_radius, 1, 18, 12, 18, 12),
+		_create_stylebox(COLOR_DANGER_HOVER, Color(1, 1, 1, 0.35), corner_radius, 1, 18, 12, 18, 12),
 		_create_stylebox(COLOR_DANGER_PRESSED, Color(1, 1, 1, 0.2), corner_radius, 1, 18, 12, 18, 12),
 		COLOR_TEXT_WHITE
 	)
+	if btn != null:
+		btn.add_theme_font_override("font", get_ui_font("bold"))
 
 static func apply_card_panel_style(panel: Control, is_highlighted: bool = false, corner_radius: int = 12, m_left: int = 16, m_top: int = 16, m_right: int = 16, m_bottom: int = 16) -> void:
-	var bg = COLOR_GLASS_PANEL if not is_highlighted else Color(0.10, 0.16, 0.24, 0.90)
-	var border = COLOR_GLASS_BORDER if not is_highlighted else Color(0.35, 0.65, 0.95, 0.6)
-	var style = _create_stylebox(bg, border, corner_radius, 1, m_left, m_top, m_right, m_bottom)
+	var bg = COLOR_SURFACE_CARD if not is_highlighted else COLOR_SURFACE_CARD_HOVER
+	var border = COLOR_BORDER_SUBTLE if not is_highlighted else Color(COLOR_ACCENT_EMERALD.r, COLOR_ACCENT_EMERALD.g, COLOR_ACCENT_EMERALD.b, 0.72)
+	var bw := 1 if not is_highlighted else 2
+	var style = _create_stylebox(bg, border, corner_radius, bw, m_left, m_top, m_right, m_bottom)
+	style.shadow_color = Color(0, 0, 0, 0.36)
+	style.shadow_size = 8
 	if panel is PanelContainer or panel is Panel:
 		panel.add_theme_stylebox_override("panel", style)
+
+
+static func apply_broadcast_card_style(panel: Control, accent_color: Color = Color.TRANSPARENT, elevated: bool = false, corner_radius: int = 12, padding: int = 16) -> void:
+	if panel == null:
+		return
+	var bg := COLOR_SURFACE_CARD_HOVER if elevated else COLOR_SURFACE_CARD
+	var has_accent := accent_color.a > 0.01
+	var border := Color(accent_color.r, accent_color.g, accent_color.b, 0.65) if has_accent else COLOR_BORDER_SUBTLE
+	var style := _create_stylebox(bg, border, corner_radius, 1, padding, padding, padding, padding)
+	if has_accent:
+		style.border_width_top = 3
+	style.shadow_color = Color(0, 0, 0, 0.42 if elevated else 0.30)
+	style.shadow_size = 12 if elevated else 8
+	if panel is PanelContainer or panel is Panel:
+		panel.add_theme_stylebox_override("panel", style)
+
+
+static func apply_glass_pill_style(panel: Control, border_color: Color = COLOR_BORDER_SUBTLE, corner_radius: int = 999) -> void:
+	if panel == null:
+		return
+	var style := _create_stylebox(COLOR_SURFACE_GLASS, border_color, corner_radius, 1, 14, 7, 14, 7)
+	style.shadow_color = Color(0, 0, 0, 0.28)
+	style.shadow_size = 6
+	if panel is PanelContainer or panel is Panel:
+		panel.add_theme_stylebox_override("panel", style)
+
+
+static func apply_table_header_style(ctrl: Control) -> void:
+	if ctrl == null:
+		return
+	var style := _create_stylebox(COLOR_SURFACE_RECESSED, COLOR_BORDER_SUBTLE, 8, 1, 12, 8, 12, 8)
+	if ctrl is PanelContainer or ctrl is Panel:
+		ctrl.add_theme_stylebox_override("panel", style)
+
+
+static func apply_table_row_style(panel: Control, is_even: bool, is_highlighted: bool = false, highlight_color: Color = COLOR_ACCENT_EMERALD) -> void:
+	if panel == null:
+		return
+	var bg := Color(0.055, 0.086, 0.133, 0.85) if is_even else Color(0.075, 0.118, 0.175, 0.85)
+	var border := COLOR_BORDER_SUBTLE
+	if is_highlighted:
+		bg = Color(highlight_color.r, highlight_color.g, highlight_color.b, 0.14)
+		border = Color(highlight_color.r, highlight_color.g, highlight_color.b, 0.65)
+	var style := _create_stylebox(bg, border, 8, 1, 12, 8, 12, 8)
+	if is_highlighted:
+		style.border_width_left = 3
+	if panel is PanelContainer or panel is Panel:
+		panel.add_theme_stylebox_override("panel", style)
+
+
+static func create_vertical_scrim_texture(top_alpha: float = 0.20, mid_alpha: float = 0.45, bottom_alpha: float = 0.92) -> GradientTexture2D:
+	var key := "%.2f:%.2f:%.2f" % [top_alpha, mid_alpha, bottom_alpha]
+	if _scrim_cache.has(key):
+		return _scrim_cache[key]
+	var grad := Gradient.new()
+	grad.offsets = PackedFloat32Array([0.0, 0.45, 1.0])
+	grad.colors = PackedColorArray([
+		Color(0.027, 0.047, 0.071, top_alpha),
+		Color(0.027, 0.047, 0.071, mid_alpha),
+		Color(0.027, 0.047, 0.071, bottom_alpha),
+	])
+	var tex := GradientTexture2D.new()
+	tex.gradient = grad
+	tex.fill_from = Vector2(0.0, 0.0)
+	tex.fill_to = Vector2(0.0, 1.0)
+	tex.width = 16
+	tex.height = 128
+	_scrim_cache[key] = tex
+	return tex
 
 static func apply_data_panel_style(panel: Control, is_highlighted: bool = false) -> void:
 	if panel != null:
 		panel.clip_contents = true
-	var bg = COLOR_GLASS_PANEL if not is_highlighted else Color(0.10, 0.16, 0.24, 0.90)
-	var border = COLOR_GLASS_BORDER if not is_highlighted else Color(0.35, 0.65, 0.95, 0.6)
-	var style = _create_stylebox(bg, border, 8, 1, 8, 4, 8, 4)
+	var bg = COLOR_SURFACE_GLASS if not is_highlighted else COLOR_SURFACE_CARD_HOVER
+	var border = COLOR_BORDER_SUBTLE if not is_highlighted else Color(COLOR_ACCENT_CYAN.r, COLOR_ACCENT_CYAN.g, COLOR_ACCENT_CYAN.b, 0.72)
+	var style = _create_stylebox(bg, border, 8, 1, 10, 6, 10, 6)
+	style.border_width_top = 2
+	style.shadow_color = Color(0, 0, 0, 0.30)
+	style.shadow_size = 6
 	if panel is PanelContainer or panel is Panel:
 		panel.add_theme_stylebox_override("panel", style)
 
@@ -205,6 +484,27 @@ static func apply_scroll_container_style(scroll: ScrollContainer, width: int = -
 		apply_scrollbar_style(h_bar, width)
 	TouchScrollHelper.attach_to(scroll)
 
+static func pad_scroll_content(scroll: ScrollContainer, right_padding: int = -1) -> void:
+	# Wraps scroll content in a right-padded margin so it never sits under the scrollbar.
+	if scroll == null:
+		return
+	var pad := right_padding
+	if pad <= 0:
+		pad = (56 if MobilePerformance.is_mobile() else 28) + 8
+	for child in scroll.get_children():
+		if not (child is Control) or child is ScrollBar:
+			continue
+		var content := child as Control
+		if content.get_parent() is MarginContainer:
+			continue
+		var wrap := MarginContainer.new()
+		wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		wrap.size_flags_vertical = content.size_flags_vertical
+		wrap.add_theme_constant_override("margin_right", pad)
+		scroll.remove_child(content)
+		scroll.add_child(wrap)
+		wrap.add_child(content)
+		content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 static func apply_item_list_style(list: ItemList, scrollbar_width: int = -1) -> void:
 	if list == null:
 		return
@@ -479,6 +779,7 @@ static func apply_option_button_style(opt: OptionButton, font_size: int = 20, mi
 	if opt == null:
 		return
 	opt.custom_minimum_size = min_size
+	opt.add_theme_font_override("font", get_ui_font("semibold"))
 	opt.add_theme_font_size_override("font_size", font_size)
 	opt.expand_icon = true
 	opt.add_theme_constant_override("icon_max_width", 28)
@@ -491,6 +792,7 @@ static func apply_option_button_style(opt: OptionButton, font_size: int = 20, mi
 static func style_popup_menu(popup: PopupMenu, font_size: int = 20) -> void:
 	if popup == null:
 		return
+	popup.add_theme_font_override("font", get_ui_font("medium"))
 	popup.add_theme_font_size_override("font_size", font_size)
 	popup.add_theme_constant_override("v_separation", 8)
 	popup.add_theme_constant_override("item_start_padding", 14)

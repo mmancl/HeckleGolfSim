@@ -1,7 +1,7 @@
 [gd_scene format=3 uid="uid://dfqm7r04leadv"]
 
 [ext_resource type="Script" path="res://UI/Leaderboards/leaderboards_menu.gd" id="1_ldb46"]
-[ext_resource type="Texture2D" uid="uid://de6jxkjax3ee5" path="res://assets/images/menu/cabo_openfairway_bnw.png" id="2_h8rmy"]
+[ext_resource type="Texture2D" path="res://assets/images/menu/airways_small.png" id="2_h8rmy"]
 [ext_resource type="Script" path="res://UI/Account/budget_paused_banner.gd" id="3_bgp46"]
 
 [sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_bddxb"]
@@ -52,7 +52,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.04, 0.07, 0.11, 0.88)
+color = Color(0.03, 0.052, 0.085, 0.88)
 
 [node name="VBoxContainer" type="VBoxContainer" parent="."]
 layout_mode = 1
@@ -64,10 +64,10 @@ grow_vertical = 2
 theme_override_constants/separation = 12
 
 [node name="HeaderBar" type="ColorRect" parent="VBoxContainer"]
-custom_minimum_size = Vector2(0, 76)
+custom_minimum_size = Vector2(0, 72)
 layout_mode = 2
 size_flags_vertical = 0
-color = Color(0.0431373, 0.180392, 0.309804, 0.921569)
+color = Color(0.055, 0.088, 0.135, 0.94)
 
 [node name="MarginContainer" type="MarginContainer" parent="VBoxContainer/HeaderBar"]
 layout_mode = 1
@@ -76,24 +76,24 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/margin_left = 18
-theme_override_constants/margin_right = 18
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_right = 24
 
 [node name="HBoxContainer" type="HBoxContainer" parent="VBoxContainer/HeaderBar/MarginContainer"]
 layout_mode = 2
 theme_override_constants/separation = 16
 
 [node name="BackButton" type="Button" parent="VBoxContainer/HeaderBar/MarginContainer/HBoxContainer"]
-custom_minimum_size = Vector2(140, 48)
+custom_minimum_size = Vector2(140, 44)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 16
-text = "← Main Menu"
+text = "Main Menu"
 
 [node name="TitleLabel" type="Label" parent="VBoxContainer/HeaderBar/MarginContainer/HBoxContainer"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 28
-text = "Global Leaderboards"
+text = "GLOBAL LEADERBOARDS"
 vertical_alignment = 1
 
 [node name="Spacer" type="Control" parent="VBoxContainer/HeaderBar/MarginContainer/HBoxContainer"]
@@ -112,18 +112,18 @@ theme_override_font_sizes/font_size = 14
 vertical_alignment = 1
 
 [node name="RefreshButton" type="Button" parent="VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/RightHBox"]
-custom_minimum_size = Vector2(110, 44)
+custom_minimum_size = Vector2(115, 44)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 15
-text = "↻ Refresh"
+text = "Refresh"
 
 [node name="AccountButton" type="Button" parent="VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/RightHBox"]
-custom_minimum_size = Vector2(110, 44)
+custom_minimum_size = Vector2(115, 44)
 layout_mode = 2
 size_flags_vertical = 4
 theme_override_font_sizes/font_size = 15
-text = "☁ Account"
+text = "Account"
 
 [node name="BudgetPausedBanner" type="PanelContainer" parent="VBoxContainer"]
 visible = false

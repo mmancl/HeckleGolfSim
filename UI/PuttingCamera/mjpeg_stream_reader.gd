@@ -13,8 +13,10 @@ var _stream_url: String = ""
 var _is_active: bool = false
 var _buffer: PackedByteArray = PackedByteArray()
 var _reconnect_timer: float = 0.0
+var _last_emitted_usec: int = 0
 
 const MAX_BUFFER_SIZE: int = 4 * 1024 * 1024  # 4 MB max buffer
+const MAX_CHUNKS_PER_TICK: int = 8
 const RECONNECT_DELAY: float = 2.0
 const JPEG_SOI: int = 0xD8  # 0xFF 0xD8
 const JPEG_EOI: int = 0xD9  # 0xFF 0xD9
@@ -118,17 +120,40 @@ func _process(delta: float) -> void:
 		
 		HTTPClient.STATUS_BODY:
 			connection_status_changed.emit(true, "Streaming")
-			var chunk = _http_client.read_response_body_chunk()
-			if chunk.size() > 0:
+			for _chunk_idx in range(MAX_CHUNKS_PER_TICK):
+				if _http_client.get_status() != HTTPClient.STATUS_BODY:
+					break
+				var chunk = _http_client.read_response_body_chunk()
+				if chunk.size() == 0:
+					break
 				_buffer.append_array(chunk)
-				_extract_and_dispatch_frames()
-				
 				# Prevent runaway memory if stream is corrupt
 				if _buffer.size() > MAX_BUFFER_SIZE:
 					_buffer.clear()
+					break
+			if _buffer.size() >= 4:
+				_extract_and_dispatch_frames()
 		
 		_:
 			pass
+
+
+func _extract_capture_usec_from_header(soi_idx: int) -> int:
+	if soi_idx <= 16:
+		return -1
+	var hdr_start: int = maxi(0, soi_idx - 256)
+	var hdr_str: String = _buffer.slice(hdr_start, soi_idx).get_string_from_ascii()
+	var tag := "X-Capture-Usec:"
+	var pos: int = hdr_str.rfind(tag)
+	if pos == -1:
+		return -1
+	var after: String = hdr_str.substr(pos + tag.length()).strip_edges()
+	var end_line: int = after.find("\n")
+	if end_line != -1:
+		after = after.substr(0, end_line).strip_edges()
+	if after.is_valid_int():
+		return after.to_int()
+	return -1
 
 
 func _extract_and_dispatch_frames() -> void:
@@ -166,7 +191,12 @@ func _extract_and_dispatch_frames() -> void:
 		
 		# Complete JPEG found
 		var jpeg_bytes = _buffer.slice(soi_idx, eoi_idx)
-		var capture_time_usec = Time.get_ticks_usec()
+		var capture_time_usec: int = _extract_capture_usec_from_header(soi_idx)
+		if capture_time_usec <= 0:
+			capture_time_usec = Time.get_ticks_usec()
+			if _last_emitted_usec > 0 and capture_time_usec - _last_emitted_usec < 2500:
+				capture_time_usec = _last_emitted_usec + 2500
+		_last_emitted_usec = capture_time_usec
 		
 		var img = Image.new()
 		var err = img.load_jpg_from_buffer(jpeg_bytes)
@@ -206,7 +236,11 @@ func _parse_url(raw_url: String) -> Dictionary:
 		path_part = "/mjpegfeed" if port == 4747 else "/video"
 	elif path_part.ends_with("/shot.jpg") or path_part.ends_with("/frame.jpg"):
 		# Translate snapshot URL to video stream URL
-		path_part = path_part.get_base_dir() + ("/mjpegfeed" if port == 4747 else "/video")
+		if port == 4747:
+			path_part = "/mjpegfeed"
+		else:
+			var base_dir = path_part.get_base_dir()
+			path_part = ("" if base_dir == "/" else base_dir) + "/video"
 	
 	return {
 		"host": host_part,

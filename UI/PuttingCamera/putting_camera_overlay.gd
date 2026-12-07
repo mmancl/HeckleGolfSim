@@ -11,6 +11,9 @@ var arrow_length_norm: float = 0.45               # Arrow extends upward toward 
 const MIN_CIRCLE_X: float = 0.15
 const MAX_CIRCLE_X: float = 0.85
 
+## Video feed source resolution (used to align overlay 1:1 with STRETCH_KEEP_ASPECT_CENTERED)
+var video_size: Vector2 = Vector2.ZERO
+
 ## Interactive Drag State
 var is_dragging: bool = false
 var is_hovered: bool = false
@@ -73,13 +76,24 @@ func _process(delta: float) -> void:
 	queue_redraw()
 
 
+func _get_video_rect() -> Rect2:
+	var sz: Vector2 = size
+	if sz.x < 1.0 or sz.y < 1.0 or video_size.x < 1.0 or video_size.y < 1.0:
+		return Rect2(Vector2.ZERO, sz)
+	var scale_factor: float = minf(sz.x / video_size.x, sz.y / video_size.y)
+	var draw_sz: Vector2 = video_size * scale_factor
+	var draw_pos: Vector2 = (sz - draw_sz) * 0.5
+	return Rect2(draw_pos, draw_sz)
+
+
 func _draw() -> void:
 	var sz: Vector2 = size
 	if sz.x < 1.0 or sz.y < 1.0:
 		return
 
-	var center_px: Vector2 = circle_center * sz
-	var radius_px: float = circle_radius_norm * sz.x
+	var vrect: Rect2 = _get_video_rect()
+	var center_px: Vector2 = vrect.position + circle_center * vrect.size
+	var radius_px: float = circle_radius_norm * vrect.size.x
 
 	# 1. Draw Target Circle
 	var circle_color = COLOR_CIRCLE_READY if ball_detected_in_circle else COLOR_CIRCLE_WAITING
@@ -95,7 +109,7 @@ func _draw() -> void:
 	if is_dragging:
 		arrow_color = Color(0.3, 0.85, 1.0, 0.95)
 	var arrow_start: Vector2 = center_px - Vector2(0, radius_px)
-	var arrow_end: Vector2 = center_px - Vector2(0, arrow_length_norm * sz.y)
+	var arrow_end: Vector2 = center_px - Vector2(0, arrow_length_norm * vrect.size.y)
 	draw_line(arrow_start, arrow_end, arrow_color, 2.0, true)
 	# Arrowhead
 	var head_size: float = 10.0
@@ -204,7 +218,7 @@ func _draw() -> void:
 
 	# 5. Debug: draw detected ball position
 	if last_ball_position_norm != Vector2.ZERO:
-		var ball_px = last_ball_position_norm * sz
+		var ball_px = vrect.position + last_ball_position_norm * vrect.size
 		draw_circle(ball_px, 5.0, Color(1.0, 0.3, 0.3, 0.8))
 
 	# 6. Configured Color Swatches (Bottom-Left)
@@ -238,6 +252,12 @@ func set_ball_in_circle(in_circle: bool) -> void:
 
 func set_ball_position(pos_norm: Vector2) -> void:
 	last_ball_position_norm = pos_norm
+
+
+func set_video_size(sz_px: Vector2) -> void:
+	if sz_px.x >= 1.0 and sz_px.y >= 1.0 and not video_size.is_equal_approx(sz_px):
+		video_size = sz_px
+		queue_redraw()
 
 
 func set_result(speed_mph: float, offset_deg: float) -> void:
@@ -282,7 +302,8 @@ func reset_stats() -> void:
 
 ## Returns the circle center in pixel coordinates for the given control size
 func get_circle_center_px() -> Vector2:
-	return circle_center * size
+	var vrect := _get_video_rect()
+	return vrect.position + circle_center * vrect.size
 
 
 ## Returns the midline arrow direction (normalized, pointing toward target)
@@ -316,14 +337,15 @@ func reset_circle_x() -> void:
 func _is_pos_near_target(pos: Vector2) -> bool:
 	if size.x < 1.0 or size.y < 1.0:
 		return false
-	var center_px: Vector2 = circle_center * size
-	var radius_px: float = circle_radius_norm * sz_x_compat()
+	var vrect: Rect2 = _get_video_rect()
+	var center_px: Vector2 = vrect.position + circle_center * vrect.size
+	var radius_px: float = circle_radius_norm * maxf(vrect.size.x, 1.0)
 	# Check distance to circle (including handles)
 	if pos.distance_to(center_px) <= radius_px + 28.0:
 		return true
 	# Check distance to vertical arrow line
 	var arrow_start_y = center_px.y - radius_px
-	var arrow_end_y = center_px.y - arrow_length_norm * size.y
+	var arrow_end_y = center_px.y - arrow_length_norm * vrect.size.y
 	var min_y = minf(arrow_start_y, arrow_end_y) - 16.0
 	var max_y = maxf(arrow_start_y, arrow_end_y) + 16.0
 	if pos.y >= min_y and pos.y <= max_y and absf(pos.x - center_px.x) <= 28.0:
@@ -339,13 +361,16 @@ func _gui_input(event: InputEvent) -> void:
 	if picker_active:
 		return
 
+	var vrect: Rect2 = _get_video_rect()
+	var v_width: float = maxf(vrect.size.x, 1.0)
+
 	if event is InputEventMouseButton:
 		var mb = event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
 				if _is_pos_near_target(mb.position):
 					is_dragging = true
-					_drag_offset_x = circle_center.x - (mb.position.x / maxf(size.x, 1.0))
+					_drag_offset_x = circle_center.x - ((mb.position.x - vrect.position.x) / v_width)
 					queue_redraw()
 					accept_event()
 			else:
@@ -358,7 +383,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventMouseMotion:
 		var mm = event as InputEventMouseMotion
 		if is_dragging:
-			var target_norm_x = (mm.position.x / maxf(size.x, 1.0)) + _drag_offset_x
+			var target_norm_x = ((mm.position.x - vrect.position.x) / v_width) + _drag_offset_x
 			set_circle_x(target_norm_x, false)
 			accept_event()
 		else:
@@ -376,7 +401,7 @@ func _gui_input(event: InputEvent) -> void:
 		if st.pressed:
 			if _is_pos_near_target(st.position):
 				is_dragging = true
-				_drag_offset_x = circle_center.x - (st.position.x / maxf(size.x, 1.0))
+				_drag_offset_x = circle_center.x - ((st.position.x - vrect.position.x) / v_width)
 				queue_redraw()
 				accept_event()
 		else:
@@ -389,6 +414,6 @@ func _gui_input(event: InputEvent) -> void:
 	elif event is InputEventScreenDrag:
 		var sd = event as InputEventScreenDrag
 		if is_dragging:
-			var target_norm_x = (sd.position.x / maxf(size.x, 1.0)) + _drag_offset_x
+			var target_norm_x = ((sd.position.x - vrect.position.x) / v_width) + _drag_offset_x
 			set_circle_x(target_norm_x, false)
 			accept_event()

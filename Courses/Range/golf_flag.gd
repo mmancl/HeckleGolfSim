@@ -69,14 +69,14 @@ func _detect_initial_quality() -> String:
 
 ## Dynamically sets visual fidelity according to graphics quality setting
 func update_quality(quality: String) -> void:
-	if quality != "Low" and quality != "Medium" and quality != "High":
+	if quality != "Low" and quality != "Medium" and quality != "High" and quality != "Ultra":
 		quality = "Medium"
 	current_quality = quality
 
 	if quality == "Low":
 		_setup_low_graphics()
 	else:
-		_setup_realistic_graphics(quality == "High")
+		_setup_realistic_graphics(quality == "High" or quality == "Ultra")
 
 	update_wind(true)
 

@@ -753,33 +753,52 @@ func _generate_trees() -> void:
 	var rng = RandomNumberGenerator.new()
 	rng.seed = 12345
 	
-	var total_trees = 64
+	var loaded_scenes: Array = []
+	for p in tree_paths:
+		var sc = load(p)
+		if sc != null:
+			loaded_scenes.append(sc)
+	if loaded_scenes.is_empty():
+		return
+
+	var total_trees = 85
+	var min_tree_spacing_sq = 4.8 * 4.8
+	var placed_positions: Array[Vector2] = []
 	var spawned = 0
 	var attempts = 0
 	
-	while spawned < total_trees and attempts < 400:
+	while spawned < total_trees and attempts < 1200:
 		attempts += 1
 		var angle = rng.randf_range(0.0, TAU)
-		var min_tree_dist = max(get_green_radius(angle) + 2.5, 21.0)
-		var max_tree_dist = 44.0 if spawned < 42 else 74.0
+		var min_tree_dist = max(get_green_radius(angle) + 5.0, 23.5)
+		var max_tree_dist = 45.0 if spawned < 55 else 72.0
 		var dist = rng.randf_range(min_tree_dist, max_tree_dist)
 		
 		var tx = cos(angle) * dist
 		var tz = sin(angle) * dist
+		var pos_2d = Vector2(tx, tz)
+		var too_close = false
+		for prev in placed_positions:
+			if prev.distance_squared_to(pos_2d) < min_tree_spacing_sq:
+				too_close = true
+				break
+		if too_close:
+			continue
 		var ty = get_height(tx, tz) if dist <= 44.0 else 0.0
 		
-		var path_idx = rng.randi_range(0, tree_paths.size() - 1)
-		var scene = load(tree_paths[path_idx])
+		var path_idx = rng.randi_range(0, loaded_scenes.size() - 1)
+		var scene = loaded_scenes[path_idx]
 		if scene:
 			var tree_inst = scene.instantiate()
 			tree_inst.name = "Tree_%d" % spawned
 			tree_inst.position = Vector3(tx, ty - 0.15, tz)
 			
-			var s = rng.randf_range(2.2, 4.2)
+			var s = rng.randf_range(1.25, 2.2)
 			tree_inst.scale = Vector3(s, s, s)
 			tree_inst.rotation = Vector3(0.0, rng.randf_range(0.0, TAU), 0.0)
 			
 			trees_folder.add_child(tree_inst)
+			placed_positions.append(pos_2d)
 			spawned += 1
 
 	# Convert trees into spatial-chunked MultiMeshInstance3D and upgrade to HighFidelity volumetric 3D trees

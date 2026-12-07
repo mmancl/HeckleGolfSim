@@ -29,11 +29,32 @@ var _last_course_hole_id: String = ""
 const ScorecardBadge = preload("res://UI/scorecard_badge.gd")
 const HoleShotPathDiagram = preload("res://UI/hole_shot_path_diagram.gd")
 const TeeShotView = preload("res://UI/tee_shot_view.gd")
+const ComputerPlayerAI = preload("res://Utils/computer_player_ai.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+
+var _hud_hole_meta_lbl: Label = null
+var _hud_pin_dist_lbl: Label = null
+var _hud_elev_badge: HBoxContainer = null
+var _hud_elev_icon: TextureRect = null
+var _hud_elev_lbl: Label = null
+var _scorecard_dock_btn: Button = null
+var _scorecard_round_settings_btn: Button = null
+var _scorecard_exit_btn: Button = null
+var _last_hud_meta_refresh_time: float = -10.0
+
+var _computer_turn_pending: bool = false
+var _computer_turn_timer: float = 0.0
+var _computer_banner_hide_timer: float = 0.0
+var _computer_shot_banner: PanelContainer = null
+var _computer_shot_banner_lbl: Label = null
+const COMPUTER_TURN_DELAY_SECONDS: float = 1.8
 
 var hud_scorecard: Panel = Panel.new()
 var scorecard_grid: GridContainer = GridContainer.new()
 var _scorecard_content: VBoxContainer = null
 var _hole_shot_summary: VBoxContainer = null
+var _scorecard_standings_container: VBoxContainer = null
 var _scorecard_action_btn: Button = null
 var _scorecard_countdown_container: HBoxContainer = null
 var _scorecard_countdown_lbl: Label = null
@@ -57,7 +78,7 @@ const MINIMAP_PANEL_PADDING: Vector2 = Vector2(4, 4)
 var _minimap_camera: Camera3D = null
 var _minimap_viewport: SubViewport = null
 var _minimap_panel: PanelContainer = null
-var _minimap_container: SubViewportContainer = null
+var _minimap_container: Control = null
 var _minimap_hint_label: Label = null
 var _minimap_tween: Tween = null
 var _is_minimap_enlarged: bool = false
@@ -85,6 +106,11 @@ var _tee_shot_flight_active: bool = false
 var _tee_shot_tracer_update_elapsed: float = 0.0
 const TEE_SHOT_TRACER_UPDATE_INTERVAL := 0.05
 var _hud_visible_before_tee_shot: bool = true
+var _tee_shot_split_hud_suppressed: bool = false
+var _career_broadcast_hud: Control = null
+var _career_ceremony: Control = null
+var _career_quick_replayer: Node = null
+var _career_quick_replay_pending_advance: bool = false
 var top_bar: HBoxContainer = null
 var right_panel: VBoxContainer = null
 var toggles_scroll: ScrollContainer = null
@@ -223,10 +249,11 @@ func _ready() -> void:
 				setting.setting_changed.connect(_on_debug_hit_distance_setting_changed)
 
 	_setup_hud()
+	_setup_career_mode_hooks()
 
 	# Start first player's turn
 	_on_active_player_changed(MultiplayerManager.get_active_player())
-	if has_node("/root/LaunchMonitorManager"):
+	if has_node("/root/LaunchMonitorManager") and not MultiplayerManager.is_active_player_computer():
 		var lm = get_node("/root/LaunchMonitorManager")
 		if lm != null and lm.has_method("set_ready"):
 			lm.call("set_ready")
@@ -267,6 +294,38 @@ func _setup_hud() -> void:
 	_tee_shot_canvas.add_child(_tee_shot_view)
 	_tee_shot_view.connect("split_started", Callable(self, "_on_tee_shot_split_started"))
 	_tee_shot_view.connect("split_closed", Callable(self, "_on_tee_shot_split_closed"))
+
+	# Computer Turn Status Banner (top-center pill when AI opponent is lining up/swinging)
+	_computer_shot_banner = PanelContainer.new()
+	_computer_shot_banner.name = "ComputerTurnBanner"
+	_computer_shot_banner.visible = false
+	_computer_shot_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_computer_shot_banner.anchor_left = 0.5
+	_computer_shot_banner.anchor_right = 0.5
+	_computer_shot_banner.anchor_top = 0.0
+	_computer_shot_banner.anchor_bottom = 0.0
+	_computer_shot_banner.offset_left = -210
+	_computer_shot_banner.offset_right = 210
+	_computer_shot_banner.offset_top = 74
+	_computer_shot_banner.offset_bottom = 116
+	var comp_banner_style = StyleBoxFlat.new()
+	comp_banner_style.bg_color = Color(0.06, 0.12, 0.18, 0.88)
+	comp_banner_style.border_color = Color(0.35, 0.78, 1.0, 0.75)
+	comp_banner_style.set_border_width_all(2)
+	comp_banner_style.set_corner_radius_all(20)
+	comp_banner_style.content_margin_left = 18
+	comp_banner_style.content_margin_right = 18
+	comp_banner_style.content_margin_top = 6
+	comp_banner_style.content_margin_bottom = 6
+	_computer_shot_banner.add_theme_stylebox_override("panel", comp_banner_style)
+	_computer_shot_banner_lbl = Label.new()
+	_computer_shot_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_computer_shot_banner_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_computer_shot_banner_lbl.add_theme_font_size_override("font_size", 18)
+	_computer_shot_banner_lbl.add_theme_color_override("font_color", Color(0.88, 0.96, 1.0))
+	_computer_shot_banner_lbl.text = "CPU • Computer is lining up..."
+	_computer_shot_banner.add_child(_computer_shot_banner_lbl)
+	canvas.add_child(_computer_shot_banner)
 	
 	mulligan_confirm_dialog = PanelContainer.new()
 	mulligan_confirm_dialog.name = "MulliganConfirmDialog"
@@ -482,6 +541,9 @@ func _setup_hud() -> void:
 	apply_material_button_style(exit_yes_btn, Color(0.65, 0.22, 0.22, 0.85))
 	exit_yes_btn.pressed.connect(func():
 		exit_confirm_dialog.visible = false
+		if has_node("/root/CareerManager") and get_node("/root/CareerManager").is_career_round_active():
+			get_node("/root/CareerManager").suspend_and_exit_to_career_hub()
+			return
 		if not MultiplayerManager.practice_mode_active and not MultiplayerManager.players.is_empty():
 			MultiplayerManager.save_current_match()
 			var cloud_sync = get_node_or_null("/root/CloudSync")
@@ -795,15 +857,16 @@ func _setup_hud() -> void:
 	
 	catch_up_lbl = Label.new()
 	catch_up_lbl.name = "CatchUpLabel"
-	catch_up_lbl.text = "⛳ Solo Catch-Up in Progress"
-	catch_up_lbl.add_theme_font_size_override("font_size", 16)
-	catch_up_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	catch_up_lbl.text = "Solo Catch-Up in Progress"
+	ThemeManager.apply_ui_font(catch_up_lbl, 15, "semibold")
+	catch_up_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	catch_up_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	cu_hbox.add_child(catch_up_lbl)
 	
 	catch_up_skip_btn = Button.new()
 	catch_up_skip_btn.name = "CatchUpSkipBtn"
-	catch_up_skip_btn.text = "⏩ Skip to Group"
+	catch_up_skip_btn.text = "Skip to Group"
+	_UIIcons.apply_button_icon(catch_up_skip_btn, "play_triangle", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 	catch_up_skip_btn.custom_minimum_size = Vector2(145, 36)
 	apply_material_button_style(catch_up_skip_btn, Color(0.68, 0.25, 0.25, 0.9))
 	catch_up_skip_btn.pressed.connect(func():
@@ -990,51 +1053,53 @@ func _setup_hud() -> void:
 	panel_style.content_margin_right = 12.0
 	panel_style.content_margin_bottom = 6.0
 	
-	# --- Top-Left Unified HUD Widget Construction ---
+	# --- Top-Left Unified HUD Widget Construction (Broadcast Hole Bug + Golfer Chyron) ---
 	var hud_widget = VBoxContainer.new()
 	hud_widget.name = "TopLeftHUDWidget"
 	hud_widget.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hud_widget.custom_minimum_size = Vector2(380, 80)
+	hud_widget.custom_minimum_size = Vector2(380, 104)
 	hud_widget.add_theme_constant_override("separation", 0)
 	hud_top_left_widget = hud_widget
 	top_bar.add_child(hud_widget)
 	hud_widget.resized.connect(func(): _update_minimap_position.call_deferred())
-	
-	# Row 1: Player Name (Left) | Overall Score (Right)
+
+	# Row 1: Golfer Chyron (Left) | Overall Score (Right)
 	var row1 = HBoxContainer.new()
 	row1.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row1.add_theme_constant_override("separation", 0)
 	hud_widget.add_child(row1)
-	
-	# Player Name Panel
+
+	# Player Name Panel (Obsidian-Glass Chyron)
 	var player_name_panel = PanelContainer.new()
 	hud_player_name_panel = player_name_panel
 	player_name_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	player_name_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var p_name_style = StyleBoxFlat.new()
-	p_name_style.bg_color = Color(0.36, 0.39, 0.44) # Slate gray (#5c6470)
-	p_name_style.corner_radius_top_left = 12
+	p_name_style.bg_color = Color(0.055, 0.085, 0.135, 0.90)
+	p_name_style.corner_radius_top_left = 10
 	p_name_style.corner_radius_top_right = 0
 	p_name_style.corner_radius_bottom_right = 0
 	p_name_style.corner_radius_bottom_left = 0
+	p_name_style.border_width_left = 1
+	p_name_style.border_width_top = 1
 	p_name_style.border_width_bottom = 1
-	p_name_style.border_color = Color(0.25, 0.27, 0.31)
-	p_name_style.content_margin_left = 16.0
-	p_name_style.content_margin_top = 8.0
-	p_name_style.content_margin_right = 16.0
-	p_name_style.content_margin_bottom = 8.0
+	p_name_style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	p_name_style.content_margin_left = 12.0
+	p_name_style.content_margin_top = 6.0
+	p_name_style.content_margin_right = 12.0
+	p_name_style.content_margin_bottom = 6.0
 	player_name_panel.add_theme_stylebox_override("panel", p_name_style)
-	
+
 	var p_hbox = HBoxContainer.new()
 	p_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	p_hbox.add_theme_constant_override("separation", 10)
 	p_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	player_name_panel.add_child(p_hbox)
-	
+
 	hud_player_badge = PanelContainer.new()
 	hud_player_badge.custom_minimum_size = Vector2(26, 26)
 	hud_player_badge.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	
+
 	var badge_style = StyleBoxFlat.new()
 	badge_style.bg_color = Color(0.5, 0.5, 0.5)
 	badge_style.corner_radius_top_left = 13
@@ -1047,128 +1112,193 @@ func _setup_hud() -> void:
 	badge_style.content_margin_bottom = 2
 	hud_player_badge.add_theme_stylebox_override("panel", badge_style)
 	p_hbox.add_child(hud_player_badge)
-	
+
 	hud_player_avatar_rect = TextureRect.new()
 	hud_player_avatar_rect.custom_minimum_size = Vector2(26, 26)
 	hud_player_avatar_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	hud_player_avatar_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	hud_player_avatar_rect.visible = false
 	hud_player_badge.add_child(hud_player_avatar_rect)
-	
+
 	hud_player_badge_lbl = Label.new()
 	hud_player_badge_lbl.text = "P"
 	hud_player_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hud_player_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hud_player_badge_lbl.add_theme_font_size_override("font_size", 13)
+	ThemeManager.apply_mono_font(hud_player_badge_lbl, 12, "bold")
 	hud_player_badge_lbl.add_theme_color_override("font_color", Color.WHITE)
-	hud_player_badge_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-	hud_player_badge_lbl.add_theme_constant_override("outline_size", 3)
+	hud_player_badge_lbl.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.75))
+	hud_player_badge_lbl.add_theme_constant_override("outline_size", 2)
 	hud_player_badge.add_child(hud_player_badge_lbl)
-	
+
 	hud_player_name_lbl = Label.new()
 	hud_player_name_lbl.name = "PlayerNameLabel"
-	hud_player_name_lbl.text = "Sterling Kohel"
-	hud_player_name_lbl.add_theme_font_size_override("font_size", 24)
-	hud_player_name_lbl.add_theme_color_override("font_color", Color.WHITE)
-	hud_player_name_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-	hud_player_name_lbl.add_theme_constant_override("outline_size", 4)
+	hud_player_name_lbl.text = "Player"
+	hud_player_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hud_player_name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_ui_font(hud_player_name_lbl, 19, "semibold")
+	hud_player_name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	p_hbox.add_child(hud_player_name_lbl)
 	row1.add_child(player_name_panel)
-	
-	# Overall Score Panel
+
+	# Overall Score Panel (Obsidian Deep Well + Mono Score)
 	var overall_score_panel = PanelContainer.new()
 	hud_overall_score_panel = overall_score_panel
 	overall_score_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	overall_score_panel.custom_minimum_size = Vector2(90, 0)
+	overall_score_panel.custom_minimum_size = Vector2(86, 0)
 	var o_score_style = StyleBoxFlat.new()
-	o_score_style.bg_color = Color(0.1, 0.1, 0.1) # Black (#1a1a1a)
+	o_score_style.bg_color = Color(0.035, 0.055, 0.09, 0.94)
 	o_score_style.corner_radius_top_left = 0
-	o_score_style.corner_radius_top_right = 12
+	o_score_style.corner_radius_top_right = 10
 	o_score_style.corner_radius_bottom_right = 0
 	o_score_style.corner_radius_bottom_left = 0
+	o_score_style.border_width_top = 1
+	o_score_style.border_width_right = 1
 	o_score_style.border_width_bottom = 1
-	o_score_style.border_color = Color(0.06, 0.06, 0.06)
+	o_score_style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 	o_score_style.content_margin_left = 12.0
-	o_score_style.content_margin_top = 8.0
+	o_score_style.content_margin_top = 6.0
 	o_score_style.content_margin_right = 12.0
-	o_score_style.content_margin_bottom = 8.0
+	o_score_style.content_margin_bottom = 6.0
 	overall_score_panel.add_theme_stylebox_override("panel", o_score_style)
-	
+
 	hud_overall_score_lbl = Label.new()
 	hud_overall_score_lbl.name = "OverallScoreLabel"
-	hud_overall_score_lbl.text = "+11"
+	hud_overall_score_lbl.text = "E"
 	hud_overall_score_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud_overall_score_lbl.add_theme_font_size_override("font_size", 26)
-	hud_overall_score_lbl.add_theme_color_override("font_color", Color.WHITE)
-	hud_overall_score_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-	hud_overall_score_lbl.add_theme_constant_override("outline_size", 4)
+	hud_overall_score_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ThemeManager.apply_mono_font(hud_overall_score_lbl, 22, "bold")
+	hud_overall_score_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	overall_score_panel.add_child(hud_overall_score_lbl)
 	row1.add_child(overall_score_panel)
-	
-	# Row 2: Hole Number (Left) | Shots & Par Tracker (Right)
+
+	# Row 2: Championship Gold Hole Block (Left) | Hole Meta + Pin/Elev + Shots Tracker (Right)
 	var row2 = HBoxContainer.new()
 	row2.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row2.add_theme_constant_override("separation", 0)
 	hud_widget.add_child(row2)
-	
-	# Hole Number Panel
+
+	# Hole Number Panel (Gold Broadcast Accent)
 	var hole_num_panel = PanelContainer.new()
 	hole_num_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	hole_num_panel.custom_minimum_size = Vector2(70, 0) # Narrow white box
+	hole_num_panel.custom_minimum_size = Vector2(72, 0)
 	var h_num_style = StyleBoxFlat.new()
-	h_num_style.bg_color = Color.WHITE
+	h_num_style.bg_color = ThemeManager.COLOR_ACCENT_GOLD
 	h_num_style.corner_radius_top_left = 0
 	h_num_style.corner_radius_top_right = 0
 	h_num_style.corner_radius_bottom_right = 0
-	h_num_style.corner_radius_bottom_left = 12
-	h_num_style.content_margin_left = 12.0
-	h_num_style.content_margin_top = 6.0
-	h_num_style.content_margin_right = 12.0
-	h_num_style.content_margin_bottom = 6.0
+	h_num_style.corner_radius_bottom_left = 10
+	h_num_style.content_margin_left = 10.0
+	h_num_style.content_margin_top = 4.0
+	h_num_style.content_margin_right = 10.0
+	h_num_style.content_margin_bottom = 4.0
 	_hole_num_style = h_num_style
 	hole_num_panel.add_theme_stylebox_override("panel", h_num_style)
-	
+
+	var hole_num_vbox = VBoxContainer.new()
+	hole_num_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hole_num_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	hole_num_vbox.add_theme_constant_override("separation", -2)
+	hole_num_panel.add_child(hole_num_vbox)
+
+	var hole_kicker = Label.new()
+	hole_kicker.text = "HOLE"
+	hole_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ThemeManager.apply_ui_font(hole_kicker, 9, "semibold")
+	hole_kicker.add_theme_color_override("font_color", Color(0.07, 0.08, 0.10))
+	hole_num_vbox.add_child(hole_kicker)
+
 	hud_hole_num_lbl = Label.new()
 	hud_hole_num_lbl.name = "HoleNumLabel"
-	hud_hole_num_lbl.text = "8"
+	hud_hole_num_lbl.text = "01"
 	hud_hole_num_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hud_hole_num_lbl.add_theme_font_size_override("font_size", 26)
-	hud_hole_num_lbl.add_theme_color_override("font_color", Color.BLACK) # Black text
-	hole_num_panel.add_child(hud_hole_num_lbl)
+	ThemeManager.apply_mono_font(hud_hole_num_lbl, 22, "bold")
+	hud_hole_num_lbl.add_theme_color_override("font_color", Color(0.05, 0.06, 0.08))
+	hole_num_vbox.add_child(hud_hole_num_lbl)
 	row2.add_child(hole_num_panel)
-	
-	# Shots Panel
+
+	# Shots + Hole Telemetry Panel
 	var shots_panel = PanelContainer.new()
 	shots_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	shots_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var shots_style = StyleBoxFlat.new()
-	shots_style.bg_color = Color(0.18, 0.20, 0.23) # Dark slate-gray (#2d323b)
+	shots_style.bg_color = Color(0.04, 0.07, 0.115, 0.92)
 	shots_style.corner_radius_top_left = 0
 	shots_style.corner_radius_top_right = 0
-	shots_style.corner_radius_bottom_right = 12
+	shots_style.corner_radius_bottom_right = 10
 	shots_style.corner_radius_bottom_left = 0
-	shots_style.content_margin_left = 16.0
-	shots_style.content_margin_top = 8.0
-	shots_style.content_margin_right = 16.0
-	shots_style.content_margin_bottom = 8.0
+	shots_style.border_width_right = 1
+	shots_style.border_width_bottom = 1
+	shots_style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	shots_style.content_margin_left = 12.0
+	shots_style.content_margin_top = 5.0
+	shots_style.content_margin_right = 12.0
+	shots_style.content_margin_bottom = 5.0
 	_shots_style = shots_style
 	shots_panel.add_theme_stylebox_override("panel", shots_style)
-	
+
+	var shots_vbox = VBoxContainer.new()
+	shots_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	shots_vbox.add_theme_constant_override("separation", 2)
+	shots_panel.add_child(shots_vbox)
+
+	var hole_meta_row = HBoxContainer.new()
+	hole_meta_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	hole_meta_row.add_theme_constant_override("separation", 10)
+	shots_vbox.add_child(hole_meta_row)
+
+	_hud_hole_meta_lbl = Label.new()
+	_hud_hole_meta_lbl.name = "HoleMetaLabel"
+	_hud_hole_meta_lbl.text = "PAR 4  •  --- YDS"
+	ThemeManager.apply_ui_font(_hud_hole_meta_lbl, 11, "semibold")
+	_hud_hole_meta_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	hole_meta_row.add_child(_hud_hole_meta_lbl)
+
+	_hud_pin_dist_lbl = Label.new()
+	_hud_pin_dist_lbl.name = "HolePinDistLabel"
+	_hud_pin_dist_lbl.text = "PIN ---"
+	_hud_pin_dist_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hud_pin_dist_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ThemeManager.apply_mono_font(_hud_pin_dist_lbl, 11, "bold")
+	_hud_pin_dist_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+	hole_meta_row.add_child(_hud_pin_dist_lbl)
+
+	_hud_elev_badge = HBoxContainer.new()
+	_hud_elev_badge.name = "HoleElevationBadge"
+	_hud_elev_badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_hud_elev_badge.add_theme_constant_override("separation", 2)
+	_hud_elev_badge.visible = false
+	hole_meta_row.add_child(_hud_elev_badge)
+
+	_hud_elev_icon = _UIIcons.create_icon_rect("elevation_up", 12, ThemeManager.COLOR_TEXT_SECONDARY)
+	_hud_elev_badge.add_child(_hud_elev_icon)
+
+	_hud_elev_lbl = Label.new()
+	_hud_elev_lbl.text = "+0FT"
+	ThemeManager.apply_mono_font(_hud_elev_lbl, 11, "semibold")
+	_hud_elev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	_hud_elev_badge.add_child(_hud_elev_lbl)
+
 	hud_shots_rtl = RichTextLabel.new()
 	hud_shots_rtl.name = "ShotsRichTextLabel"
 	hud_shots_rtl.bbcode_enabled = true
 	hud_shots_rtl.scroll_active = false
 	hud_shots_rtl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	hud_shots_rtl.custom_minimum_size = Vector2(0, 36)
-	hud_shots_rtl.add_theme_font_size_override("normal_font_size", 22)
-	hud_shots_rtl.add_theme_font_size_override("bold_font_size", 22)
-	hud_shots_rtl.add_theme_font_size_override("bold_italics_font_size", 22)
-	hud_shots_rtl.add_theme_font_size_override("italics_font_size", 22)
-	hud_shots_rtl.add_theme_color_override("default_color", Color.WHITE)
-	shots_panel.add_child(hud_shots_rtl)
+	hud_shots_rtl.custom_minimum_size = Vector2(0, 26)
+	var mono_bold := ThemeManager.get_mono_font("bold")
+	var mono_med := ThemeManager.get_mono_font("medium")
+	if mono_med != null:
+		hud_shots_rtl.add_theme_font_override("normal_font", mono_med)
+	if mono_bold != null:
+		hud_shots_rtl.add_theme_font_override("bold_font", mono_bold)
+	hud_shots_rtl.add_theme_font_size_override("normal_font_size", 17)
+	hud_shots_rtl.add_theme_font_size_override("bold_font_size", 17)
+	hud_shots_rtl.add_theme_font_size_override("bold_italics_font_size", 17)
+	hud_shots_rtl.add_theme_font_size_override("italics_font_size", 17)
+	hud_shots_rtl.add_theme_color_override("default_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	shots_vbox.add_child(hud_shots_rtl)
 	row2.add_child(shots_panel)
 
-	# Row 3: Multi-Player Distance Queue Component
+	# Row 3: Multi-Player Distance Queue Component (Obsidian-Glass)
 	hud_distance_queue_panel = PanelContainer.new()
 	hud_distance_queue_panel.name = "DistanceQueuePanel"
 	hud_distance_queue_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1176,16 +1306,16 @@ func _setup_hud() -> void:
 	hud_distance_queue_panel.visible = false
 
 	var dq_style = StyleBoxFlat.new()
-	dq_style.bg_color = Color(0.08, 0.08, 0.08, 0.7) # Translucent background
+	dq_style.bg_color = Color(0.035, 0.055, 0.09, 0.88)
 	dq_style.border_width_left = 1
 	dq_style.border_width_right = 1
 	dq_style.border_width_bottom = 1
-	dq_style.border_color = Color(0.25, 0.27, 0.31, 0.6) # Muted border
-	dq_style.corner_radius_bottom_left = 12
-	dq_style.corner_radius_bottom_right = 12
-	dq_style.content_margin_left = 14.0
+	dq_style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	dq_style.corner_radius_bottom_left = 10
+	dq_style.corner_radius_bottom_right = 10
+	dq_style.content_margin_left = 12.0
 	dq_style.content_margin_top = 4.0
-	dq_style.content_margin_right = 14.0
+	dq_style.content_margin_right = 12.0
 	dq_style.content_margin_bottom = 6.0
 	hud_distance_queue_panel.add_theme_stylebox_override("panel", dq_style)
 
@@ -1197,21 +1327,21 @@ func _setup_hud() -> void:
 
 	hud_widget.add_child(hud_distance_queue_panel)
 
-	# Settings Button (Icon Only) - Top-Right Corner, enlarged for touch
+	# Settings Button (Icon Only) - Top-Right Corner (Obsidian-Glass Pill)
 	settings_btn = Button.new()
 	settings_btn.name = "SettingsButton"
 	settings_btn.text = ""
 	settings_btn.tooltip_text = "Settings"
-	settings_btn.icon = load("res://Utils/Settings/Gear.png")
+	_UIIcons.apply_button_icon(settings_btn, "settings", 22, ThemeManager.COLOR_TEXT_PRIMARY)
 	settings_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	settings_btn.custom_minimum_size = Vector2(64, 64)
-	apply_circular_button_style(settings_btn, Color(0.15, 0.15, 0.15, 0.85))
+	settings_btn.custom_minimum_size = Vector2(48, 48)
+	apply_circular_button_style(settings_btn, Color(0.055, 0.085, 0.135, 0.90))
 	settings_btn.anchor_left = 1.0
 	settings_btn.anchor_right = 1.0
-	settings_btn.offset_left = -88
-	settings_btn.offset_top = 20
+	settings_btn.offset_left = -72
+	settings_btn.offset_top = 18
 	settings_btn.offset_right = -24
-	settings_btn.offset_bottom = 84
+	settings_btn.offset_bottom = 66
 	settings_btn.pressed.connect(func():
 		if range_ui != null:
 			range_ui.call("_on_toggle_settings_requested")
@@ -1225,15 +1355,19 @@ func _setup_hud() -> void:
 	home_btn.tooltip_text = "Main Menu"
 	if ResourceLoader.exists("res://assets/images/icons/home.svg"):
 		home_btn.icon = load("res://assets/images/icons/home.svg")
+		home_btn.expand_icon = true
+		home_btn.add_theme_constant_override("icon_max_width", 22)
+	else:
+		_UIIcons.apply_button_icon(home_btn, "arrow_left", 22, ThemeManager.COLOR_TEXT_PRIMARY)
 	home_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	home_btn.custom_minimum_size = Vector2(64, 64)
-	apply_circular_button_style(home_btn, Color(0.15, 0.15, 0.15, 0.85))
+	home_btn.custom_minimum_size = Vector2(48, 48)
+	apply_circular_button_style(home_btn, Color(0.055, 0.085, 0.135, 0.90))
 	home_btn.anchor_left = 1.0
 	home_btn.anchor_right = 1.0
-	home_btn.offset_left = -184
-	home_btn.offset_top = 20
-	home_btn.offset_right = -120
-	home_btn.offset_bottom = 84
+	home_btn.offset_left = -132
+	home_btn.offset_top = 18
+	home_btn.offset_right = -84
+	home_btn.offset_bottom = 66
 	home_btn.pressed.connect(func():
 		if MultiplayerManager.is_finished:
 			SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn")
@@ -1277,18 +1411,22 @@ func _setup_hud() -> void:
 	hide_helpers_btn.tooltip_text = "Toggle Helpers (Show/Hide)"
 	if ResourceLoader.exists("res://assets/images/icons/helpers.svg"):
 		hide_helpers_btn.icon = load("res://assets/images/icons/helpers.svg")
+		hide_helpers_btn.expand_icon = true
+		hide_helpers_btn.add_theme_constant_override("icon_max_width", 22)
+	else:
+		_UIIcons.apply_button_icon(hide_helpers_btn, "eye", 22, ThemeManager.COLOR_TEXT_PRIMARY)
 	hide_helpers_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	hide_helpers_btn.custom_minimum_size = Vector2(64, 64)
-	apply_circular_button_style(hide_helpers_btn, Color(0.15, 0.15, 0.15, 0.85))
+	hide_helpers_btn.custom_minimum_size = Vector2(48, 48)
+	apply_circular_button_style(hide_helpers_btn, Color(0.055, 0.085, 0.135, 0.90))
 	hide_helpers_btn.anchor_left = 1.0
 	hide_helpers_btn.anchor_right = 1.0
-	hide_helpers_btn.offset_left = -280
-	hide_helpers_btn.offset_top = 20
-	hide_helpers_btn.offset_right = -216
-	hide_helpers_btn.offset_bottom = 84
+	hide_helpers_btn.offset_left = -192
+	hide_helpers_btn.offset_top = 18
+	hide_helpers_btn.offset_right = -144
+	hide_helpers_btn.offset_bottom = 66
 	canvas.add_child(hide_helpers_btn)
 
-	# RightPanel vertical stack - starts below ClubSelector
+	# RightPanel vertical stack - starts cleanly 10px below top-right ClubSelector (y=78..134)
 	right_panel = VBoxContainer.new()
 	right_panel.name = "RightPanel"
 	right_panel.anchor_left = 1.0
@@ -1296,7 +1434,7 @@ func _setup_hud() -> void:
 	right_panel.anchor_top = 0.0
 	right_panel.anchor_bottom = 1.0
 	right_panel.offset_left = -280
-	right_panel.offset_top = 166
+	right_panel.offset_top = 144
 	right_panel.offset_right = -24
 	right_panel.offset_bottom = -96
 	right_panel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
@@ -1347,7 +1485,8 @@ func _setup_hud() -> void:
 	# Hit Menu (formerly Hit Distance) Button
 	dist_btn = Button.new()
 	dist_btn.name = "HitDistanceButton"
-	dist_btn.text = "🎯 Hit Menu"
+	dist_btn.text = "Hit Menu"
+	_UIIcons.apply_button_icon(dist_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 	dist_btn.custom_minimum_size = Vector2(180, 56)
 	dist_btn.action_mode = BaseButton.ACTION_MODE_BUTTON_PRESS
 	apply_material_button_style(dist_btn, Color(0.6, 0.2, 0.6, 0.85))
@@ -1461,7 +1600,8 @@ func _setup_hud() -> void:
 	# Putting Cam Toggle Button
 	putting_cam_btn = Button.new()
 	putting_cam_btn.name = "PuttingCamButton"
-	putting_cam_btn.text = "🎯 Putting Cam: OFF"
+	putting_cam_btn.text = "Putting Cam: OFF"
+	_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 	putting_cam_btn.tooltip_text = "Toggle Putting Camera (Right-click for Setup)"
 	putting_cam_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
@@ -1495,7 +1635,8 @@ func _setup_hud() -> void:
 	tee_shot_view_btn.tooltip_text = "Show the overhead flight view for tee shots in Course Play"
 	tee_shot_view_btn.custom_minimum_size = Vector2(180, 56)
 	var tee_shot_view_enabled := bool(GlobalSettings.range_settings.tee_shot_view_enabled.value)
-	tee_shot_view_btn.text = "📺 Tee Shot View: ON" if tee_shot_view_enabled else "📺 Tee Shot View: OFF"
+	tee_shot_view_btn.text = "Tee Shot View: ON" if tee_shot_view_enabled else "Tee Shot View: OFF"
+	_UIIcons.apply_button_icon(tee_shot_view_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 	apply_material_button_style(
 		tee_shot_view_btn,
 		Color(0.2, 0.5, 0.75, 0.85) if tee_shot_view_enabled else Color(0.5, 0.5, 0.5, 0.85)
@@ -1504,7 +1645,7 @@ func _setup_hud() -> void:
 		var enabled := not bool(GlobalSettings.range_settings.tee_shot_view_enabled.value)
 		GlobalSettings.range_settings.tee_shot_view_enabled.set_value(enabled)
 		GlobalSettings.save_settings()
-		tee_shot_view_btn.text = "📺 Tee Shot View: ON" if enabled else "📺 Tee Shot View: OFF"
+		tee_shot_view_btn.text = "Tee Shot View: ON" if enabled else "Tee Shot View: OFF"
 		apply_material_button_style(
 			tee_shot_view_btn,
 			Color(0.2, 0.5, 0.75, 0.85) if enabled else Color(0.5, 0.5, 0.5, 0.85)
@@ -1532,7 +1673,8 @@ func _setup_hud() -> void:
 	# --- Training Menu Submenu ---
 	train_menu_btn = Button.new()
 	train_menu_btn.name = "TrainingMenuButton"
-	train_menu_btn.text = "🎯 Training Menu"
+	train_menu_btn.text = "Training Menu"
+	_UIIcons.apply_button_icon(train_menu_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 	train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Shot Analysis, Track Averages, Rollout)"
 	train_menu_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(train_menu_btn, Color(0.25, 0.5, 0.55, 0.85))
@@ -1545,10 +1687,10 @@ func _setup_hud() -> void:
 	train_menu_btn.pressed.connect(func():
 		train_menu_container.visible = not train_menu_container.visible
 		if train_menu_container.visible:
-			train_menu_btn.text = "🎯 Training Menu: OPEN"
+			train_menu_btn.text = "Training Menu: OPEN"
 			apply_material_button_style(train_menu_btn, Color(0.35, 0.6, 0.68, 0.9))
 		else:
-			train_menu_btn.text = "🎯 Training Menu"
+			train_menu_btn.text = "Training Menu"
 			apply_material_button_style(train_menu_btn, Color(0.25, 0.5, 0.55, 0.85))
 		_update_helpers_scroll_layout.call_deferred()
 		call_deferred("_update_hud_focus_neighbors")
@@ -1727,7 +1869,8 @@ func _setup_hud() -> void:
 	# Stuck Ball Relief Button
 	var s_btn = Button.new()
 	s_btn.name = "StuckBallButton"
-	s_btn.text = "⛳ Stuck Ball Relief"
+	s_btn.text = "Stuck Ball Relief"
+	_UIIcons.apply_button_icon(s_btn, "refresh", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 	s_btn.tooltip_text = "Move ball 2 yards closer to nearest fairway without counting a stroke"
 	s_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(s_btn, Color(0.75, 0.45, 0.15, 0.85))
@@ -1744,7 +1887,8 @@ func _setup_hud() -> void:
 		# Scorecard Toggle Button
 		var scorecard_btn = Button.new()
 		scorecard_btn.name = "ScorecardToggleButton"
-		scorecard_btn.text = "📋 Scorecard"
+		scorecard_btn.text = "Scorecard"
+		_UIIcons.apply_button_icon(scorecard_btn, "leaderboard_podium", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 		scorecard_btn.custom_minimum_size = Vector2(180, 56)
 		apply_material_button_style(scorecard_btn, Color(0.72, 0.56, 0.24, 0.85)) # Gold color
 		scorecard_btn.pressed.connect(_on_scorecard_toggle_pressed)
@@ -1754,9 +1898,10 @@ func _setup_hud() -> void:
 	if MultiplayerManager.practice_mode_active and not GlobalSettings.is_chipping_minigame:
 		var place_btn = Button.new()
 		place_btn.name = "PlaceBallButton"
-		place_btn.text = "📍 Place Ball: OFF"
+		place_btn.text = "Place Ball: OFF"
+		_UIIcons.apply_button_icon(place_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
 		place_btn.custom_minimum_size = Vector2(210, 64)
-		place_btn.add_theme_font_size_override("font_size", 20)
+		place_btn.add_theme_font_size_override("font_size", 18)
 		apply_material_button_style(place_btn, Color(0.5, 0.5, 0.5, 0.85)) # Gray by default
 		place_btn.pressed.connect(func():
 			if course_instance != null:
@@ -1764,10 +1909,10 @@ func _setup_hud() -> void:
 				var new_mode = not current_mode
 				course_instance.set("place_ball_mode", new_mode)
 				if new_mode:
-					place_btn.text = "📍 Place Ball: ON"
+					place_btn.text = "Place Ball: ON"
 					apply_material_button_style(place_btn, Color(0.2, 0.6, 0.3, 0.85)) # Green when ON
 				else:
-					place_btn.text = "📍 Place Ball: OFF"
+					place_btn.text = "Place Ball: OFF"
 					apply_material_button_style(place_btn, Color(0.5, 0.5, 0.5, 0.85))
 		)
 		place_btn.visible = false # Hidden initially
@@ -1775,9 +1920,10 @@ func _setup_hud() -> void:
 		
 		var prev_btn = Button.new()
 		prev_btn.name = "PrevHoleButton"
-		prev_btn.text = "❮ Previous Hole"
+		prev_btn.text = "Previous Hole"
+		_UIIcons.apply_button_icon(prev_btn, "arrow_left", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 		prev_btn.custom_minimum_size = Vector2(210, 64)
-		prev_btn.add_theme_font_size_override("font_size", 20)
+		prev_btn.add_theme_font_size_override("font_size", 18)
 		apply_material_button_style(prev_btn, Color(0.4, 0.4, 0.4, 0.85))
 		prev_btn.pressed.connect(func():
 			if course_instance != null and course_instance.has_method("prev_practice_hole"):
@@ -1788,9 +1934,10 @@ func _setup_hud() -> void:
 		
 		var next_btn = Button.new()
 		next_btn.name = "NextHoleButton"
-		next_btn.text = "❯ Next Hole"
+		next_btn.text = "Next Hole"
+		_UIIcons.apply_button_icon(next_btn, "chevron_right", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 		next_btn.custom_minimum_size = Vector2(210, 64)
-		next_btn.add_theme_font_size_override("font_size", 20)
+		next_btn.add_theme_font_size_override("font_size", 18)
 		apply_material_button_style(next_btn, Color(0.4, 0.4, 0.4, 0.85))
 		next_btn.pressed.connect(func():
 			if course_instance != null and course_instance.has_method("next_practice_hole"):
@@ -1805,7 +1952,7 @@ func _setup_hud() -> void:
 		toggles_container.move_child(prev_btn, top_idx + 1)
 		toggles_container.move_child(next_btn, top_idx + 2)
 	
-	# Reparent ClubSelector to canvas directly underneath SettingsButton and HideHelpersButton
+	# Reparent ClubSelector to Top-Right directly underneath Eye/Home/Settings buttons (matching Driving Range)
 	if range_ui != null:
 		var club_sel = range_ui.get_node_or_null("GridCanvas/ClubSelector")
 		if club_sel == null:
@@ -1823,13 +1970,19 @@ func _setup_hud() -> void:
 			club_sel.anchor_top = 0.0
 			club_sel.anchor_bottom = 0.0
 			club_sel.offset_left = -280
-			club_sel.offset_top = 96
+			club_sel.offset_top = 78
 			club_sel.offset_right = -24
-			club_sel.offset_bottom = 152
+			club_sel.offset_bottom = 134
 			club_sel.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+			club_sel.grow_vertical = Control.GROW_DIRECTION_END
 			club_sel.custom_minimum_size = Vector2(256, 56)
 			club_sel.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
 			club_selector_node = club_sel
+			if club_selector_node.has_signal("dropdown_visibility_changed"):
+				club_selector_node.dropdown_visibility_changed.connect(func(_is_open: bool):
+					_update_career_broadcast_hud_offset()
+					call_deferred("_update_career_broadcast_hud_offset")
+				)
 
 	# Stats Button (Icon Only) - Bottom-Left Corner
 	stats_btn = Button.new()
@@ -1839,16 +1992,19 @@ func _setup_hud() -> void:
 	stats_btn.expand_icon = true
 	if ResourceLoader.exists("res://assets/images/icons/stats.svg"):
 		stats_btn.icon = load("res://assets/images/icons/stats.svg")
+		stats_btn.add_theme_constant_override("icon_max_width", 26)
+	else:
+		_UIIcons.apply_button_icon(stats_btn, "chart_bars", 24, ThemeManager.COLOR_TEXT_PRIMARY)
 	stats_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	stats_btn.custom_minimum_size = Vector2(80, 80)
-	apply_circular_button_style(stats_btn, Color(0.24, 0.46, 0.72, 0.85)) # Blue
+	stats_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(stats_btn, Color(0.06, 0.14, 0.24, 0.90))
 	stats_btn.anchor_left = 0.0
 	stats_btn.anchor_right = 0.0
 	stats_btn.anchor_top = 1.0
 	stats_btn.anchor_bottom = 1.0
-	stats_btn.offset_left = 30
-	stats_btn.offset_top = -104
-	stats_btn.offset_right = 110
+	stats_btn.offset_left = 24
+	stats_btn.offset_top = -80
+	stats_btn.offset_right = 80
 	stats_btn.offset_bottom = -24
 	stats_btn.pressed.connect(func():
 		if range_ui != null:
@@ -1864,16 +2020,19 @@ func _setup_hud() -> void:
 	grid_btn.expand_icon = true
 	if ResourceLoader.exists("res://assets/images/icons/slope_grid.svg"):
 		grid_btn.icon = load("res://assets/images/icons/slope_grid.svg")
+		grid_btn.add_theme_constant_override("icon_max_width", 26)
+	else:
+		_UIIcons.apply_button_icon(grid_btn, "sliders", 24, ThemeManager.COLOR_TEXT_PRIMARY)
 	grid_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	grid_btn.custom_minimum_size = Vector2(80, 80)
-	apply_circular_button_style(grid_btn, Color(0.15, 0.15, 0.15, 0.85)) # Gray (off) by default
+	grid_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(grid_btn, Color(0.055, 0.085, 0.135, 0.90))
 	grid_btn.anchor_left = 0.0
 	grid_btn.anchor_right = 0.0
 	grid_btn.anchor_top = 1.0
 	grid_btn.anchor_bottom = 1.0
-	grid_btn.offset_left = 130   # 110 (stats right) + 20px gap
-	grid_btn.offset_top = -104
-	grid_btn.offset_right = 210 # 130 + 80 button width
+	grid_btn.offset_left = 90
+	grid_btn.offset_top = -80
+	grid_btn.offset_right = 146
 	grid_btn.offset_bottom = -24
 	grid_btn.pressed.connect(func():
 		if course_instance != null and course_instance.get("show_green_grid") != null:
@@ -1888,7 +2047,7 @@ func _setup_hud() -> void:
 		var stats_vis = range_ui.call("is_stats_visible") if range_ui.has_method("is_stats_visible") else true
 		_on_stats_visibility_changed(stats_vis)
 
-	# Map Toggle Button (Icon Only) - Bottom-Right Corner
+	# Map Toggle Button (Icon Only) - Bottom-Right Quick Action Dock
 	map_btn = Button.new()
 	map_btn.name = "MapButton"
 	map_btn.text = ""
@@ -1896,16 +2055,19 @@ func _setup_hud() -> void:
 	map_btn.expand_icon = true
 	if ResourceLoader.exists("res://assets/images/icons/golf_course.svg"):
 		map_btn.icon = load("res://assets/images/icons/golf_course.svg")
+		map_btn.add_theme_constant_override("icon_max_width", 26)
+	else:
+		_UIIcons.apply_button_icon(map_btn, "flag_pin", 24, ThemeManager.COLOR_TEXT_PRIMARY)
 	map_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	map_btn.custom_minimum_size = Vector2(80, 80)
-	apply_circular_button_style(map_btn, Color(0.18, 0.45, 0.25, 0.85)) # Forest green
+	map_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(map_btn, Color(0.08, 0.34, 0.22, 0.92))
 	map_btn.anchor_left = 1.0
 	map_btn.anchor_right = 1.0
 	map_btn.anchor_top = 1.0
 	map_btn.anchor_bottom = 1.0
-	map_btn.offset_left = -110
-	map_btn.offset_top = -104
-	map_btn.offset_right = -30
+	map_btn.offset_left = -80
+	map_btn.offset_top = -80
+	map_btn.offset_right = -24
 	map_btn.offset_bottom = -24
 	map_btn.pressed.connect(func():
 		if course_instance and course_instance.has_method("_on_map_button_pressed"):
@@ -1913,7 +2075,28 @@ func _setup_hud() -> void:
 	)
 	canvas.add_child(map_btn)
 
-	# Mulligan Button (Icon Only) - Bottom-Right next to Map button
+	# Scorecard Quick Dock Button (Bottom-Right beside MapButton)
+	_scorecard_dock_btn = Button.new()
+	_scorecard_dock_btn.name = "ScorecardDockButton"
+	_scorecard_dock_btn.text = ""
+	_scorecard_dock_btn.tooltip_text = "Scorecard"
+	_UIIcons.apply_button_icon(_scorecard_dock_btn, "leaderboard_podium", 24, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+	_scorecard_dock_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_scorecard_dock_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(_scorecard_dock_btn, Color(0.055, 0.085, 0.135, 0.92))
+	_scorecard_dock_btn.anchor_left = 1.0
+	_scorecard_dock_btn.anchor_right = 1.0
+	_scorecard_dock_btn.anchor_top = 1.0
+	_scorecard_dock_btn.anchor_bottom = 1.0
+	_scorecard_dock_btn.offset_left = -146
+	_scorecard_dock_btn.offset_top = -80
+	_scorecard_dock_btn.offset_right = -90
+	_scorecard_dock_btn.offset_bottom = -24
+	_scorecard_dock_btn.pressed.connect(_on_scorecard_toggle_pressed)
+	_scorecard_dock_btn.visible = is_match_play
+	canvas.add_child(_scorecard_dock_btn)
+
+	# Mulligan Button (Icon Only) - Bottom-Right next to Scorecard Dock button
 	mulligan_btn = Button.new()
 	mulligan_btn.name = "MulliganButton"
 	mulligan_btn.text = ""
@@ -1921,16 +2104,19 @@ func _setup_hud() -> void:
 	mulligan_btn.expand_icon = true
 	if ResourceLoader.exists("res://assets/images/icons/mulligan.svg"):
 		mulligan_btn.icon = load("res://assets/images/icons/mulligan.svg")
+		mulligan_btn.add_theme_constant_override("icon_max_width", 26)
+	else:
+		_UIIcons.apply_button_icon(mulligan_btn, "refresh", 24, ThemeManager.COLOR_TEXT_PRIMARY)
 	mulligan_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	mulligan_btn.custom_minimum_size = Vector2(80, 80)
-	apply_circular_button_style(mulligan_btn, Color(0.24, 0.46, 0.72, 0.85))
+	mulligan_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(mulligan_btn, Color(0.06, 0.14, 0.24, 0.90))
 	mulligan_btn.anchor_left = 1.0
 	mulligan_btn.anchor_right = 1.0
 	mulligan_btn.anchor_top = 1.0
 	mulligan_btn.anchor_bottom = 1.0
-	mulligan_btn.offset_left = -210  # -130 - 80 button width
-	mulligan_btn.offset_top = -104
-	mulligan_btn.offset_right = -130 # -110 (map left) - 20px gap
+	mulligan_btn.offset_left = -212
+	mulligan_btn.offset_top = -80
+	mulligan_btn.offset_right = -156
 	mulligan_btn.offset_bottom = -24
 	mulligan_btn.pressed.connect(_on_mulligan_pressed)
 	mulligan_btn.visible = is_match_play and not _is_online_match()
@@ -1946,19 +2132,19 @@ func _setup_hud() -> void:
 		var icon_tex = load("res://assets/images/icons/white_flag.svg")
 		if icon_tex != null:
 			forfeit_btn.icon = icon_tex
+			forfeit_btn.add_theme_constant_override("icon_max_width", 26)
 	if forfeit_btn.icon == null:
-		forfeit_btn.text = "🏳"
-		forfeit_btn.add_theme_font_size_override("font_size", 34)
+		_UIIcons.apply_button_icon(forfeit_btn, "flag_pin", 24, ThemeManager.COLOR_TEXT_PRIMARY)
 	forfeit_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	forfeit_btn.custom_minimum_size = Vector2(80, 80)
-	apply_circular_button_style(forfeit_btn, Color(0.68, 0.22, 0.22, 0.88))
+	forfeit_btn.custom_minimum_size = Vector2(56, 56)
+	apply_circular_button_style(forfeit_btn, Color(0.55, 0.16, 0.18, 0.92))
 	forfeit_btn.anchor_left = 1.0
 	forfeit_btn.anchor_right = 1.0
 	forfeit_btn.anchor_top = 1.0
 	forfeit_btn.anchor_bottom = 1.0
-	forfeit_btn.offset_left = -310  # -230 - 80 button width
-	forfeit_btn.offset_top = -104
-	forfeit_btn.offset_right = -230 # -210 (mulligan left) - 20px gap
+	forfeit_btn.offset_left = -278
+	forfeit_btn.offset_top = -80
+	forfeit_btn.offset_right = -222
 	forfeit_btn.offset_bottom = -24
 	forfeit_btn.pressed.connect(_on_forfeit_pressed)
 	forfeit_btn.visible = false
@@ -1975,40 +2161,45 @@ func _setup_hud() -> void:
 	
 	var minimap_panel = PanelContainer.new()
 	minimap_panel.name = "MinimapPanel"
+	minimap_panel.clip_contents = true
 	var sc_style = StyleBoxFlat.new()
-	sc_style.bg_color = Color(0.08, 0.08, 0.08, 0.7)
-	sc_style.border_width_left = 2
-	sc_style.border_width_top = 2
-	sc_style.border_width_right = 2
-	sc_style.border_width_bottom = 2
-	sc_style.border_color = Color(0.8, 0.8, 0.8, 0.8)
+	sc_style.bg_color = Color(0.04, 0.065, 0.105, 0.90)
+	sc_style.border_width_left = 1
+	sc_style.border_width_top = 1
+	sc_style.border_width_right = 1
+	sc_style.border_width_bottom = 1
+	sc_style.border_color = Color(0.58, 0.64, 0.72, 0.32)
 	sc_style.corner_radius_top_left = 12
 	sc_style.corner_radius_top_right = 12
 	sc_style.corner_radius_bottom_left = 12
 	sc_style.corner_radius_bottom_right = 12
+	sc_style.content_margin_left = 2
+	sc_style.content_margin_top = 2
+	sc_style.content_margin_right = 2
+	sc_style.content_margin_bottom = 2
 	minimap_panel.add_theme_stylebox_override("panel", sc_style)
 	minimap_panel.custom_minimum_size = Vector2(288, 337)
 	minimap_panel.size = Vector2(288, 337)
 	_minimap_group.add_child(minimap_panel)
 	
-	# --- Distance Tracker Panel ---
+	# --- Distance Tracker Panel (Obsidian-Glass + JetBrains Mono) ---
 	_distance_tracker_panel = PanelContainer.new()
 	_distance_tracker_panel.name = "DistanceTrackerPanel"
 	var dt_style = StyleBoxFlat.new()
-	dt_style.bg_color = Color(0.08, 0.08, 0.08, 0.7)
-	dt_style.border_width_left = 2
-	dt_style.border_width_top = 2
-	dt_style.border_width_right = 2
-	dt_style.border_width_bottom = 2
-	dt_style.border_color = Color(0.8, 0.8, 0.8, 0.8)
+	dt_style.bg_color = Color(0.045, 0.075, 0.12, 0.90)
+	dt_style.border_width_left = 1
+	dt_style.border_width_top = 1
+	dt_style.border_width_right = 1
+	dt_style.border_width_bottom = 1
+	dt_style.border_color = Color(0.58, 0.64, 0.72, 0.32)
 	dt_style.corner_radius_top_left = 12
 	dt_style.corner_radius_top_right = 12
 	dt_style.corner_radius_bottom_left = 12
 	dt_style.corner_radius_bottom_right = 12
-	dt_style.content_margin_left = 12
-	dt_style.content_margin_right = 12
-	dt_style.content_margin_top = 10
-	dt_style.content_margin_bottom = 10
+	dt_style.content_margin_left = 10
+	dt_style.content_margin_right = 10
+	dt_style.content_margin_top = 8
+	dt_style.content_margin_bottom = 8
 	_distance_tracker_panel.add_theme_stylebox_override("panel", dt_style)
 	_distance_tracker_panel.custom_minimum_size = Vector2(84, 0)
 	_distance_tracker_panel.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
@@ -2016,51 +2207,65 @@ func _setup_hud() -> void:
 	
 	var dt_vbox = VBoxContainer.new()
 	dt_vbox.alignment = BoxContainer.ALIGNMENT_BEGIN
-	dt_vbox.add_theme_constant_override("separation", 6) # stack vertically
+	dt_vbox.add_theme_constant_override("separation", 2)
 	_distance_tracker_panel.add_child(dt_vbox)
+
+	var back_kicker = Label.new()
+	back_kicker.text = "BACK"
+	back_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ThemeManager.apply_ui_font(back_kicker, 9, "semibold")
+	back_kicker.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	dt_vbox.add_child(back_kicker)
 	
 	var back_green_label = Label.new()
 	back_green_label.name = "BackGreenLabel"
 	back_green_label.text = "---"
 	back_green_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	back_green_label.add_theme_font_size_override("font_size", 22)
-	back_green_label.add_theme_color_override("font_color", Color.WHITE)
-	back_green_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	back_green_label.add_theme_constant_override("outline_size", 4)
+	ThemeManager.apply_mono_font(back_green_label, 19, "bold")
+	back_green_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	_back_lbl = back_green_label
 	dt_vbox.add_child(back_green_label)
+
+	var dt_div1 = ColorRect.new()
+	dt_div1.custom_minimum_size = Vector2(0, 1)
+	dt_div1.color = ThemeManager.COLOR_BORDER_SUBTLE
+	dt_vbox.add_child(dt_div1)
 	
 	var mid_hbox = HBoxContainer.new()
 	mid_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	mid_hbox.add_theme_constant_override("separation", 4)
 	dt_vbox.add_child(mid_hbox)
 	
-	var flag_label = Label.new()
-	flag_label.text = "⚑"
-	flag_label.add_theme_font_size_override("font_size", 24)
-	flag_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.22)) # Golden amber flag
-	flag_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	flag_label.add_theme_constant_override("outline_size", 4)
-	mid_hbox.add_child(flag_label)
+	var dt_flag_icon = _UIIcons.create_icon_rect("flag_pin", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+	dt_flag_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	mid_hbox.add_child(dt_flag_icon)
 	
 	var hole_label = Label.new()
 	hole_label.name = "HoleLabel"
 	hole_label.text = "---"
-	hole_label.add_theme_font_size_override("font_size", 26)
-	hole_label.add_theme_color_override("font_color", Color(1.0, 0.76, 0.22)) # Golden amber / Accent
-	hole_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	hole_label.add_theme_constant_override("outline_size", 4)
+	ThemeManager.apply_mono_font(hole_label, 22, "bold")
+	hole_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	_hole_lbl = hole_label
 	mid_hbox.add_child(hole_label)
+
+	var dt_div2 = ColorRect.new()
+	dt_div2.custom_minimum_size = Vector2(0, 1)
+	dt_div2.color = ThemeManager.COLOR_BORDER_SUBTLE
+	dt_vbox.add_child(dt_div2)
+
+	var front_kicker = Label.new()
+	front_kicker.text = "FRONT"
+	front_kicker.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ThemeManager.apply_ui_font(front_kicker, 9, "semibold")
+	front_kicker.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	dt_vbox.add_child(front_kicker)
 	
 	var front_green_label = Label.new()
 	front_green_label.name = "FrontGreenLabel"
 	front_green_label.text = "---"
 	front_green_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	front_green_label.add_theme_font_size_override("font_size", 22)
-	front_green_label.add_theme_color_override("font_color", Color.WHITE)
-	front_green_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	front_green_label.add_theme_constant_override("outline_size", 4)
+	ThemeManager.apply_mono_font(front_green_label, 19, "bold")
+	front_green_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	_front_lbl = front_green_label
 	dt_vbox.add_child(front_green_label)
 
@@ -2068,25 +2273,36 @@ func _setup_hud() -> void:
 	unit_label.name = "UnitLabel"
 	unit_label.text = "YDS"
 	unit_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	unit_label.add_theme_font_size_override("font_size", 13)
-	unit_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
-	unit_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	unit_label.add_theme_constant_override("outline_size", 3)
+	ThemeManager.apply_ui_font(unit_label, 11, "semibold")
+	unit_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	_distance_unit_lbl = unit_label
 	dt_vbox.add_child(unit_label)
 	
-	var minimap_container = SubViewportContainer.new()
+	var minimap_container = PanelContainer.new()
+	minimap_container.name = "MinimapClipFrame"
+	minimap_container.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
 	minimap_container.custom_minimum_size = Vector2(284, 333)
 	minimap_container.size = Vector2(284, 333)
-	minimap_container.stretch = true
 	minimap_container.mouse_filter = Control.MOUSE_FILTER_PASS
+	var mc_style := StyleBoxFlat.new()
+	mc_style.bg_color = Color(0.04, 0.065, 0.105, 1.0)
+	mc_style.corner_radius_top_left = 10
+	mc_style.corner_radius_top_right = 10
+	mc_style.corner_radius_bottom_left = 10
+	mc_style.corner_radius_bottom_right = 10
+	mc_style.content_margin_left = 0
+	mc_style.content_margin_top = 0
+	mc_style.content_margin_right = 0
+	mc_style.content_margin_bottom = 0
+	minimap_container.add_theme_stylebox_override("panel", mc_style)
 	_minimap_container = minimap_container
-	
+
 	var viewport = SubViewport.new()
-	viewport.size = Vector2(284, 333)
+	viewport.size = Vector2i(284, 333)
 	viewport.own_world_3d = false
 	viewport.transparent_bg = false
-	
+	viewport.render_target_update_mode = SubViewport.UPDATE_ALWAYS
+
 	var minimap_camera = Camera3D.new()
 	minimap_camera.name = "MinimapCamera"
 	minimap_camera.projection = Camera3D.PROJECTION_ORTHOGONAL
@@ -2095,14 +2311,29 @@ func _setup_hud() -> void:
 	minimap_camera.rotation = Vector3(-PI/2, 0, 0) # Look straight down
 	# Strictly isolate minimap camera to Layer 1 (terrain/course) + Layer 2 (green slope heatmap)
 	minimap_camera.cull_mask = (1 << 0) | (1 << 1)
-	
+
 	viewport.add_child(minimap_camera)
-	minimap_container.add_child(viewport)
+	minimap_panel.add_child(viewport)
+
+	var minimap_tex = TextureRect.new()
+	minimap_tex.name = "MinimapTextureRect"
+	minimap_tex.texture = viewport.get_texture()
+	minimap_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	minimap_tex.stretch_mode = TextureRect.STRETCH_SCALE
+	minimap_tex.mouse_filter = Control.MOUSE_FILTER_PASS
+	minimap_tex.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	minimap_tex.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	minimap_container.add_child(minimap_tex)
+
+	minimap_container.resized.connect(func():
+		if is_instance_valid(minimap_container) and is_instance_valid(viewport):
+			viewport.size = Vector2i(maxi(1, int(round(minimap_container.size.x))), maxi(1, int(round(minimap_container.size.y))))
+	)
 	minimap_panel.add_child(minimap_container)
-	
+
 	# Make the camera current inside the SubViewport
 	minimap_camera.make_current()
-	
+
 	_minimap_camera = minimap_camera
 	_minimap_viewport = viewport
 	_minimap_panel = minimap_panel
@@ -2144,11 +2375,11 @@ func _setup_hud() -> void:
 	# Desktop Click-to-Aim hint label
 	var hint_label = Label.new()
 	hint_label.name = "MinimapAimHint"
-	hint_label.text = "🎯 Click to Aim"
+	hint_label.text = "Click to Aim"
 	hint_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	hint_label.add_theme_font_size_override("font_size", 12)
-	hint_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.5, 0.95))
+	ThemeManager.apply_mono_font(hint_label, 12, "semibold")
+	hint_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	hint_label.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.9))
 	hint_label.add_theme_constant_override("outline_size", 3)
 	hint_label.anchor_left = 0.0
@@ -2235,61 +2466,67 @@ func _setup_hud() -> void:
 	hud_scorecard.grow_vertical = Control.GROW_DIRECTION_BOTH
 	
 	var card_style = StyleBoxFlat.new()
-	card_style.bg_color = Color(0.06, 0.09, 0.14, 1.0)
-	card_style.border_width_left = 2
-	card_style.border_width_top = 2
-	card_style.border_width_right = 2
-	card_style.border_width_bottom = 2
-	card_style.border_color = Color(0.72, 0.56, 0.24, 0.85) # Gold border
-	card_style.corner_radius_top_left = 16
-	card_style.corner_radius_top_right = 16
-	card_style.corner_radius_bottom_left = 16
-	card_style.corner_radius_bottom_right = 16
-	card_style.content_margin_left = 16
-	card_style.content_margin_right = 16
-	card_style.content_margin_top = 16
-	card_style.content_margin_bottom = 16
+	card_style.bg_color = Color(0.03, 0.048, 0.08, 0.985)
+	card_style.border_width_left = 1
+	card_style.border_width_top = 3
+	card_style.border_width_right = 1
+	card_style.border_width_bottom = 1
+	card_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
+	card_style.corner_radius_top_left = 14
+	card_style.corner_radius_top_right = 14
+	card_style.corner_radius_bottom_left = 14
+	card_style.corner_radius_bottom_right = 14
+	card_style.shadow_color = Color(0.0, 0.0, 0.0, 0.55)
+	card_style.shadow_size = 18
+	card_style.content_margin_left = 18
+	card_style.content_margin_right = 18
+	card_style.content_margin_top = 18
+	card_style.content_margin_bottom = 18
 	hud_scorecard.add_theme_stylebox_override("panel", card_style)
 	
 	var vbox = VBoxContainer.new()
 	vbox.name = "VBoxContainer"
-	vbox.add_theme_constant_override("separation", 14)
+	vbox.add_theme_constant_override("separation", 12)
 	vbox.anchor_left = 0.0
 	vbox.anchor_top = 0.0
 	vbox.anchor_right = 1.0
 	vbox.anchor_bottom = 1.0
-	vbox.offset_left = 16
+	vbox.offset_left = 18
 	vbox.offset_top = 16
-	vbox.offset_right = -16
+	vbox.offset_right = -18
 	vbox.offset_bottom = -16
 	hud_scorecard.add_child(vbox)
 	
 	var sc_title = Label.new()
 	sc_title.name = "TitleLabel"
-	sc_title.text = "Scorecard"
+	sc_title.text = "SCORECARD"
 	sc_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	sc_title.add_theme_font_size_override("font_size", 30)
-	sc_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
-	sc_title.add_theme_color_override("font_outline_color", Color.BLACK)
-	sc_title.add_theme_constant_override("outline_size", 4)
+	ThemeManager.apply_display_font(sc_title, 28, "bold")
+	sc_title.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	vbox.add_child(sc_title)
 	
 	# Scorecard Settings Cog Button (Top Right)
 	_scorecard_settings_btn = Button.new()
 	_scorecard_settings_btn.name = "ScorecardSettingsBtn"
 	_scorecard_settings_btn.text = "⚙️"
+	_UIIcons.apply_button_icon(_scorecard_settings_btn, "settings", 20, ThemeManager.COLOR_TEXT_PRIMARY)
+	_scorecard_settings_btn.add_theme_font_size_override("font_size", 1)
+	_scorecard_settings_btn.add_theme_color_override("font_color", Color(0, 0, 0, 0))
+	_scorecard_settings_btn.add_theme_color_override("font_hover_color", Color(0, 0, 0, 0))
+	_scorecard_settings_btn.add_theme_color_override("font_pressed_color", Color(0, 0, 0, 0))
+	_scorecard_settings_btn.add_theme_color_override("font_focus_color", Color(0, 0, 0, 0))
+	_scorecard_settings_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_scorecard_settings_btn.tooltip_text = "Toggle Player Settings"
-	_scorecard_settings_btn.custom_minimum_size = Vector2(48, 48)
+	_scorecard_settings_btn.custom_minimum_size = Vector2(44, 44)
 	_scorecard_settings_btn.anchor_left = 1.0
 	_scorecard_settings_btn.anchor_right = 1.0
 	_scorecard_settings_btn.anchor_top = 0.0
 	_scorecard_settings_btn.anchor_bottom = 0.0
-	_scorecard_settings_btn.offset_left = -68
-	_scorecard_settings_btn.offset_top = 16
+	_scorecard_settings_btn.offset_left = -64
+	_scorecard_settings_btn.offset_top = 14
 	_scorecard_settings_btn.offset_right = -20
-	_scorecard_settings_btn.offset_bottom = 64
+	_scorecard_settings_btn.offset_bottom = 58
 	_scorecard_settings_btn.focus_mode = Control.FOCUS_ALL
-	_scorecard_settings_btn.add_theme_font_size_override("font_size", 20)
 	_update_scorecard_settings_button_style()
 	_scorecard_settings_btn.pressed.connect(_on_scorecard_settings_toggled)
 	hud_scorecard.add_child(_scorecard_settings_btn)
@@ -2348,9 +2585,9 @@ func _setup_hud() -> void:
 	
 	var sc_add_title = Label.new()
 	sc_add_title.name = "TitleLabel"
-	sc_add_title.text = "➕ Add Player:"
-	sc_add_title.add_theme_font_size_override("font_size", 14)
-	sc_add_title.add_theme_color_override("font_color", Color(0.9, 0.92, 1.0))
+	sc_add_title.text = "ADD PLAYER:"
+	ThemeManager.apply_ui_font(sc_add_title, 12, "semibold")
+	sc_add_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	sc_add_title.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	sc_add_row.add_child(sc_add_title)
 	
@@ -2396,6 +2633,8 @@ func _setup_hud() -> void:
 		if index == 0:
 			sc_name_input.visible = true
 			sc_name_input.call_deferred("grab_focus")
+		elif index == 1:
+			sc_name_input.visible = false
 		else:
 			sc_name_input.visible = false
 			var p_name = sc_player_select_opt.get_item_text(index)
@@ -2411,6 +2650,14 @@ func _setup_hud() -> void:
 	sc_add_btn.pressed.connect(func():
 		if _scorecard_countdown_active and not _scorecard_countdown_paused:
 			_on_scorecard_pause_toggled()
+		var tee_color = sc_tee_opt.get_item_text(sc_tee_opt.selected) if sc_tee_opt.selected >= 0 and sc_tee_opt.item_count > 0 else "Blue"
+		if sc_player_select_opt.selected == 1:
+			var comp_name := ComputerPlayerAI.get_next_computer_name(MultiplayerManager.players)
+			MultiplayerManager.add_new_player_with_mode(comp_name, tee_color, "current_hole", true, ComputerPlayerAI.DEFAULT_SKILL_LEVEL)
+			_refresh_scorecard_add_player_section()
+			_populate_scorecard(_last_scorecard_action_type, "PlayerSelectOpt")
+			_update_distance_queue()
+			return
 		var p_name = ""
 		if sc_player_select_opt.selected == 0:
 			p_name = sc_name_input.text.strip_edges()
@@ -2419,7 +2666,6 @@ func _setup_hud() -> void:
 		else:
 			p_name = sc_player_select_opt.get_item_text(sc_player_select_opt.selected)
 			
-		var tee_color = sc_tee_opt.get_item_text(sc_tee_opt.selected) if sc_tee_opt.selected >= 0 and sc_tee_opt.item_count > 0 else "Blue"
 		sc_name_input.clear()
 		
 		if MultiplayerManager.current_hole_index > 0:
@@ -2439,6 +2685,13 @@ func _setup_hud() -> void:
 	_hole_shot_summary.add_theme_constant_override("separation", 8)
 	_hole_shot_summary.visible = false
 	_scorecard_content.add_child(_hole_shot_summary)
+
+	_scorecard_standings_container = VBoxContainer.new()
+	_scorecard_standings_container.name = "ScorecardTournamentStandings"
+	_scorecard_standings_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scorecard_standings_container.add_theme_constant_override("separation", 10)
+	_scorecard_standings_container.visible = false
+	_scorecard_content.add_child(_scorecard_standings_container)
 	
 	var actions_row = HBoxContainer.new()
 	actions_row.name = "ScorecardActionsRow"
@@ -2450,11 +2703,62 @@ func _setup_hud() -> void:
 	var action_btn = Button.new()
 	action_btn.name = "ScorecardActionBtn"
 	action_btn.text = "Next Hole"
-	action_btn.custom_minimum_size = Vector2(180, 56)
+	action_btn.custom_minimum_size = Vector2(180, 48)
 	action_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	apply_material_button_style(action_btn, Color(0.24, 0.46, 0.72, 0.85))
+	apply_material_button_style(action_btn, Color(0.14, 0.42, 0.68, 0.92))
 	actions_row.add_child(action_btn)
 	_scorecard_action_btn = action_btn
+
+	_scorecard_round_settings_btn = Button.new()
+	_scorecard_round_settings_btn.name = "ScorecardRoundSettingsBtn"
+	_scorecard_round_settings_btn.text = "Round Settings"
+	_UIIcons.apply_button_icon(_scorecard_round_settings_btn, "settings", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+	_scorecard_round_settings_btn.custom_minimum_size = Vector2(165, 48)
+	apply_material_button_style(_scorecard_round_settings_btn, Color(0.09, 0.14, 0.21, 0.92))
+	_scorecard_round_settings_btn.visible = false
+	_scorecard_round_settings_btn.pressed.connect(func():
+		if has_node("/root/UIFocusGuard"):
+			var guard = get_node("/root/UIFocusGuard")
+			if guard.is_locked() and guard.current_lock_root() == hud_scorecard:
+				guard.pop_lock(hud_scorecard, false)
+		_stop_scorecard_countdown()
+		hud_scorecard.visible = false
+		_scorecard_selected_hole_index = -1
+		_scorecard_settings_mode = false
+		_update_scorecard_settings_button_style()
+		_set_other_elements_visible(true)
+		if range_ui != null:
+			range_ui.call("_on_toggle_settings_requested")
+	)
+	actions_row.add_child(_scorecard_round_settings_btn)
+
+	_scorecard_exit_btn = Button.new()
+	_scorecard_exit_btn.name = "ScorecardExitBtn"
+	_scorecard_exit_btn.text = "Main Menu"
+	_UIIcons.apply_button_icon(_scorecard_exit_btn, "arrow_left", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+	_scorecard_exit_btn.custom_minimum_size = Vector2(145, 48)
+	apply_material_button_style(_scorecard_exit_btn, Color(0.45, 0.16, 0.18, 0.90))
+	_scorecard_exit_btn.visible = false
+	_scorecard_exit_btn.pressed.connect(func():
+		if has_node("/root/UIFocusGuard"):
+			var guard = get_node("/root/UIFocusGuard")
+			if guard.is_locked() and guard.current_lock_root() == hud_scorecard:
+				guard.pop_lock(hud_scorecard, false)
+		_stop_scorecard_countdown()
+		hud_scorecard.visible = false
+		_scorecard_selected_hole_index = -1
+		_scorecard_settings_mode = false
+		_update_scorecard_settings_button_style()
+		_set_other_elements_visible(true)
+		if MultiplayerManager.is_finished:
+			SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn")
+		elif exit_confirm_dialog != null:
+			exit_confirm_dialog.visible = true
+			var no_b = exit_confirm_dialog.find_child("NoButton", true, false) as Button
+			if no_b != null:
+				no_b.call_deferred("grab_focus")
+	)
+	actions_row.add_child(_scorecard_exit_btn)
 
 	_scorecard_countdown_container = HBoxContainer.new()
 	_scorecard_countdown_container.name = "ScorecardCountdownContainer"
@@ -2469,17 +2773,15 @@ func _setup_hud() -> void:
 	_scorecard_countdown_lbl.custom_minimum_size = Vector2(180, 0)
 	_scorecard_countdown_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_scorecard_countdown_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_scorecard_countdown_lbl.add_theme_font_size_override("font_size", 20)
-	_scorecard_countdown_lbl.add_theme_color_override("font_color", Color(0.9, 0.92, 1.0, 1.0))
-	_scorecard_countdown_lbl.add_theme_color_override("font_outline_color", Color.BLACK)
-	_scorecard_countdown_lbl.add_theme_constant_override("outline_size", 3)
+	ThemeManager.apply_mono_font(_scorecard_countdown_lbl, 18, "semibold")
+	_scorecard_countdown_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	_scorecard_countdown_container.add_child(_scorecard_countdown_lbl)
 
 	_scorecard_pause_btn = Button.new()
 	_scorecard_pause_btn.name = "ScorecardPauseBtn"
-	_scorecard_pause_btn.text = "⏸ Pause"
-	_scorecard_pause_btn.custom_minimum_size = Vector2(130, 56)
-	apply_material_button_style(_scorecard_pause_btn, Color(0.35, 0.38, 0.45, 0.85))
+	_scorecard_pause_btn.text = "Pause"
+	_scorecard_pause_btn.custom_minimum_size = Vector2(130, 48)
+	apply_material_button_style(_scorecard_pause_btn, Color(0.14, 0.19, 0.28, 0.90))
 	_scorecard_pause_btn.pressed.connect(_on_scorecard_pause_toggled)
 	_scorecard_countdown_container.add_child(_scorecard_pause_btn)
 	
@@ -2893,7 +3195,9 @@ func _update_hud_focus_neighbors() -> void:
 	if active_settings != null and is_instance_valid(active_settings):
 		if active_home != null and is_instance_valid(active_home):
 			active_settings.focus_neighbor_left = active_settings.get_path_to(active_home)
-		if map_btn != null and is_instance_valid(map_btn):
+		if club_btn != null and is_instance_valid(club_btn) and club_btn.visible:
+			active_settings.focus_neighbor_bottom = active_settings.get_path_to(club_btn)
+		elif map_btn != null and is_instance_valid(map_btn):
 			active_settings.focus_neighbor_bottom = active_settings.get_path_to(map_btn)
 
 	# Home button (Top-Right)
@@ -2902,7 +3206,9 @@ func _update_hud_focus_neighbors() -> void:
 			active_home.focus_neighbor_left = active_home.get_path_to(active_hide_helpers)
 		if active_settings != null and is_instance_valid(active_settings):
 			active_home.focus_neighbor_right = active_home.get_path_to(active_settings)
-		if prev_shot_btn != null and is_instance_valid(prev_shot_btn):
+		if club_btn != null and is_instance_valid(club_btn) and club_btn.visible:
+			active_home.focus_neighbor_bottom = active_home.get_path_to(club_btn)
+		elif prev_shot_btn != null and is_instance_valid(prev_shot_btn):
 			active_home.focus_neighbor_bottom = active_home.get_path_to(prev_shot_btn)
 		elif map_btn != null and is_instance_valid(map_btn):
 			active_home.focus_neighbor_bottom = active_home.get_path_to(map_btn)
@@ -2917,13 +3223,33 @@ func _update_hud_focus_neighbors() -> void:
 			active_hide_helpers.focus_neighbor_left = active_hide_helpers.get_path_to(add_remove_btn)
 		if active_home != null and is_instance_valid(active_home):
 			active_hide_helpers.focus_neighbor_right = active_hide_helpers.get_path_to(active_home)
-		
+
 		var helpers_open = (toggles_scroll != null and is_instance_valid(toggles_scroll) and toggles_scroll.visible)
 		var first_helper: Control = imm_menu_btn if (imm_menu_btn != null and is_instance_valid(imm_menu_btn) and imm_menu_btn.visible) else announcer_btn
-		if helpers_open and first_helper != null and is_instance_valid(first_helper):
+		if club_btn != null and is_instance_valid(club_btn) and club_btn.visible:
+			active_hide_helpers.focus_neighbor_bottom = active_hide_helpers.get_path_to(club_btn)
+		elif helpers_open and first_helper != null and is_instance_valid(first_helper):
 			active_hide_helpers.focus_neighbor_bottom = active_hide_helpers.get_path_to(first_helper)
 		elif add_remove_btn != null and is_instance_valid(add_remove_btn):
 			active_hide_helpers.focus_neighbor_bottom = active_hide_helpers.get_path_to(add_remove_btn)
+
+	var first_helper_top: Control = imm_menu_btn if (imm_menu_btn != null and is_instance_valid(imm_menu_btn) and imm_menu_btn.visible) else announcer_btn
+	var helpers_open_top = (toggles_scroll != null and is_instance_valid(toggles_scroll) and toggles_scroll.visible)
+
+	# ClubSelector button (Top-Right below Eye/Home/Settings)
+	if club_btn != null and is_instance_valid(club_btn) and club_btn.visible:
+		if active_settings != null and is_instance_valid(active_settings):
+			club_btn.focus_neighbor_top = club_btn.get_path_to(active_settings)
+		elif active_home != null and is_instance_valid(active_home):
+			club_btn.focus_neighbor_top = club_btn.get_path_to(active_home)
+		if weather_btn != null:
+			club_btn.focus_neighbor_left = club_btn.get_path_to(weather_btn)
+		elif weather_slider != null:
+			club_btn.focus_neighbor_left = club_btn.get_path_to(weather_slider)
+		if helpers_open_top and first_helper_top != null and is_instance_valid(first_helper_top):
+			club_btn.focus_neighbor_bottom = club_btn.get_path_to(first_helper_top)
+		elif map_btn != null and is_instance_valid(map_btn):
+			club_btn.focus_neighbor_bottom = club_btn.get_path_to(map_btn)
 
 	# Wire helper vertical list if open
 	if toggles_scroll != null and is_instance_valid(toggles_scroll) and toggles_scroll.visible:
@@ -3212,19 +3538,22 @@ func _handle_scorecard_input(event: InputEvent) -> bool:
 			_select_scorecard_hole(next_idx)
 			return true
 
-		# Trigger tab cycling (LT / RT for 18-hole courses)
-		if num_holes > 9:
+		# Trigger tab cycling (LT / RT for 18-hole courses or Career Mode tournaments)
+		var tabs = _get_scorecard_tab_options(num_holes)
+		if tabs.size() > 1:
 			var is_lt = (InputMap.has_action("prev_club") and event.is_action_pressed("prev_club")) or \
 				(event is InputEventJoypadMotion and event.axis == JOY_AXIS_TRIGGER_LEFT and event.axis_value >= 0.5)
 			var is_rt = (InputMap.has_action("next_club") and event.is_action_pressed("next_club")) or \
 				(event is InputEventJoypadMotion and event.axis == JOY_AXIS_TRIGGER_RIGHT and event.axis_value >= 0.5)
 			if is_lt or is_rt:
-				var tabs = ["All", "Front 9", "Back 9"]
 				var cur_tab_idx = tabs.find(_scorecard_view_tab)
 				if cur_tab_idx == -1:
 					cur_tab_idx = 0
 				var next_tab_idx = (cur_tab_idx + (1 if is_rt else -1) + tabs.size()) % tabs.size()
-				_scorecard_view_tab = tabs[next_tab_idx]
+				var next_tab = tabs[next_tab_idx]
+				if next_tab == "Tournament Standings" and _scorecard_countdown_active and not _scorecard_countdown_paused:
+					_on_scorecard_pause_toggled()
+				_scorecard_view_tab = next_tab
 				_populate_scorecard(_last_scorecard_action_type)
 				_focus_selected_hole_button()
 				return true
@@ -3671,7 +4000,7 @@ func _update_hud_tooltips() -> void:
 			free_cam_btn.tooltip_text = "Toggle Free Camera [%s] (Fly using Analog Stick, Arrow Keys, or Click to Move)" % km_bind
 	if graphics_toggle_btn != null and is_instance_valid(graphics_toggle_btn):
 		var cur_q = _get_current_graphics_quality()
-		graphics_toggle_btn.tooltip_text = "Graphics Quality: %s (Click to cycle Low/Medium/High)" % cur_q
+		graphics_toggle_btn.tooltip_text = MobilePerformance.get_graphics_quality_tooltip(cur_q, true)
 	if stuck_ball_btn != null and is_instance_valid(stuck_ball_btn):
 		stuck_ball_btn.tooltip_text = "Move ball 2 yards closer to nearest fairway without counting a stroke"
 	if club_selector_node != null and is_instance_valid(club_selector_node):
@@ -3739,13 +4068,13 @@ func _update_course_putting_cam_btn_state() -> void:
 		var enabled = range_ui.call("is_putting_camera_enabled") if range_ui.has_method("is_putting_camera_enabled") else false
 		var minimized = range_ui.call("is_putting_camera_minimized") if range_ui.has_method("is_putting_camera_minimized") else false
 		if not enabled:
-			putting_cam_btn.text = "🎯 Putting Cam: OFF"
+			putting_cam_btn.text = "Putting Cam: OFF"
 			apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
 		elif minimized:
-			putting_cam_btn.text = "🎯 Putting Cam: MIN [REC]"
+			putting_cam_btn.text = "Putting Cam: MIN [REC]"
 			apply_material_button_style(putting_cam_btn, Color(0.2, 0.55, 0.5, 0.85))
 		else:
-			putting_cam_btn.text = "🎯 Putting Cam: ON"
+			putting_cam_btn.text = "Putting Cam: ON"
 			apply_material_button_style(putting_cam_btn, Color(0.15, 0.6, 0.3, 0.85))
 
 
@@ -3939,7 +4268,7 @@ func _get_current_graphics_quality() -> String:
 func _cycle_graphics_quality(reverse: bool = false) -> void:
 	var current_q = _get_current_graphics_quality()
 	var is_mob = MobilePerformance.is_mobile()
-	var qualities = ["Low", "Medium"] if is_mob else ["Low", "Medium", "High"]
+	var qualities = ["Low", "Medium"] if is_mob else ["Low", "Medium", "High", "Ultra"]
 	var idx = qualities.find(current_q)
 	if idx == -1:
 		idx = 0
@@ -3974,19 +4303,19 @@ func _update_graphics_toggle_btn_state() -> void:
 	if graphics_toggle_btn == null or not is_instance_valid(graphics_toggle_btn):
 		return
 	var current_q = _get_current_graphics_quality()
-	if MobilePerformance.is_mobile() and current_q == "High":
+	if MobilePerformance.is_mobile() and (current_q == "High" or current_q == "Ultra"):
 		current_q = "Medium"
 	
 	graphics_toggle_btn.text = "🎨 Graphics: %s" % current_q
+	graphics_toggle_btn.tooltip_text = MobilePerformance.get_graphics_quality_tooltip(current_q, true)
 	match current_q:
 		"Low":
-			graphics_toggle_btn.tooltip_text = "Graphics Quality: Low (Fast Stylized) - Click to cycle"
 			apply_material_button_style(graphics_toggle_btn, Color(0.48, 0.48, 0.52, 0.85))
 		"Medium":
-			graphics_toggle_btn.tooltip_text = "Graphics Quality: Medium (Balanced PBR) - Click to cycle"
 			apply_material_button_style(graphics_toggle_btn, Color(0.22, 0.48, 0.68, 0.85))
+		"Ultra":
+			apply_material_button_style(graphics_toggle_btn, Color(0.62, 0.46, 0.14, 0.90))
 		"High", _:
-			graphics_toggle_btn.tooltip_text = "Graphics Quality: High (Photorealistic) - Click to cycle"
 			apply_material_button_style(graphics_toggle_btn, Color(0.18, 0.58, 0.38, 0.85))
 
 
@@ -4012,10 +4341,10 @@ func _update_hit_distance_button_state() -> void:
 	var menu = toggles_container.get_node_or_null("DistanceMenu") if toggles_container != null else null
 	var is_open = menu != null and is_instance_valid(menu) and menu.visible
 	if is_open:
-		dist_btn.text = "🎯 Hit Menu: OPEN"
+		dist_btn.text = "Hit Menu: OPEN"
 		apply_material_button_style(dist_btn, Color(0.75, 0.25, 0.75, 0.9))
 	else:
-		dist_btn.text = "🎯 Hit Menu"
+		dist_btn.text = "Hit Menu"
 		apply_material_button_style(dist_btn, Color(0.6, 0.2, 0.6, 0.85))
 
 
@@ -4140,7 +4469,7 @@ func _update_top_hud(player: Dictionary) -> void:
 		name_text += " (%d pts)" % p_pts
 
 	if _is_spectating():
-		hud_player_name_lbl.text = "👁️ %s" % name_text
+		hud_player_name_lbl.text = "[SPEC] %s" % name_text
 	else:
 		hud_player_name_lbl.text = name_text
 	if hud_player_badge != null and hud_player_badge_lbl != null:
@@ -4172,7 +4501,7 @@ func _update_top_hud(player: Dictionary) -> void:
 			new_style.content_margin_top = 2
 			new_style.content_margin_bottom = 2
 			hud_player_badge.add_theme_stylebox_override("panel", new_style)
-			hud_player_badge_lbl.text = p_name.substr(0, 1).to_upper()
+			hud_player_badge_lbl.text = "CPU" if ComputerPlayerAI.is_computer_player(player) else p_name.substr(0, 1).to_upper()
 	
 	# 2. Update overall score relative to par, Skins count, or Closest to Pin points
 	var overall_score_str = "E"
@@ -4204,10 +4533,10 @@ func _update_top_hud(player: Dictionary) -> void:
 			overall_score_str = "E"
 	hud_overall_score_lbl.text = overall_score_str
 	
-	# 3. Update hole number
+	# 3. Update hole number (2-digit broadcast format)
 	var hole_idx = clamp(MultiplayerManager.current_hole_index, 0, max(0, MultiplayerManager.hole_ids.size() - 1))
 	var hole_num = MultiplayerManager.get_hole_number(hole_idx)
-	hud_hole_num_lbl.text = str(hole_num)
+	hud_hole_num_lbl.text = "%02d" % hole_num
 	
 	# 4. Update shots and current hole par diff
 	if MultiplayerManager.hole_ids.is_empty():
@@ -4215,6 +4544,16 @@ func _update_top_hud(player: Dictionary) -> void:
 	var hole_id = MultiplayerManager.hole_ids[hole_idx]
 	var active_hole = MultiplayerManager.hole_info.get(hole_id, {})
 	var hole_par = int(round(float(active_hole.get("Par", 4))))
+	var tee_color = str(player.get("tee", "Blue"))
+	var hole_yds = _get_hole_distance(hole_id, tee_color)
+	if _hud_hole_meta_lbl != null:
+		var use_meters := false
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "distance_units" in GlobalSettings.range_settings:
+			use_meters = (int(GlobalSettings.range_settings.distance_units.value) == 1)
+		if use_meters:
+			_hud_hole_meta_lbl.text = "PAR %d  •  %d M" % [hole_par, int(round(float(hole_yds) * 0.9144))]
+		else:
+			_hud_hole_meta_lbl.text = "PAR %d  •  %d YDS" % [hole_par, hole_yds]
 	var strokes = player.get("strokes", 0)
 	var current_shot = strokes + 1
 	
@@ -4222,32 +4561,84 @@ func _update_top_hud(player: Dictionary) -> void:
 	var shot_bbcodes = []
 	if mode == "Closest to Pin":
 		if strokes == 0:
-			shot_bbcodes.append("[u][b]Shot 1 of 1[/b][/u]")
+			shot_bbcodes.append("[u][b]SHOT 1/1[/b][/u]")
 		else:
-			shot_bbcodes.append("[color=#55ff55]Shot Taken[/color]")
+			shot_bbcodes.append("[color=#34d399]SHOT TAKEN[/color]")
 	else:
 		for i in range(1, hole_par + 1):
 			if i == current_shot:
-				shot_bbcodes.append("[u][b]%d[/b][/u]" % i)
+				shot_bbcodes.append("[color=#f8fafc][u][b]%d[/b][/u][/color]" % i)
 			else:
-				shot_bbcodes.append("[color=#8c939d]%d[/color]" % i)
-	var shots_str = "   ".join(shot_bbcodes)
+				shot_bbcodes.append("[color=#64748b]%d[/color]" % i)
+	var shots_str = "  ".join(shot_bbcodes)
 	
 	# Current hole par tracker (strokes - par)
 	var hole_diff = strokes - hole_par
 	var diff_str = ""
 	if mode == "Closest to Pin":
-		diff_str = "[color=#f0c040]Closest to Pin[/color]"
+		diff_str = "[color=#eab308]CTP[/color]"
 	elif hole_diff > 0:
-		diff_str = "[color=#ff5555]+%d[/color]" % hole_diff
+		diff_str = "[color=#ef4444]+%d[/color]" % hole_diff
 	elif hole_diff < 0:
-		diff_str = "[color=#55ff55]%d[/color]" % hole_diff
+		diff_str = "[color=#34d399]%d[/color]" % hole_diff
 	else:
-		diff_str = "[color=#ffffff]E[/color]"
+		diff_str = "[color=#f8fafc]E[/color]"
 		
-	hud_shots_rtl.text = "%s     ( %s )" % [shots_str, diff_str]
+	hud_shots_rtl.text = "%s   [color=#475569]|[/color]   %s" % [shots_str, diff_str]
+	_update_live_conditions_hud(player)
 	_update_distance_queue()
 
+
+func _update_live_conditions_hud(player: Dictionary = {}) -> void:
+	var active_p = player if not player.is_empty() else MultiplayerManager.get_active_player()
+	var use_meters := false
+	if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null:
+		if "distance_units" in GlobalSettings.range_settings:
+			use_meters = (int(GlobalSettings.range_settings.distance_units.value) == 1)
+
+	var ball_pos := Vector3.ZERO
+	var has_ball := (active_ball != null and is_instance_valid(active_ball))
+	if has_ball:
+		ball_pos = active_ball.global_position
+	var pin_pos := Vector3.ZERO
+	var has_pin := false
+	if course_instance != null:
+		var raw_pin = course_instance.get("current_hole_location")
+		if raw_pin is Vector3 and not raw_pin.is_zero_approx():
+			pin_pos = raw_pin
+			has_pin = true
+	if _hud_pin_dist_lbl != null:
+		if has_ball and has_pin:
+			var flat_dist_m := Vector2(ball_pos.x, ball_pos.z).distance_to(Vector2(pin_pos.x, pin_pos.z))
+			if use_meters:
+				_hud_pin_dist_lbl.text = "PIN %d M" % int(round(flat_dist_m))
+			else:
+				_hud_pin_dist_lbl.text = "PIN %d YDS" % int(round(flat_dist_m * 1.09361))
+		else:
+			_hud_pin_dist_lbl.text = "PIN ---"
+
+	if _hud_elev_badge != null and _hud_elev_lbl != null and _hud_elev_icon != null:
+		var elev_m := 0.0
+		if course_instance != null and course_instance.get("current_aim_elevation_diff_m") != null:
+			elev_m = float(course_instance.get("current_aim_elevation_diff_m"))
+		elif has_ball and has_pin:
+			elev_m = pin_pos.y - ball_pos.y
+		var elev_val := int(round(elev_m)) if use_meters else int(round(elev_m * 3.28084))
+		var elev_unit := "M" if use_meters else "FT"
+		if absf(elev_m) >= 0.4:
+			_hud_elev_badge.visible = true
+			if elev_val >= 0:
+				_hud_elev_icon.texture = _UIIcons.get_icon("elevation_up", 24)
+				_hud_elev_icon.modulate = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
+				_hud_elev_lbl.text = "+%d%s" % [elev_val, elev_unit]
+				_hud_elev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+			else:
+				_hud_elev_icon.texture = _UIIcons.get_icon("elevation_down", 24)
+				_hud_elev_icon.modulate = ThemeManager.COLOR_ACCENT_CYAN
+				_hud_elev_lbl.text = "%d%s" % [elev_val, elev_unit]
+				_hud_elev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
+		else:
+			_hud_elev_badge.visible = false
 
 func _update_distance_queue() -> void:
 	if hud_distance_queue_panel == null or hud_distance_queue_vbox == null:
@@ -4267,9 +4658,9 @@ func _update_distance_queue() -> void:
 	if queue_items.is_empty():
 		hud_distance_queue_panel.visible = false
 		if _hole_num_style != null:
-			_hole_num_style.corner_radius_bottom_left = 12
+			_hole_num_style.corner_radius_bottom_left = 10
 		if _shots_style != null:
-			_shots_style.corner_radius_bottom_right = 12
+			_shots_style.corner_radius_bottom_right = 10
 		_update_minimap_position()
 		_update_minimap_position.call_deferred()
 		return
@@ -4289,8 +4680,8 @@ func _update_distance_queue() -> void:
 		# 1. Player Name
 		var name_lbl = Label.new()
 		name_lbl.text = item.get("formatted_name", item.get("name", ""))
-		name_lbl.add_theme_font_size_override("font_size", 12)
-		name_lbl.add_theme_color_override("font_color", Color(0.88, 0.90, 0.92))
+		ThemeManager.apply_ui_font(name_lbl, 12, "medium")
+		name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 		name_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -4299,8 +4690,8 @@ func _update_distance_queue() -> void:
 		# 2. Score
 		var score_lbl = Label.new()
 		score_lbl.text = item.get("score_str", "E")
-		score_lbl.add_theme_font_size_override("font_size", 12)
-		score_lbl.add_theme_color_override("font_color", Color(0.75, 0.78, 0.82))
+		ThemeManager.apply_mono_font(score_lbl, 12, "semibold")
+		score_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 		score_lbl.custom_minimum_size = Vector2(40, 0)
 		score_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		score_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -4309,8 +4700,8 @@ func _update_distance_queue() -> void:
 		# 3. Distance Away
 		var dist_lbl = Label.new()
 		dist_lbl.text = item.get("distance_str", "")
-		dist_lbl.add_theme_font_size_override("font_size", 12)
-		dist_lbl.add_theme_color_override("font_color", Color(0.88, 0.90, 0.92))
+		ThemeManager.apply_mono_font(dist_lbl, 12, "bold")
+		dist_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 		dist_lbl.custom_minimum_size = Vector2(75, 0)
 		dist_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		dist_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -4319,9 +4710,9 @@ func _update_distance_queue() -> void:
 		# 4. Suggested Club
 		var club_lbl = Label.new()
 		club_lbl.text = item.get("suggested_club", "")
-		club_lbl.add_theme_font_size_override("font_size", 12)
 		var is_holed: bool = bool(item.get("holed_out", false))
-		var club_color: Color = Color(0.75, 0.78, 0.82) if is_holed else Color(0.65, 0.82, 0.95)
+		var club_color: Color = ThemeManager.COLOR_TEXT_MUTED if is_holed else ThemeManager.COLOR_ACCENT_CYAN
+		ThemeManager.apply_mono_font(club_lbl, 12, "semibold")
 		club_lbl.add_theme_color_override("font_color", club_color)
 		club_lbl.custom_minimum_size = Vector2(45, 0)
 		club_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
@@ -4383,10 +4774,8 @@ func _update_minimap_position() -> void:
 	if _minimap_container != null:
 		_minimap_container.custom_minimum_size = container_size
 		_minimap_container.size = container_size
-		if not _minimap_container.stretch and _minimap_viewport != null:
-			_minimap_viewport.size = Vector2i(284, int(container_size.y))
-	elif _minimap_viewport != null:
-		_minimap_viewport.size = Vector2i(284, int(container_size.y))
+	if _minimap_viewport != null:
+		_minimap_viewport.size = Vector2i(maxi(1, int(container_size.x)), maxi(1, int(container_size.y)))
 
 	_distance_tracker_panel.custom_minimum_size = Vector2(84.0, 0.0)
 
@@ -4470,6 +4859,8 @@ func _on_active_player_changed(player: Dictionary) -> void:
 	if player.is_empty():
 		return
 
+	_cancel_career_quick_replay()
+
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
 
@@ -4548,7 +4939,16 @@ func _on_active_player_changed(player: Dictionary) -> void:
 			course_instance.current_hole_name = hole_name
 			course_instance.current_hole_par = int(round(float(active_hole.get("Par", 4))))
 				
-		# Update tee-off distance
+		# Update tee-off distance (and guard against uninitialized Vector3.ZERO tee position)
+		if player.get("strokes", 0) == 0:
+			var cur_pos: Vector3 = player.get("position", Vector3.ZERO)
+			if is_zero_approx(cur_pos.x) and is_zero_approx(cur_pos.z):
+				var tee_boxes: Dictionary = active_hole.get("Tee Boxes", {})
+				if not tee_boxes.is_empty():
+					var tee_pos: Array = MultiplayerManager.get_tee_position_from_boxes(tee_boxes, str(player.get("tee", "Blue")))
+					if tee_pos.size() >= 2 and (not is_zero_approx(float(tee_pos[0])) or not is_zero_approx(float(tee_pos[1]))):
+						player["position"] = Vector3(float(tee_pos[0]), 0.059435, float(tee_pos[1]))
+						player["last_starting_pos"] = player["position"]
 		if player.get("strokes", 0) == 0 and course_instance != null and course_instance.has_method("get_height"):
 			var is_driver = MultiplayerManager.current_club.to_lower() in ["dr", "driver", "1w"]
 			var offset_y = 0.059435 if is_driver else (GolfBall.GROUND_CENTER_HEIGHT + GolfBall.GROUND_SNAP_OFFSET)
@@ -4748,9 +5148,23 @@ func _on_active_player_changed(player: Dictionary) -> void:
 
 		_update_minimap()
 
+	_computer_turn_pending = false
+	_computer_turn_timer = 0.0
+	_computer_banner_hide_timer = 0.0
+	if _computer_shot_banner != null and is_instance_valid(_computer_shot_banner):
+		_computer_shot_banner.visible = false
+
 	if not player.get("holed_out", false):
 		is_player_turn_ready = true
-		if has_node("/root/LaunchMonitorManager"):
+		if ComputerPlayerAI.is_computer_player(player):
+			_computer_turn_pending = true
+			_computer_turn_timer = COMPUTER_TURN_DELAY_SECONDS
+			if _computer_shot_banner != null and is_instance_valid(_computer_shot_banner):
+				var club_str := MultiplayerManager.current_club if not MultiplayerManager.current_club.is_empty() else "Club"
+				if _computer_shot_banner_lbl != null:
+					_computer_shot_banner_lbl.text = "CPU • %s is lining up (%s)..." % [p_name, club_str]
+				_computer_shot_banner.visible = true
+		elif has_node("/root/LaunchMonitorManager"):
 			var lm = get_node("/root/LaunchMonitorManager")
 			if lm != null and lm.has_method("set_ready") and not lm.get("is_ready"):
 				lm.call("set_ready")
@@ -5467,7 +5881,7 @@ func _on_forfeit_pressed() -> void:
 				_on_forfeit_confirmed()
 		)
 	else:
-		title_lbl.text = "Concede Hole? 🏳️" if not is_multi else "Concede Hole: %s 🏳️" % p_name
+		title_lbl.text = "Concede Hole?" if not is_multi else "Concede Hole: %s" % p_name
 		if not is_multi:
 			msg_lbl.text = "Count this hole as in at %d strokes?\nYou will not need to hit on this hole anymore." % strokes
 		else:
@@ -5562,6 +5976,7 @@ func _on_online_waiting_banner_status_changed(is_waiting: bool, player_name: Str
 
 func _on_gimme_awarded(player: Dictionary, extra_strokes: int) -> void:
 	is_player_turn_ready = false
+	_refresh_career_live_standings(false)
 	if gimme_banner == null or gimme_title_lbl == null:
 		return
 		
@@ -5604,10 +6019,12 @@ func _on_gimme_awarded(player: Dictionary, extra_strokes: int) -> void:
 
 
 func _on_hole_completed(scores: Array) -> void:
+	_cancel_computer_turn()
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
 	is_player_turn_ready = false
 	reset_zoom_to_default()
+	_refresh_career_live_standings(true)
 	_scorecard_selected_hole_index = MultiplayerManager.current_hole_index
 	_populate_scorecard("hole_completed")
 	hud_scorecard.visible = true
@@ -5618,11 +6035,105 @@ func _on_hole_completed(scores: Array) -> void:
 	_focus_selected_hole_button()
 
 
+func _setup_career_mode_hooks() -> void:
+	if not has_node("/root/CareerManager"):
+		return
+	var cm = get_node("/root/CareerManager")
+	if not cm.is_career_round_active():
+		return
+	var hud_script := load("res://UI/CareerMode/Broadcast/career_broadcast_hud.gd")
+	var cer_script := load("res://UI/CareerMode/Broadcast/career_post_round_ceremony.gd")
+	var replayer_script := load("res://Player/remote_shot_replayer.gd")
+	var host_layer: Node = _tee_shot_canvas if _tee_shot_canvas != null else self
+	if hud_script != null:
+		_career_broadcast_hud = hud_script.new()
+		host_layer.add_child(_career_broadcast_hud)
+		_update_career_broadcast_hud_offset()
+		var mc = cm.get_match_controller()
+		if mc != null:
+			_career_broadcast_hud.call("set_pace_mode", mc.get_partner_pace_mode())
+			_career_broadcast_hud.call("update_broadcast_state", mc.active_round_context, mc.last_leaderboard_snapshot)
+			_career_broadcast_hud.connect("pace_mode_changed", func(m: String): mc.set_partner_pace_mode(m))
+		_career_broadcast_hud.connect("skip_partner_shot_requested", func():
+			if _career_quick_replayer != null and is_instance_valid(_career_quick_replayer) and _career_quick_replayer.has_method("is_replaying") and bool(_career_quick_replayer.call("is_replaying")):
+				_career_quick_replayer.call("skip_to_end")
+				return
+			if course_instance != null:
+				var pn = course_instance.get_node_or_null("Player")
+				if pn != null and pn.has_method("skip_to_rest"):
+					pn.call("skip_to_rest")
+		)
+	if cer_script != null:
+		_career_ceremony = cer_script.new()
+		host_layer.add_child(_career_ceremony)
+		_career_ceremony.connect("play_next_round_requested", func(): cm.start_next_tournament_round())
+		_career_ceremony.connect("return_to_career_hub_requested", func(): SceneManager.change_scene("res://UI/CareerMode/career_hub.tscn"))
+	if replayer_script != null:
+		_career_quick_replayer = replayer_script.new()
+		add_child(_career_quick_replayer)
+		if _career_quick_replayer.has_signal("replay_finished"):
+			_career_quick_replayer.connect("replay_finished", _on_career_quick_replay_finished)
+	if mulligan_btn != null and not cm.is_mulligan_allowed_in_active_round():
+		mulligan_btn.visible = false
+	if not cm.broadcast_event_emitted.is_connected(_on_career_broadcast_event):
+		cm.broadcast_event_emitted.connect(_on_career_broadcast_event)
+	if has_node("/root/LaunchMonitorManager"):
+		var lm = get_node("/root/LaunchMonitorManager")
+		if lm.has_signal("hit_ball") and not lm.hit_ball.is_connected(_on_career_pre_shot):
+			lm.hit_ball.connect(_on_career_pre_shot)
+	if not MultiplayerManager.shot_recorded.is_connected(_on_career_shot_recorded):
+		MultiplayerManager.shot_recorded.connect(_on_career_shot_recorded)
+
+
+func _on_career_broadcast_event(ev: Dictionary) -> void:
+	if _career_broadcast_hud != null and is_instance_valid(_career_broadcast_hud):
+		_career_broadcast_hud.call("show_broadcast_stinger", str(ev.get("headline", "")))
+
+
+func _on_career_pre_shot(_data: Dictionary) -> void:
+	if _career_broadcast_hud != null and is_instance_valid(_career_broadcast_hud):
+		_career_broadcast_hud.call("dismiss_stinger_for_aim")
+	if has_node("/root/CareerManager") and get_node("/root/CareerManager").is_career_round_active():
+		var pos: Vector3 = active_ball.global_position if active_ball != null else Vector3.ZERO
+		get_node("/root/CareerManager").get_match_controller().save_mid_round_checkpoint(get_node("/root/CareerManager"), true, pos)
+
+
+func _refresh_career_live_standings(hole_completed_now: bool = false) -> void:
+	if not has_node("/root/CareerManager"):
+		return
+	var cm = get_node("/root/CareerManager")
+	if not cm.is_career_round_active():
+		return
+	var mc = cm.get_match_controller()
+	if mc == null:
+		return
+	var lb: Array[Dictionary] = mc.refresh_live_leaderboard_from_multiplayer(cm, MultiplayerManager, hole_completed_now)
+	if _career_broadcast_hud != null and is_instance_valid(_career_broadcast_hud):
+		_career_broadcast_hud.call("update_broadcast_state", mc.active_round_context, lb)
+		_career_broadcast_hud.call("show_partner_lower_third", false)
+	if hud_scorecard != null and is_instance_valid(hud_scorecard) and hud_scorecard.visible and _scorecard_view_tab == "Tournament Standings":
+		_populate_scorecard_tournament_standings()
+
+
+func _on_career_shot_recorded(_p: Dictionary, _s: Dictionary) -> void:
+	_refresh_career_live_standings(false)
+
+
 func _on_game_over(scores: Array) -> void:
+	_cancel_computer_turn()
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
 	is_player_turn_ready = false
 	reset_zoom_to_default()
+	if has_node("/root/CareerManager") and get_node("/root/CareerManager").is_career_round_active():
+		var cm = get_node("/root/CareerManager")
+		var res: Dictionary = cm.complete_active_tournament_round(scores)
+		if _career_ceremony != null and is_instance_valid(_career_ceremony):
+			var ev_title := str(cm.get_match_controller().active_round_context.get("event_title", "Tour Event"))
+			_career_ceremony.call("present_round_result", res, ev_title)
+			_set_other_elements_visible(false)
+			GlobalSettings.play_golf_clap()
+			return
 	MultiplayerManager.is_finished = true
 	MultiplayerManager.save_current_match()
 	_populate_overview()
@@ -5689,13 +6200,181 @@ func _update_tee_shot_view(ball: Node, ball_is_moving: bool, ball_state_changed:
 
 
 func _on_tee_shot_split_started() -> void:
-	_hud_visible_before_tee_shot = _hud_elements_visible
+	if not _tee_shot_split_hud_suppressed:
+		_hud_visible_before_tee_shot = _hud_elements_visible
+		_tee_shot_split_hud_suppressed = true
 	_set_other_elements_visible(false)
 
 
 func _on_tee_shot_split_closed() -> void:
-	if _hud_visible_before_tee_shot:
-		_set_other_elements_visible(true)
+	if _tee_shot_split_hud_suppressed:
+		_tee_shot_split_hud_suppressed = false
+		if _hud_visible_before_tee_shot:
+			_set_other_elements_visible(true)
+
+
+func _cancel_career_quick_replay() -> void:
+	_career_quick_replay_pending_advance = false
+	if course_instance != null and "_defer_turn_advance_for_quick_replay" in course_instance:
+		course_instance.set("_defer_turn_advance_for_quick_replay", false)
+		course_instance.set("_quick_replay_deferred_turn_ready", false)
+	if _career_quick_replayer != null and is_instance_valid(_career_quick_replayer) and _career_quick_replayer.has_method("cancel"):
+		_career_quick_replayer.call("cancel")
+
+
+func _on_career_quick_replay_finished(_shot_event: Dictionary) -> void:
+	if not _career_quick_replay_pending_advance:
+		return
+	_career_quick_replay_pending_advance = false
+	if course_instance != null:
+		var pn = course_instance.get_node_or_null("Player")
+		if pn != null and pn.has_method("reset_ball"):
+			pn.call("reset_ball")
+		if course_instance.has_node("RangeUI"):
+			var rui = course_instance.get_node("RangeUI")
+			if rui.has_method("hide_skip_button"):
+				rui.call("hide_skip_button")
+			if rui.has_method("on_next_shot_started"):
+				rui.call("on_next_shot_started")
+	if MultiplayerManager != null:
+		MultiplayerManager.last_gimme_strokes = 0
+		MultiplayerManager.select_next_player()
+
+
+func _cancel_computer_turn() -> void:
+	_cancel_career_quick_replay()
+	_computer_turn_pending = false
+	_computer_turn_timer = 0.0
+	_computer_banner_hide_timer = 0.0
+	if _computer_shot_banner != null and is_instance_valid(_computer_shot_banner):
+		_computer_shot_banner.visible = false
+
+
+func _process_computer_turn(delta: float, ball_is_moving: bool) -> void:
+	if _computer_banner_hide_timer > 0.0:
+		_computer_banner_hide_timer -= delta
+		if _computer_banner_hide_timer <= 0.0 and not _computer_turn_pending:
+			if _computer_shot_banner != null and is_instance_valid(_computer_shot_banner):
+				_computer_shot_banner.visible = false
+
+	if not _computer_turn_pending:
+		return
+
+	var active_p: Dictionary = MultiplayerManager.get_active_player()
+	if active_p.is_empty() or not ComputerPlayerAI.is_computer_player(active_p) or bool(active_p.get("holed_out", false)):
+		_cancel_computer_turn()
+		return
+
+	if ball_is_moving:
+		return
+
+	# Pause countdown while any modal/scorecard/overview/menu is open
+	var is_modal_open: bool = hud_scorecard.visible or hud_overview.visible or (hud_manage_players != null and hud_manage_players.visible)
+	if not is_modal_open and has_node("/root/UIFocusGuard"):
+		var ufg = get_node("/root/UIFocusGuard")
+		if ufg != null and ufg.has_method("is_modal_active") and bool(ufg.call("is_modal_active")):
+			is_modal_open = true
+	if is_modal_open:
+		return
+
+	_computer_turn_timer -= delta
+	if _computer_turn_timer <= 0.0:
+		_computer_turn_pending = false
+		_execute_computer_shot()
+
+
+func _execute_computer_shot() -> void:
+	var active_p: Dictionary = MultiplayerManager.get_active_player()
+	if active_p.is_empty() or not ComputerPlayerAI.is_computer_player(active_p) or bool(active_p.get("holed_out", false)):
+		_cancel_computer_turn()
+		return
+	if int(active_p.get("strokes", 0)) >= 10 and MultiplayerManager.has_method("concede_hole"):
+		_cancel_computer_turn()
+		MultiplayerManager.concede_hole()
+		return
+	if course_instance == null or active_ball == null:
+		_cancel_computer_turn()
+		return
+	var player_node = course_instance.get_node_or_null("Player")
+	if player_node == null or not player_node.has_method("hit_computer_shot"):
+		_cancel_computer_turn()
+		return
+
+	var ball_pos: Vector3 = active_ball.global_position
+	var pin_pos: Vector3 = course_instance.get("current_hole_location") if course_instance.get("current_hole_location") != null else MultiplayerManager.current_pin_position
+	var aim_pos: Vector3 = course_instance.get("aim_target_pos") if course_instance.get("aim_target_pos") != null else pin_pos
+	if aim_pos.is_zero_approx():
+		aim_pos = pin_pos
+
+	var is_putt: bool = is_default_club_putter() or is_player_on_green()
+	var lie_type: String = str(active_ball.lie_type) if "lie_type" in active_ball else str(active_p.get("lie_type", "fairway"))
+	var club: String = MultiplayerManager.current_club if not MultiplayerManager.current_club.is_empty() else ("Pt" if is_putt else "Dr")
+	var eff_green_speed: float = 5.0
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.has_method("get_effective_green_speed"):
+			eff_green_speed = float(gs.call("get_effective_green_speed"))
+	var is_rain: bool = RainPhysics.is_rain_active()
+	var shot_red: float = float(player_node.get("current_shot_reduction")) if "current_shot_reduction" in player_node else 0.0
+
+	var ctx := {
+		"ball_pos": ball_pos,
+		"target_pos": aim_pos,
+		"pin_pos": pin_pos,
+		"club": club,
+		"lie_type": lie_type,
+		"is_putt": is_putt,
+		"skill_level": str(active_p.get("skill_level", ComputerPlayerAI.DEFAULT_SKILL_LEVEL)),
+		"effective_green_speed": eff_green_speed,
+		"is_rain": is_rain,
+		"shot_reduction": shot_red,
+	}
+	var shot_data: Dictionary = {}
+	var is_career_partner := bool(active_p.get("is_career_partner", false))
+	if is_career_partner:
+		var g_prof: Dictionary = active_p.get("career_golfer_profile", {})
+		var dist_yds := Vector2(aim_pos.x - ball_pos.x, aim_pos.z - ball_pos.z).length() * 1.0936133
+		club = ComputerPlayerAI.select_career_partner_club(dist_yds, aim_pos.y - ball_pos.y, lie_type, shot_red, g_prof)
+		MultiplayerManager.current_club = club
+		ctx["club"] = club
+		var tot_h := maxi(1, MultiplayerManager.hole_ids.size())
+		var is_press := (MultiplayerManager.current_hole_index + 1) >= (tot_h - 3)
+		shot_data = ComputerPlayerAI.generate_career_partner_shot(ctx, g_prof, is_press)
+		if _career_broadcast_hud != null and is_instance_valid(_career_broadcast_hud):
+			_career_broadcast_hud.call("show_partner_lower_third", true, str(active_p.get("name", "Partner")), "GRP", int(active_p.get("total_strokes", 0)), club)
+	else:
+		shot_data = ComputerPlayerAI.generate_shot_data(ctx)
+	var p_name: String = str(active_p.get("name", "Computer"))
+	if _computer_shot_banner != null and is_instance_valid(_computer_shot_banner):
+		if _computer_shot_banner_lbl != null:
+			_computer_shot_banner_lbl.text = "CPU • %s swings! (%s)" % [p_name, club]
+		_computer_shot_banner.visible = not is_career_partner
+		_computer_banner_hide_timer = 1.6
+
+	if is_career_partner and _career_broadcast_hud != null and str(_career_broadcast_hud.call("get_pace_mode")) == "quick_trace":
+		var start_p: Vector3 = active_ball.global_position
+		if "_defer_turn_advance_for_quick_replay" in course_instance:
+			course_instance.set("_defer_turn_advance_for_quick_replay", true)
+			course_instance.set("_quick_replay_deferred_turn_ready", false)
+		player_node.call("hit_computer_shot", shot_data)
+		if player_node.has_method("skip_to_rest"):
+			player_node.call("skip_to_rest")
+		var end_p: Vector3 = active_ball.global_position
+		var did_defer: bool = false
+		if "_defer_turn_advance_for_quick_replay" in course_instance:
+			did_defer = bool(course_instance.get("_quick_replay_deferred_turn_ready"))
+			course_instance.set("_defer_turn_advance_for_quick_replay", false)
+			course_instance.set("_quick_replay_deferred_turn_ready", false)
+		if did_defer:
+			if _career_quick_replayer != null and is_instance_valid(_career_quick_replayer):
+				var tracer_ref = player_node.get("current_tracer") if "current_tracer" in player_node else null
+				_career_quick_replay_pending_advance = true
+				_career_quick_replayer.call("play_remote_shot", active_ball, {"start": start_p, "end": end_p, "club": club}, tracer_ref)
+			else:
+				MultiplayerManager.select_next_player()
+		return
+
+	player_node.call("hit_computer_shot", shot_data)
 
 
 func _process(_delta: float) -> void:
@@ -5718,7 +6397,7 @@ func _process(_delta: float) -> void:
 			ball = player_node.get("ball")
 			active_ball = ball
 
-	var ball_is_moving: bool = (ball != null and ball.state != PhysicsEnums.BallState.REST)
+	var ball_is_moving: bool = (ball != null and (ball.state != PhysicsEnums.BallState.REST or bool(ball.get("is_replaying_remote_shot"))))
 	var ball_state_changed: bool = ball_is_moving != _prev_ball_moving
 	if ball_state_changed:
 		_prev_ball_moving = ball_is_moving
@@ -5732,12 +6411,14 @@ func _process(_delta: float) -> void:
 				som.call("on_ready_for_shot")
 
 	_update_tee_shot_view(ball, ball_is_moving, ball_state_changed, _delta)
+	_process_computer_turn(_delta, ball_is_moving)
 
+	var is_computer_up: bool = MultiplayerManager.is_active_player_computer()
 	if mulligan_btn != null and mulligan_btn.visible:
 		if _is_online_match():
 			mulligan_btn.visible = false
 		else:
-			var can_mull = MultiplayerManager.can_mulligan() and not ball_is_moving and not hud_scorecard.visible and not hud_overview.visible
+			var can_mull = (not is_computer_up) and MultiplayerManager.can_mulligan() and not ball_is_moving and not hud_scorecard.visible and not hud_overview.visible
 			mulligan_btn.disabled = not can_mull
 
 	if forfeit_btn != null:
@@ -5745,7 +6426,7 @@ func _process(_delta: float) -> void:
 		var active_p = MultiplayerManager.get_active_player()
 		var p_strokes = active_p.get("strokes", 0) if not active_p.is_empty() else 0
 		var p_holed = active_p.get("holed_out", false) if not active_p.is_empty() else true
-		var should_show_forfeit = _hud_elements_visible and (_is_spectating() or (is_match_play and (p_strokes >= 10 or _is_online_match()) and not p_holed))
+		var should_show_forfeit = _hud_elements_visible and not is_computer_up and (_is_spectating() or (is_match_play and (p_strokes >= 10 or _is_online_match()) and not p_holed))
 		forfeit_btn.visible = should_show_forfeit
 		if should_show_forfeit:
 			forfeit_btn.disabled = ball_is_moving or hud_scorecard.visible or hud_overview.visible or (hud_manage_players != null and hud_manage_players.visible)
@@ -5781,6 +6462,11 @@ func _process(_delta: float) -> void:
 			_last_hud_player_name = name_str
 			_last_hud_hole_index = hole_idx
 			_update_top_hud(active_player)
+		else:
+			var now_sec := Time.get_ticks_msec() / 1000.0
+			if (now_sec - _last_hud_meta_refresh_time) >= 0.25:
+				_last_hud_meta_refresh_time = now_sec
+				_update_live_conditions_hud(active_player)
 			
 	# Manage 2D overlays and 3D map markers for multiplayer ball tracking
 	if _overlay_node != null:
@@ -6100,9 +6786,9 @@ func _update_minimap() -> void:
 	# Check if the course is in full-screen aerial view
 	var is_aerial = course_instance.get("is_aerial_view") as bool if course_instance.get("is_aerial_view") != null else false
 	
-	# The box shouldn't show at all when the full-screen aerial view is active
+	# The box shouldn't show at all when the full-screen aerial view is active or HUD elements are suppressed
 	if _minimap_group != null:
-		_minimap_group.visible = not is_aerial
+		_minimap_group.visible = _hud_elements_visible and not is_aerial
 		
 	var ball = active_ball
 	if ball == null:
@@ -6694,7 +7380,7 @@ func aim_at_world_position(target_pos: Vector3) -> void:
 
 	var dist_yds = int(ball_pos.distance_to(target_pos) * 1.09361)
 	if _minimap_hint_label != null:
-		_minimap_hint_label.text = "🎯 Aim: %d YDS" % dist_yds
+		_minimap_hint_label.text = "Aim: %d YDS" % dist_yds
 
 	_update_minimap()
 
@@ -6702,50 +7388,65 @@ func aim_at_world_position(target_pos: Vector3) -> void:
 func apply_material_button_style(btn: Button, bg_color: Color):
 	var style_normal = StyleBoxFlat.new()
 	style_normal.bg_color = bg_color
-	style_normal.corner_radius_top_left = 20 # Pill style
-	style_normal.corner_radius_top_right = 20
-	style_normal.corner_radius_bottom_left = 20
-	style_normal.corner_radius_bottom_right = 20
-	style_normal.content_margin_left = 18
-	style_normal.content_margin_right = 18
-	style_normal.content_margin_top = 12
-	style_normal.content_margin_bottom = 12
+	style_normal.border_width_left = 1
+	style_normal.border_width_top = 1
+	style_normal.border_width_right = 1
+	style_normal.border_width_bottom = 1
+	style_normal.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	style_normal.corner_radius_top_left = 10
+	style_normal.corner_radius_top_right = 10
+	style_normal.corner_radius_bottom_left = 10
+	style_normal.corner_radius_bottom_right = 10
+	style_normal.content_margin_left = 16
+	style_normal.content_margin_right = 16
+	style_normal.content_margin_top = 10
+	style_normal.content_margin_bottom = 10
 
 	var style_hover = style_normal.duplicate()
-	style_hover.bg_color = bg_color.lightened(0.15)
+	style_hover.bg_color = bg_color.lightened(0.14)
+	style_hover.border_color = ThemeManager.COLOR_BORDER_FOCUS
 
 	var style_pressed = style_normal.duplicate()
 	style_pressed.bg_color = bg_color.darkened(0.15)
 
 	var style_disabled = style_normal.duplicate()
-	style_disabled.bg_color = Color(0.3, 0.3, 0.3, 0.5)
+	style_disabled.bg_color = Color(0.12, 0.14, 0.18, 0.55)
 
 	var style_focus = style_normal.duplicate()
-	style_focus.border_color = Color(0.35, 0.82, 1.0, 0.95)
-	style_focus.border_width_left = 3
-	style_focus.border_width_top = 3
-	style_focus.border_width_right = 3
-	style_focus.border_width_bottom = 3
+	style_focus.border_color = ThemeManager.COLOR_ACCENT_CYAN
+	style_focus.border_width_left = 2
+	style_focus.border_width_top = 2
+	style_focus.border_width_right = 2
+	style_focus.border_width_bottom = 2
 
 	btn.add_theme_stylebox_override("normal", style_normal)
 	btn.add_theme_stylebox_override("hover", style_hover)
 	btn.add_theme_stylebox_override("pressed", style_pressed)
 	btn.add_theme_stylebox_override("disabled", style_disabled)
 	btn.add_theme_stylebox_override("focus", style_focus)
-	btn.add_theme_color_override("font_color", Color.WHITE)
+	btn.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	btn.add_theme_color_override("font_hover_color", Color.WHITE)
 	btn.add_theme_color_override("font_pressed_color", Color.WHITE)
+	if not btn.has_theme_font_override("font"):
+		var ui_f := ThemeManager.get_ui_font("semibold")
+		if ui_f != null:
+			btn.add_theme_font_override("font", ui_f)
 	if not btn.has_theme_font_size_override("font_size"):
-		btn.add_theme_font_size_override("font_size", 16)
+		btn.add_theme_font_size_override("font_size", 15)
 	if btn.custom_minimum_size.y < 48:
 		btn.custom_minimum_size.y = 48
 
 
 func apply_circular_button_style(btn: Button, bg_color: Color):
-	var radius = int(btn.custom_minimum_size.y / 2.0) if btn.custom_minimum_size.y > 0 else 32
+	var radius = int(btn.custom_minimum_size.y / 2.0) if btn.custom_minimum_size.y > 0 else 28
 	var margin = int(btn.custom_minimum_size.y * 0.18) if btn.custom_minimum_size.y > 0 else 10
 	var style_normal = StyleBoxFlat.new()
 	style_normal.bg_color = bg_color
+	style_normal.border_width_left = 1
+	style_normal.border_width_top = 1
+	style_normal.border_width_right = 1
+	style_normal.border_width_bottom = 1
+	style_normal.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 	style_normal.corner_radius_top_left = radius
 	style_normal.corner_radius_top_right = radius
 	style_normal.corner_radius_bottom_left = radius
@@ -6756,20 +7457,21 @@ func apply_circular_button_style(btn: Button, bg_color: Color):
 	style_normal.content_margin_bottom = margin
 
 	var style_hover = style_normal.duplicate()
-	style_hover.bg_color = bg_color.lightened(0.15)
+	style_hover.bg_color = bg_color.lightened(0.16)
+	style_hover.border_color = ThemeManager.COLOR_BORDER_FOCUS
 
 	var style_pressed = style_normal.duplicate()
 	style_pressed.bg_color = bg_color.darkened(0.15)
 
 	var style_disabled = style_normal.duplicate()
-	style_disabled.bg_color = Color(0.2, 0.2, 0.2, 0.4)
+	style_disabled.bg_color = Color(0.08, 0.10, 0.14, 0.45)
 
 	var style_circ_focus = style_normal.duplicate()
-	style_circ_focus.border_color = Color(0.35, 0.82, 1.0, 0.95)
-	style_circ_focus.border_width_left = 3
-	style_circ_focus.border_width_top = 3
-	style_circ_focus.border_width_right = 3
-	style_circ_focus.border_width_bottom = 3
+	style_circ_focus.border_color = ThemeManager.COLOR_ACCENT_CYAN
+	style_circ_focus.border_width_left = 2
+	style_circ_focus.border_width_top = 2
+	style_circ_focus.border_width_right = 2
+	style_circ_focus.border_width_bottom = 2
 
 	btn.add_theme_stylebox_override("normal", style_normal)
 	btn.add_theme_stylebox_override("hover", style_hover)
@@ -6820,6 +7522,37 @@ func _update_helpers_scroll_layout() -> void:
 		dist_shift = 220 if is_mob else 160
 
 	right_panel.offset_left = -280 - shift - dist_shift
+	_update_career_broadcast_hud_offset()
+
+
+func _compute_career_broadcast_hud_top_offset() -> float:
+	var base_top_y := 144.0
+	var max_bottom_y := 0.0
+
+	if club_selector_node != null and is_instance_valid(club_selector_node) and club_selector_node.visible:
+		if club_selector_node.has_method("is_dropdown_open") and club_selector_node.call("is_dropdown_open"):
+			var club_bottom_y := float(club_selector_node.call("get_dropdown_bottom_y"))
+			max_bottom_y = maxf(max_bottom_y, club_bottom_y + 10.0)
+
+	if toggles_scroll != null and is_instance_valid(toggles_scroll) and toggles_scroll.visible and right_panel != null and is_instance_valid(right_panel) and right_panel.visible:
+		var panel_top_y := right_panel.offset_top
+		var content_h := 0.0
+		if toggles_container != null and is_instance_valid(toggles_container):
+			content_h = toggles_container.get_combined_minimum_size().y
+		var visible_h := content_h
+		if toggles_scroll.size.y > 0.0:
+			visible_h = minf(content_h, toggles_scroll.size.y)
+		if visible_h > 0.0:
+			max_bottom_y = maxf(max_bottom_y, panel_top_y + visible_h + 12.0)
+
+	return maxf(base_top_y, max_bottom_y)
+
+
+func _update_career_broadcast_hud_offset() -> void:
+	if _career_broadcast_hud == null or not is_instance_valid(_career_broadcast_hud):
+		return
+	if _career_broadcast_hud.has_method("set_top_offset"):
+		_career_broadcast_hud.call("set_top_offset", _compute_career_broadcast_hud_top_offset())
 
 
 func _set_helpers_visible(is_vis: bool) -> void:
@@ -7242,13 +7975,14 @@ func _refresh_scorecard_add_player_section() -> void:
 		
 	select_opt.clear()
 	select_opt.add_item("New Golfer...", 0)
+	select_opt.add_item("Computer (AI)", 1)
 	
 	var active_names = []
 	for p in MultiplayerManager.players:
 		active_names.append(p.get("name", "").to_lower())
 		
 	var saved_golfers = MultiplayerManager.get_registered_players()
-	var s_idx = 1
+	var s_idx = 2
 	for g in saved_golfers:
 		var g_name = g.get("name", "")
 		if not g_name.is_empty() and not active_names.has(g_name.to_lower()):
@@ -7304,7 +8038,377 @@ func _on_scorecard_settings_toggled() -> void:
 		_focus_selected_hole_button()
 
 
+func _is_career_tournament_active() -> bool:
+	return has_node("/root/CareerManager") and get_node("/root/CareerManager").is_career_round_active()
+
+
+func _get_scorecard_tab_options(num_holes: int) -> Array[String]:
+	var opts: Array[String] = []
+	if num_holes > 9:
+		opts = ["All", "Front 9", "Back 9"]
+	elif _is_career_tournament_active():
+		opts = ["All"]
+	if _is_career_tournament_active():
+		opts.append("Tournament Standings")
+	return opts
+
+
+static func _format_tournament_to_par(tp: int) -> String:
+	if tp == 0:
+		return "E"
+	return ("+%d" % tp) if tp > 0 else str(tp)
+
+
+func _populate_scorecard_tournament_standings() -> void:
+	if _scorecard_standings_container == null or not is_instance_valid(_scorecard_standings_container):
+		return
+	for child in _scorecard_standings_container.get_children():
+		_scorecard_standings_container.remove_child(child)
+		child.queue_free()
+
+	if not _is_career_tournament_active():
+		return
+
+	var cm = get_node("/root/CareerManager")
+	var mc = cm.get_match_controller()
+	var ctx: Dictionary = mc.active_round_context if mc != null else {}
+	var leaderboard: Array[Dictionary] = mc.last_leaderboard_snapshot if mc != null else []
+
+	var title := str(ctx.get("event_title", "Tour Event"))
+	var rnum := int(ctx.get("round_num", 1))
+	var tot_r := int(ctx.get("total_rounds", 1))
+	var is_major := str(ctx.get("event_type", "")) == "major"
+	var human_id := str(ctx.get("human_member_key", ""))
+	var partner_id := str(ctx.get("partner_info", {}).get("golfer_id", ""))
+	var rival_id := str(ctx.get("active_rival_id", ""))
+	var cut_cnt := int(ctx.get("cut_line_count", 0))
+
+	# Locate human & rival rows for header badges and summary strip
+	var human_row: Dictionary = {}
+	var rival_tp := 0
+	var rival_name := ""
+	var has_rival := false
+	for row in leaderboard:
+		var eid := str(row.get("entity_id", ""))
+		if eid == human_id or bool(row.get("is_human", false)):
+			human_row = row
+		if not rival_id.is_empty() and eid == rival_id:
+			has_rival = true
+			rival_tp = int(row.get("to_par", 0))
+			rival_name = str(row.get("name", "RIVAL")).to_upper().substr(0, 14)
+
+	# Wrap standings content with right margin so the vertical scrollbar never overlaps the THRU column
+	var standings_margin := MarginContainer.new()
+	standings_margin.name = "StandingsMargin"
+	standings_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	standings_margin.add_theme_constant_override("margin_right", 36)
+	_scorecard_standings_container.add_child(standings_margin)
+
+	var standings_vb := VBoxContainer.new()
+	standings_vb.name = "StandingsInnerVBox"
+	standings_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	standings_vb.add_theme_constant_override("separation", 10)
+	standings_margin.add_child(standings_vb)
+
+	# 1. Event Header Banner
+	var banner := PanelContainer.new()
+	banner.name = "StandingsHeaderBanner"
+	banner.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var accent_col := ThemeManager.COLOR_ACCENT_GOLD if is_major else ThemeManager.COLOR_ACCENT_CYAN
+	ThemeManager.apply_broadcast_card_style(banner, accent_col, false, 10, 14)
+	standings_vb.add_child(banner)
+
+	var banner_hb := HBoxContainer.new()
+	banner_hb.add_theme_constant_override("separation", 12)
+	banner_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner.add_child(banner_hb)
+
+	banner_hb.add_child(_UIIcons.create_icon_rect("leaderboard_podium", 20, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT if is_major else ThemeManager.COLOR_ACCENT_CYAN_BRIGHT))
+
+	var title_vb := VBoxContainer.new()
+	title_vb.add_theme_constant_override("separation", 2)
+	title_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_hb.add_child(title_vb)
+
+	var ev_lbl := Label.new()
+	ev_lbl.text = "%s  •  ROUND %d OF %d" % [title.to_upper(), rnum, tot_r]
+	ThemeManager.apply_display_font(ev_lbl, 19, "bold")
+	ev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD if is_major else ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	title_vb.add_child(ev_lbl)
+
+	var sub_parts: Array[String] = []
+	var proj_rank := int(ctx.get("projected_fedex_rank", 0))
+	if proj_rank > 0:
+		sub_parts.append("PROJECTED RANK #%d" % proj_rank)
+	if has_rival and not human_row.is_empty():
+		var diff := rival_tp - int(human_row.get("to_par", 0))
+		var status := ("+%d UP" % diff) if diff > 0 else (("-%d DN" % abs(diff)) if diff < 0 else "ALL SQUARE")
+		sub_parts.append("RIVAL WATCH VS %s: %s" % [rival_name, status])
+	if not sub_parts.is_empty():
+		var sub_lbl := Label.new()
+		sub_lbl.text = "  •  ".join(sub_parts)
+		ThemeManager.apply_mono_font(sub_lbl, 12, "bold")
+		sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		title_vb.add_child(sub_lbl)
+
+	var cut_tp := 0
+	var has_cut := (cut_cnt > 0 and leaderboard.size() > cut_cnt)
+	var status_lbl := Label.new()
+	status_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	if has_cut:
+		cut_tp = int(leaderboard[cut_cnt - 1].get("to_par", 0))
+		status_lbl.text = "PROJECTED CUT: %s (Top %d & ties)" % [_format_tournament_to_par(cut_tp), cut_cnt]
+		status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+	else:
+		status_lbl.text = "TOUR STANDINGS LIVE"
+		status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+	ThemeManager.apply_mono_font(status_lbl, 12, "bold")
+	banner_hb.add_child(status_lbl)
+
+	if leaderboard.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = "Live tournament standings will appear once play begins."
+		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		empty_lbl.custom_minimum_size = Vector2(0, 80)
+		empty_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		ThemeManager.apply_ui_font(empty_lbl, 15, "medium")
+		empty_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		standings_vb.add_child(empty_lbl)
+		return
+
+	# 2. Compact "Your Standing" Summary Strip
+	if not human_row.is_empty():
+		var you_strip := PanelContainer.new()
+		you_strip.name = "PlayerStandingSummary"
+		you_strip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var you_style := StyleBoxFlat.new()
+		you_style.bg_color = Color(0.14, 0.12, 0.05, 0.92)
+		you_style.border_width_left = 3
+		you_style.border_width_top = 1
+		you_style.border_width_right = 1
+		you_style.border_width_bottom = 1
+		you_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
+		you_style.corner_radius_top_left = 8
+		you_style.corner_radius_top_right = 8
+		you_style.corner_radius_bottom_left = 8
+		you_style.corner_radius_bottom_right = 8
+		you_style.content_margin_left = 14
+		you_style.content_margin_right = 14
+		you_style.content_margin_top = 8
+		you_style.content_margin_bottom = 8
+		you_strip.add_theme_stylebox_override("panel", you_style)
+		standings_vb.add_child(you_strip)
+
+		var yhb := HBoxContainer.new()
+		yhb.add_theme_constant_override("separation", 20)
+		you_strip.add_child(yhb)
+
+		var you_pos_lbl := Label.new()
+		you_pos_lbl.text = "YOUR POSITION: %s" % str(human_row.get("pos_label", "-"))
+		ThemeManager.apply_mono_font(you_pos_lbl, 14, "bold")
+		you_pos_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+		yhb.add_child(you_pos_lbl)
+
+		var you_name_lbl := Label.new()
+		you_name_lbl.text = str(human_row.get("name", "Player"))
+		you_name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_ui_font(you_name_lbl, 14, "bold")
+		you_name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		yhb.add_child(you_name_lbl)
+
+		var you_today_lbl := Label.new()
+		you_today_lbl.text = "TODAY: %s" % _format_tournament_to_par(int(human_row.get("round_to_par", 0)))
+		ThemeManager.apply_mono_font(you_today_lbl, 13, "semibold")
+		you_today_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		yhb.add_child(you_today_lbl)
+
+		var you_tot_lbl := Label.new()
+		you_tot_lbl.text = "TOTAL: %s" % _format_tournament_to_par(int(human_row.get("to_par", 0)))
+		ThemeManager.apply_mono_font(you_tot_lbl, 14, "bold")
+		you_tot_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+		yhb.add_child(you_tot_lbl)
+
+		var you_thru_lbl := Label.new()
+		you_thru_lbl.text = "THRU: %s" % str(human_row.get("thru_label", "-"))
+		ThemeManager.apply_mono_font(you_thru_lbl, 13, "semibold")
+		you_thru_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		yhb.add_child(you_thru_lbl)
+
+	# 3. Full Leaderboard Table
+	var table_vb := VBoxContainer.new()
+	table_vb.name = "StandingsTable"
+	table_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	table_vb.add_theme_constant_override("separation", 3)
+	standings_vb.add_child(table_vb)
+
+	# Table Column Header
+	var hdr_panel := PanelContainer.new()
+	hdr_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var hdr_style := StyleBoxFlat.new()
+	hdr_style.bg_color = Color(0.05, 0.08, 0.13, 0.98)
+	hdr_style.border_width_bottom = 2
+	hdr_style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	hdr_style.content_margin_left = 14
+	hdr_style.content_margin_right = 14
+	hdr_style.content_margin_top = 8
+	hdr_style.content_margin_bottom = 8
+	hdr_panel.add_theme_stylebox_override("panel", hdr_style)
+	table_vb.add_child(hdr_panel)
+
+	var hdr_hb := HBoxContainer.new()
+	hdr_hb.add_theme_constant_override("separation", 12)
+	hdr_panel.add_child(hdr_hb)
+
+	var make_hdr_lbl := func(txt: String, min_w: float, align: HorizontalAlignment, expand: bool = false) -> Label:
+		var lbl := Label.new()
+		lbl.text = txt
+		lbl.horizontal_alignment = align
+		if expand:
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		else:
+			lbl.custom_minimum_size = Vector2(min_w, 0)
+		ThemeManager.apply_ui_font(lbl, 12, "bold")
+		lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		return lbl
+
+	hdr_hb.add_child(make_hdr_lbl.call("POS", 64.0, HORIZONTAL_ALIGNMENT_LEFT))
+	hdr_hb.add_child(make_hdr_lbl.call("PLAYER", 0.0, HORIZONTAL_ALIGNMENT_LEFT, true))
+	hdr_hb.add_child(make_hdr_lbl.call("TODAY", 84.0, HORIZONTAL_ALIGNMENT_RIGHT))
+	hdr_hb.add_child(make_hdr_lbl.call("TOTAL", 84.0, HORIZONTAL_ALIGNMENT_RIGHT))
+	hdr_hb.add_child(make_hdr_lbl.call("THRU", 76.0, HORIZONTAL_ALIGNMENT_RIGHT))
+
+	# Table Data Rows
+	var cut_line_inserted := false
+	for i in range(leaderboard.size()):
+		var row := leaderboard[i]
+		var tp := int(row.get("to_par", 0))
+
+		if has_cut and not cut_line_inserted and tp > cut_tp:
+			cut_line_inserted = true
+			var cut_panel := PanelContainer.new()
+			cut_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			var cut_style := StyleBoxFlat.new()
+			cut_style.bg_color = Color(0.24, 0.07, 0.08, 0.65)
+			cut_style.border_width_top = 1
+			cut_style.border_width_bottom = 1
+			cut_style.border_color = Color(0.88, 0.32, 0.32, 0.85)
+			cut_style.content_margin_left = 14
+			cut_style.content_margin_right = 14
+			cut_style.content_margin_top = 4
+			cut_style.content_margin_bottom = 4
+			cut_panel.add_theme_stylebox_override("panel", cut_style)
+			var cut_lbl := Label.new()
+			cut_lbl.text = "PROJECTED CUT LINE  •  %s (Top %d & ties)" % [_format_tournament_to_par(cut_tp), cut_cnt]
+			cut_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			ThemeManager.apply_mono_font(cut_lbl, 11, "bold")
+			cut_lbl.add_theme_color_override("font_color", Color(1.0, 0.62, 0.62))
+			cut_panel.add_child(cut_lbl)
+			table_vb.add_child(cut_panel)
+
+		var eid := str(row.get("entity_id", ""))
+		var is_you := (eid == human_id) or bool(row.get("is_human", false))
+		var is_partner := (not partner_id.is_empty() and eid == partner_id)
+		var is_rival := (not rival_id.is_empty() and eid == rival_id)
+		var is_ghost := bool(row.get("is_ghost_peer", false))
+
+		var row_panel := PanelContainer.new()
+		row_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var r_style := StyleBoxFlat.new()
+		if is_you:
+			r_style.bg_color = Color(0.16, 0.13, 0.05, 0.94)
+			r_style.border_width_left = 3
+			r_style.border_width_top = 1
+			r_style.border_width_right = 1
+			r_style.border_width_bottom = 1
+			r_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
+		elif is_partner:
+			r_style.bg_color = Color(0.06, 0.13, 0.19, 0.88)
+			r_style.border_width_left = 3
+			r_style.border_color = ThemeManager.COLOR_ACCENT_CYAN
+		else:
+			r_style.bg_color = Color(0.06, 0.09, 0.14, 0.84) if (i % 2 == 0) else Color(0.045, 0.07, 0.11, 0.84)
+		r_style.corner_radius_top_left = 5
+		r_style.corner_radius_top_right = 5
+		r_style.corner_radius_bottom_left = 5
+		r_style.corner_radius_bottom_right = 5
+		r_style.content_margin_left = 14
+		r_style.content_margin_right = 14
+		r_style.content_margin_top = 7
+		r_style.content_margin_bottom = 7
+		row_panel.add_theme_stylebox_override("panel", r_style)
+		table_vb.add_child(row_panel)
+
+		var rhb := HBoxContainer.new()
+		rhb.add_theme_constant_override("separation", 12)
+		row_panel.add_child(rhb)
+
+		var pos_lbl := Label.new()
+		pos_lbl.text = str(row.get("pos_label", "-"))
+		pos_lbl.custom_minimum_size = Vector2(64, 0)
+		ThemeManager.apply_mono_font(pos_lbl, 14, "bold")
+		pos_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD if is_you else ThemeManager.COLOR_TEXT_MUTED)
+		rhb.add_child(pos_lbl)
+
+		var name_hb := HBoxContainer.new()
+		name_hb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_hb.add_theme_constant_override("separation", 8)
+		rhb.add_child(name_hb)
+
+		if is_rival:
+			name_hb.add_child(_UIIcons.create_icon_rect("swords", 15, ThemeManager.COLOR_ACCENT_CRIMSON))
+		elif is_ghost:
+			name_hb.add_child(_UIIcons.create_icon_rect("user_avatar", 15, ThemeManager.COLOR_ACCENT_CYAN))
+
+		var name_lbl := Label.new()
+		name_lbl.text = str(row.get("name", ""))
+		ThemeManager.apply_ui_font(name_lbl, 14, "bold" if is_you else "semibold")
+		name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD if is_you else ThemeManager.COLOR_TEXT_PRIMARY)
+		name_hb.add_child(name_lbl)
+
+		if is_you:
+			var you_tag := Label.new()
+			you_tag.text = "YOU"
+			ThemeManager.apply_mono_font(you_tag, 11, "bold")
+			you_tag.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+			name_hb.add_child(you_tag)
+		elif is_partner:
+			var grp_tag := Label.new()
+			grp_tag.text = "GROUP"
+			ThemeManager.apply_mono_font(grp_tag, 11, "bold")
+			grp_tag.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+			name_hb.add_child(grp_tag)
+
+		var r_tp := int(row.get("round_to_par", 0))
+		var today_lbl := Label.new()
+		today_lbl.text = _format_tournament_to_par(r_tp)
+		today_lbl.custom_minimum_size = Vector2(84, 0)
+		today_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		ThemeManager.apply_mono_font(today_lbl, 14, "semibold")
+		var today_col := ThemeManager.COLOR_TEXT_SUCCESS if r_tp < 0 else (Color(0.95, 0.52, 0.52) if r_tp > 0 else ThemeManager.COLOR_TEXT_SECONDARY)
+		today_lbl.add_theme_color_override("font_color", today_col)
+		rhb.add_child(today_lbl)
+
+		var tot_lbl := Label.new()
+		tot_lbl.text = _format_tournament_to_par(tp)
+		tot_lbl.custom_minimum_size = Vector2(84, 0)
+		tot_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		ThemeManager.apply_mono_font(tot_lbl, 15, "bold")
+		var tot_col := ThemeManager.COLOR_TEXT_GOLD if is_you else (ThemeManager.COLOR_TEXT_SUCCESS if tp < 0 else (Color(0.95, 0.52, 0.52) if tp > 0 else ThemeManager.COLOR_TEXT_PRIMARY))
+		tot_lbl.add_theme_color_override("font_color", tot_col)
+		rhb.add_child(tot_lbl)
+
+		var thru_lbl := Label.new()
+		thru_lbl.text = str(row.get("thru_label", "-"))
+		thru_lbl.custom_minimum_size = Vector2(76, 0)
+		thru_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		ThemeManager.apply_mono_font(thru_lbl, 13, "medium")
+		thru_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		rhb.add_child(thru_lbl)
+
+
 func _select_scorecard_hole(hole_idx: int) -> void:
+	if _scorecard_view_tab == "Tournament Standings":
+		return
 	var num_holes = MultiplayerManager.hole_ids.size()
 	if num_holes == 0:
 		return
@@ -7322,7 +8426,17 @@ func _select_scorecard_hole(hole_idx: int) -> void:
 
 
 func _focus_selected_hole_button() -> void:
-	if not is_instance_valid(scorecard_grid) or not is_inside_tree():
+	if not is_instance_valid(hud_scorecard) or not is_inside_tree():
+		return
+	if _scorecard_view_tab == "Tournament Standings":
+		var vbox = hud_scorecard.get_node_or_null("VBoxContainer") as VBoxContainer
+		var filter_tabs = vbox.get_node_or_null("FilterTabs") as HBoxContainer if vbox != null else null
+		if filter_tabs != null:
+			var st_btn = filter_tabs.get_node_or_null("TabBtn_TournamentStandings") as Button
+			if st_btn != null and st_btn.is_inside_tree() and st_btn.is_visible_in_tree():
+				st_btn.call_deferred("grab_focus")
+				return
+	if not is_instance_valid(scorecard_grid):
 		return
 	var target_btn = scorecard_grid.find_child("HoleBtn_%d" % _scorecard_selected_hole_index, true, false) as Button
 	if target_btn != null and target_btn.is_inside_tree() and target_btn.is_visible_in_tree():
@@ -7336,23 +8450,21 @@ func _focus_selected_hole_button() -> void:
 
 func _populate_scorecard(action_type: String, focus_target_name: String = "") -> void:
 	_last_scorecard_action_type = action_type
-	_refresh_scorecard_add_player_section()
-	_populate_hole_shot_summary(action_type)
-	
-	# Clear previous cells
-	for child in scorecard_grid.get_children():
-		scorecard_grid.remove_child(child)
-		child.queue_free()
-		
 	var num_holes = MultiplayerManager.hole_ids.size()
 	if num_holes == 0:
 		return
 
-	# Handle Filter Tabs Bar for 18-hole courses
+	if _scorecard_view_tab == "Tournament Standings" and not _is_career_tournament_active():
+		_scorecard_view_tab = "All"
+
+	var is_standings_tab := (_scorecard_view_tab == "Tournament Standings" and _is_career_tournament_active())
+
+	# Handle Filter Tabs Bar (18-hole courses and/or Career Mode tournaments)
 	var vbox = hud_scorecard.get_node_or_null("VBoxContainer") as VBoxContainer
 	if vbox != null:
 		var filter_tabs = vbox.get_node_or_null("FilterTabs") as HBoxContainer
-		if num_holes > 9:
+		var tab_options = _get_scorecard_tab_options(num_holes)
+		if not tab_options.is_empty():
 			if filter_tabs == null:
 				filter_tabs = HBoxContainer.new()
 				filter_tabs.name = "FilterTabs"
@@ -7362,32 +8474,35 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 				var idx = scroll_node.get_index() if scroll_node != null else 1
 				vbox.add_child(filter_tabs)
 				vbox.move_child(filter_tabs, idx)
-			
+			filter_tabs.visible = true
+
 			# Re-populate filter buttons
 			for child in filter_tabs.get_children():
+				filter_tabs.remove_child(child)
 				child.queue_free()
-				
-			var tab_options = ["All", "Front 9", "Back 9"]
+
 			var tab_buttons: Array[Button] = []
 			for tab_name in tab_options:
 				var tab_btn = Button.new()
 				tab_btn.name = "TabBtn_%s" % tab_name.replace(" ", "")
 				tab_btn.text = tab_name
-				tab_btn.custom_minimum_size = Vector2(110, 42)
+				tab_btn.custom_minimum_size = Vector2(210, 38) if tab_name == "Tournament Standings" else Vector2(110, 38)
 				var is_selected = (_scorecard_view_tab == tab_name)
-				var btn_bg = Color(0.24, 0.46, 0.72, 0.95) if is_selected else Color(0.12, 0.16, 0.24, 0.75)
-				apply_material_button_style(tab_btn, btn_bg)
+				if tab_name == "Tournament Standings":
+					ThemeManager.apply_pill_tab_style(tab_btn, is_selected, ThemeManager.COLOR_ACCENT_GOLD)
+				else:
+					ThemeManager.apply_pill_tab_style(tab_btn, is_selected)
 				tab_btn.focus_mode = Control.FOCUS_ALL
-				if is_selected:
-					tab_btn.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
 				tab_btn.pressed.connect(func():
+					if tab_name == "Tournament Standings" and _scorecard_countdown_active and not _scorecard_countdown_paused:
+						_on_scorecard_pause_toggled()
 					_scorecard_view_tab = tab_name
 					_populate_scorecard(_last_scorecard_action_type)
 					_focus_selected_hole_button()
 				)
 				filter_tabs.add_child(tab_btn)
 				tab_buttons.append(tab_btn)
-			
+
 			for t_i in range(tab_buttons.size()):
 				if is_inside_tree() and tab_buttons[t_i].is_inside_tree():
 					if t_i > 0 and tab_buttons[t_i - 1].is_inside_tree():
@@ -7396,6 +8511,44 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 						tab_buttons[t_i].focus_neighbor_right = tab_buttons[t_i + 1].get_path()
 		elif filter_tabs != null:
 			filter_tabs.visible = false
+
+		var sc_scroll = vbox.get_node_or_null("ScorecardScroll") as ScrollContainer
+		if sc_scroll != null:
+			sc_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO if is_standings_tab else ScrollContainer.SCROLL_MODE_SHOW_NEVER
+			sc_scroll.scroll_vertical = 0
+
+	if _scorecard_settings_btn != null and is_instance_valid(_scorecard_settings_btn):
+		_scorecard_settings_btn.visible = not is_standings_tab
+
+	if is_standings_tab:
+		if scorecard_grid != null:
+			scorecard_grid.visible = false
+		if _hole_shot_summary != null:
+			_hole_shot_summary.visible = false
+		if _scorecard_add_player_section != null:
+			_scorecard_add_player_section.visible = false
+		if _scorecard_standings_container != null:
+			_scorecard_standings_container.visible = true
+			_populate_scorecard_tournament_standings()
+		var sc_title = hud_scorecard.get_node_or_null("VBoxContainer/TitleLabel") as Label
+		if sc_title != null:
+			sc_title.text = "TOURNAMENT STANDINGS"
+		_configure_scorecard_action_buttons(action_type, true)
+		_update_scorecard_focus_neighbors(focus_target_name)
+		return
+
+	if _scorecard_standings_container != null:
+		_scorecard_standings_container.visible = false
+	if scorecard_grid != null:
+		scorecard_grid.visible = true
+
+	_refresh_scorecard_add_player_section()
+	_populate_hole_shot_summary(action_type)
+
+	# Clear previous cells
+	for child in scorecard_grid.get_children():
+		scorecard_grid.remove_child(child)
+		child.queue_free()
 		
 	# Determine active tee color for distance row
 	var active_player = MultiplayerManager.get_active_player()
@@ -7441,7 +8594,7 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		
 	scorecard_grid.columns = columns.size()
 	
-	var header_bg = Color(0.10, 0.14, 0.22, 0.96)
+	var header_bg = Color(0.04, 0.065, 0.10, 0.98)
 	if _scorecard_selected_hole_index < 0 or _scorecard_selected_hole_index >= num_holes:
 		_scorecard_selected_hole_index = MultiplayerManager.current_hole_index
 	if _scorecard_selected_hole_index < 0 or _scorecard_selected_hole_index >= num_holes:
@@ -7450,7 +8603,7 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 	var active_hole_id = MultiplayerManager.hole_ids[_scorecard_selected_hole_index] if _scorecard_selected_hole_index < num_holes else ""
 	var active_hole_num = MultiplayerManager.get_hole_number_from_id(active_hole_id, _scorecard_selected_hole_index)
 	
-	# Helper for cell creation with crisp, compact styling
+	# Helper for cell creation with Broadcast Obsidian styling & JetBrains Mono tabular figures
 	var add_cell = func(text: String, bg: Color, is_header: bool = false, fg: Color = Color.WHITE, font_size: int = 16, is_active: bool = false, min_width: float = 48.0):
 		var cell = PanelContainer.new()
 		cell.custom_minimum_size = Vector2(min_width, 38)
@@ -7459,17 +8612,17 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		
 		var style = StyleBoxFlat.new()
 		if is_active:
-			style.bg_color = bg.lerp(Color(0.20, 0.42, 0.68, 0.95), 0.35)
+			style.bg_color = bg.lerp(Color(0.06, 0.25, 0.42, 0.95), 0.35)
 			style.border_width_left = 1
 			style.border_width_top = 1
 			style.border_width_right = 1
 			style.border_width_bottom = 1
-			style.border_color = Color(0.35, 0.72, 1.0, 0.85) # Crisp blue accent border for current active hole
+			style.border_color = ThemeManager.COLOR_ACCENT_CYAN
 		else:
 			style.bg_color = bg
 			style.border_width_right = 1
 			style.border_width_bottom = 1
-			style.border_color = Color(0.3, 0.35, 0.45, 0.35)
+			style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 			
 		style.content_margin_left = 6
 		style.content_margin_right = 6
@@ -7481,15 +8634,16 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		label.text = text
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		var is_text_header := (text == "Player" or text.begins_with("Yds") or text == "Par")
+		if is_text_header:
+			ThemeManager.apply_ui_font(label, font_size, "semibold")
+		else:
+			ThemeManager.apply_mono_font(label, font_size, "bold" if is_header else "semibold")
 		label.add_theme_color_override("font_color", fg)
-		label.add_theme_font_size_override("font_size", font_size)
-		if is_header or is_active:
-			label.add_theme_color_override("font_outline_color", Color.BLACK)
-			label.add_theme_constant_override("outline_size", 3)
 		cell.add_child(label)
 		scorecard_grid.add_child(cell)
 
-	# Helper for score cells with golfer lingo badges (circles for under par, squares for over par)
+	# Helper for score cells with geometric golfer lingo badges (double-circle eagle, circle birdie, square bogey, double-square dbl+)
 	var add_score_cell = func(text: String, par: int, bg: Color, is_active: bool = false, is_ctp: bool = false, font_size: int = 17):
 		var cell = PanelContainer.new()
 		cell.custom_minimum_size = Vector2(48, 38)
@@ -7498,17 +8652,17 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		
 		var style = StyleBoxFlat.new()
 		if is_active:
-			style.bg_color = bg.lerp(Color(0.20, 0.42, 0.68, 0.95), 0.35)
+			style.bg_color = bg.lerp(Color(0.06, 0.25, 0.42, 0.95), 0.35)
 			style.border_width_left = 1
 			style.border_width_top = 1
 			style.border_width_right = 1
 			style.border_width_bottom = 1
-			style.border_color = Color(0.35, 0.72, 1.0, 0.85)
+			style.border_color = ThemeManager.COLOR_ACCENT_CYAN
 		else:
 			style.bg_color = bg
 			style.border_width_right = 1
 			style.border_width_bottom = 1
-			style.border_color = Color(0.3, 0.35, 0.45, 0.35)
+			style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 			
 		style.content_margin_left = 6
 		style.content_margin_right = 6
@@ -7517,6 +8671,11 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		cell.add_theme_stylebox_override("panel", style)
 		
 		var widget = ScorecardBadge.create_score_widget(text, par, is_ctp, font_size)
+		for badge_lbl in widget.find_children("", "Label", true, false):
+			if badge_lbl is Label:
+				var mono_f := ThemeManager.get_mono_font("bold")
+				if mono_f != null:
+					badge_lbl.add_theme_font_override("font", mono_f)
 		cell.add_child(widget)
 		scorecard_grid.add_child(cell)
 
@@ -7578,9 +8737,8 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 			btn.add_theme_stylebox_override("hover", style_hover)
 			btn.add_theme_stylebox_override("pressed", style_pressed)
 			btn.add_theme_stylebox_override("focus", style_focus)
-			btn.add_theme_color_override("font_color", Color.WHITE)
-			btn.add_theme_color_override("font_outline_color", Color.BLACK)
-			btn.add_theme_constant_override("outline_size", 3)
+			ThemeManager.apply_mono_font(btn, 15, "bold")
+			btn.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 			
 			var target_hole_idx = h_idx
 			btn.pressed.connect(func():
@@ -7589,11 +8747,11 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 			scorecard_grid.add_child(btn)
 			hole_buttons.append(btn)
 		else:
-			add_cell.call(col, header_bg, true, Color.WHITE, 16, is_act, player_col_width if col == "Player" else 48.0)
+			add_cell.call(col, header_bg, true, Color.WHITE, 15, is_act, player_col_width if col == "Player" else 48.0)
 		
 	# --- 2. DISTANCE ROW ---
-	var dist_bg = Color(0.13, 0.18, 0.28, 0.88)
-	add_cell.call("Yds (%s)" % tee_color, dist_bg, false, Color(0.8, 0.8, 0.8), 15, false, player_col_width)
+	var dist_bg = Color(0.055, 0.085, 0.135, 0.94)
+	add_cell.call("Yds (%s)" % tee_color, dist_bg, false, ThemeManager.COLOR_TEXT_SECONDARY, 14, false, player_col_width)
 	
 	var front_dist_sum = 0
 	for i in range(front_holes.size()):
@@ -7692,11 +8850,11 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 			status_str = " (Out)"
 			name_fg = Color(0.6, 0.6, 0.6)
 		elif is_p_paused:
-			status_str = " (⏸️ Paused)"
-			name_fg = Color(1.0, 0.82, 0.35)
+			status_str = " (Paused)"
+			name_fg = ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
 		elif is_p_catching_up:
-			status_str = " (⛳ Catching up)"
-			name_fg = Color(0.35, 0.85, 1.0)
+			status_str = " (Catching up)"
+			name_fg = ThemeManager.COLOR_ACCENT_CYAN
 			
 		name_text += status_str
 			
@@ -7861,9 +9019,10 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 				pause_btn.add_theme_font_size_override("font_size", 12)
 				var cur_idx = p_idx
 				if is_p_paused:
-					pause_btn.text = "▶ Resume"
+					pause_btn.text = "Resume"
+					_UIIcons.apply_button_icon(pause_btn, "play_triangle", 13, Color.WHITE)
 					pause_btn.tooltip_text = "Resume player"
-					apply_material_button_style(pause_btn, Color(0.2, 0.6, 0.5, 0.9))
+					apply_material_button_style(pause_btn, Color(0.12, 0.48, 0.36, 0.92))
 					pause_btn.pressed.connect(func():
 						if _scorecard_countdown_active and not _scorecard_countdown_paused:
 							_on_scorecard_pause_toggled()
@@ -7876,9 +9035,9 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 							_show_resume_player_dialog(cur_idx, p, paused_hole_idx)
 					)
 				else:
-					pause_btn.text = "⏸ Pause"
+					pause_btn.text = "Pause"
 					pause_btn.tooltip_text = "Pause player"
-					apply_material_button_style(pause_btn, Color(0.85, 0.55, 0.15, 0.9))
+					apply_material_button_style(pause_btn, Color(0.68, 0.44, 0.12, 0.92))
 					pause_btn.disabled = MultiplayerManager.is_in_catch_up
 					pause_btn.pressed.connect(func():
 						if _scorecard_countdown_active and not _scorecard_countdown_paused:
@@ -7944,24 +9103,30 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 			hbox.add_child(tee_badge)
 		
 		var email_btn = Button.new()
-		email_btn.text = "✉️"
+		email_btn.text = ""
+		_UIIcons.apply_button_icon(email_btn, "mail", 15, ThemeManager.COLOR_TEXT_PRIMARY)
+		email_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		email_btn.tooltip_text = "Email shot stats for " + p["name"]
-		email_btn.custom_minimum_size = Vector2(30, 30)
+		email_btn.custom_minimum_size = Vector2(32, 30)
 		email_btn.focus_mode = Control.FOCUS_NONE
-		email_btn.add_theme_font_size_override("font_size", 13)
 		
 		var btn_style_normal = StyleBoxFlat.new()
-		btn_style_normal.bg_color = Color(0.2, 0.4, 0.7, 0.8)
+		btn_style_normal.bg_color = Color(0.10, 0.24, 0.42, 0.88)
+		btn_style_normal.border_width_left = 1
+		btn_style_normal.border_width_top = 1
+		btn_style_normal.border_width_right = 1
+		btn_style_normal.border_width_bottom = 1
+		btn_style_normal.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 		btn_style_normal.corner_radius_top_left = 6
 		btn_style_normal.corner_radius_top_right = 6
 		btn_style_normal.corner_radius_bottom_left = 6
 		btn_style_normal.corner_radius_bottom_right = 6
 		
 		var btn_style_hover = btn_style_normal.duplicate()
-		btn_style_hover.bg_color = Color(0.25, 0.5, 0.85, 0.9)
+		btn_style_hover.bg_color = Color(0.14, 0.34, 0.58, 0.94)
 		
 		var btn_style_pressed = btn_style_normal.duplicate()
-		btn_style_pressed.bg_color = Color(0.15, 0.3, 0.55, 0.95)
+		btn_style_pressed.bg_color = Color(0.08, 0.18, 0.32, 0.96)
 		
 		email_btn.add_theme_stylebox_override("normal", btn_style_normal)
 		email_btn.add_theme_stylebox_override("hover", btn_style_hover)
@@ -8006,7 +9171,7 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 					var h_res = MultiplayerManager.hole_skins_results.get(hole_id, {})
 					if not h_res.is_empty():
 						if h_res.get("winner", "") == p["name"]:
-							display_score += " 🏆"
+							display_score += " [W]"
 						elif h_res.get("winner", "") == "Tie":
 							display_score += " (C)"
 								
@@ -8015,7 +9180,7 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 				add_score_cell.call(display_score, par, row_bg, is_act, is_ctp_mode, 17)
 			
 		if render_front and (num_holes > 9 or _scorecard_view_tab == "Front 9"):
-			add_cell.call(str(front_score_sum) if front_score_sum > 0 else "-", row_bg, false, Color(1.0, 0.85, 0.38), 17)
+			add_cell.call(str(front_score_sum) if front_score_sum > 0 else "-", row_bg, false, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT, 17)
 			
 		# Back 9 scores
 		var back_score_sum = 0
@@ -8050,7 +9215,7 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 						var h_res = MultiplayerManager.hole_skins_results.get(hole_id, {})
 						if not h_res.is_empty():
 							if h_res.get("winner", "") == p["name"]:
-								display_score += " 🏆"
+								display_score += " [W]"
 							elif h_res.get("winner", "") == "Tie":
 								display_score += " (C)"
 									
@@ -8071,6 +9236,13 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 			add_cell.call(tot_display, row_bg, false, Color(1.0, 0.85, 0.38), 17)
 
 	# --- 5. ACTION BUTTON CONFIGURATION ---
+	_configure_scorecard_action_buttons(action_type, false)
+
+	# --- 6. FOCUS NEIGHBORS CONFIGURATION ---
+	_update_scorecard_focus_neighbors(focus_target_name)
+
+
+func _configure_scorecard_action_buttons(action_type: String, is_standings_tab: bool = false) -> void:
 	var action_btn = _scorecard_action_btn
 	if action_btn == null:
 		action_btn = hud_scorecard.find_child("ScorecardActionBtn", true, false) as Button
@@ -8078,6 +9250,11 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 		for conn in action_btn.pressed.get_connections():
 			action_btn.pressed.disconnect(conn.callable)
 		
+	if _scorecard_round_settings_btn != null:
+		_scorecard_round_settings_btn.visible = (action_type == "toggle")
+	if _scorecard_exit_btn != null:
+		_scorecard_exit_btn.visible = (action_type == "toggle")
+
 	if action_type == "toggle":
 		_stop_scorecard_countdown()
 		if action_btn != null:
@@ -8111,7 +9288,8 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 				_scorecard_selected_hole_index = -1
 				_on_scorecard_advance()
 			)
-		_start_scorecard_countdown(3.5 if MultiplayerManager.is_in_catch_up else 5.0)
+		if not _scorecard_countdown_paused and not is_standings_tab:
+			_start_scorecard_countdown(3.5 if MultiplayerManager.is_in_catch_up else 5.0)
 	elif action_type == "game_over":
 		_stop_scorecard_countdown()
 		if action_btn != null:
@@ -8124,9 +9302,6 @@ func _populate_scorecard(action_type: String, focus_target_name: String = "") ->
 				_scorecard_selected_hole_index = -1
 				SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn")
 			)
-
-	# --- 6. FOCUS NEIGHBORS CONFIGURATION ---
-	_update_scorecard_focus_neighbors(focus_target_name)
 
 
 func _update_scorecard_focus_neighbors(focus_target_name: String = "") -> void:
@@ -8183,18 +9358,19 @@ func _update_scorecard_focus_neighbors(focus_target_name: String = "") -> void:
 				last_hole_btn.focus_neighbor_top = _scorecard_settings_btn.get_path()
 
 	# Filter tabs vertical wiring
+	var action_btn = _scorecard_action_btn
 	if filter_tabs != null and filter_tabs.visible and filter_tabs.get_child_count() > 0:
 		if active_tab_btn != null and active_tab_btn.is_inside_tree():
 			for h_btn in hole_buttons:
 				if h_btn.is_inside_tree():
 					h_btn.focus_neighbor_top = active_tab_btn.get_path()
-		if sel_btn != null and sel_btn.is_inside_tree():
+		var tab_down_target: Control = sel_btn if (sel_btn != null and sel_btn.is_inside_tree()) else (action_btn if (action_btn != null and action_btn.is_inside_tree()) else null)
+		if tab_down_target != null:
 			for t_btn in filter_tabs.get_children():
 				if t_btn is Button and t_btn.is_inside_tree():
-					t_btn.focus_neighbor_bottom = sel_btn.get_path()
+					t_btn.focus_neighbor_bottom = tab_down_target.get_path()
 
 	# Action button and countdown pause button
-	var action_btn = _scorecard_action_btn
 	if action_btn != null and is_instance_valid(action_btn):
 		action_btn.focus_mode = Control.FOCUS_ALL
 	var pause_btn_cd = _scorecard_pause_btn
@@ -8274,12 +9450,13 @@ func _update_scorecard_focus_neighbors(focus_target_name: String = "") -> void:
 					h_btn.focus_neighbor_bottom = action_btn.get_path()
 			if _scorecard_settings_btn != null and _scorecard_settings_btn.is_inside_tree():
 				_scorecard_settings_btn.focus_neighbor_bottom = action_btn.get_path()
-			if sel_btn != null and sel_btn.is_inside_tree():
-				action_btn.focus_neighbor_top = sel_btn.get_path()
-				action_btn.focus_neighbor_bottom = sel_btn.get_path()
+			var action_up_target: Control = sel_btn if (sel_btn != null and sel_btn.is_inside_tree()) else (active_tab_btn if (active_tab_btn != null and active_tab_btn.is_inside_tree()) else null)
+			if action_up_target != null:
+				action_btn.focus_neighbor_top = action_up_target.get_path()
+				action_btn.focus_neighbor_bottom = action_up_target.get_path()
 				if has_pause_cd and pause_btn_cd.is_inside_tree():
-					pause_btn_cd.focus_neighbor_top = sel_btn.get_path()
-					pause_btn_cd.focus_neighbor_bottom = sel_btn.get_path()
+					pause_btn_cd.focus_neighbor_top = action_up_target.get_path()
+					pause_btn_cd.focus_neighbor_bottom = action_up_target.get_path()
 	else:
 		# Settings mode: Hole buttons / settings cog link down to player rows or add section
 		var top_dest: Control = null
@@ -8384,8 +9561,9 @@ func _start_scorecard_countdown(seconds: float = 5.0) -> void:
 	if _scorecard_countdown_container != null:
 		_scorecard_countdown_container.visible = true
 	if _scorecard_pause_btn != null:
-		_scorecard_pause_btn.text = "⏸ Pause"
-		apply_material_button_style(_scorecard_pause_btn, Color(0.35, 0.38, 0.45, 0.85))
+		_scorecard_pause_btn.text = "Pause"
+		_scorecard_pause_btn.icon = null
+		apply_material_button_style(_scorecard_pause_btn, Color(0.14, 0.19, 0.28, 0.90))
 	if _scorecard_countdown_lbl != null:
 		_scorecard_countdown_lbl.add_theme_color_override("font_color", Color(0.9, 0.92, 1.0, 1.0))
 	_update_scorecard_countdown_display()
@@ -8409,15 +9587,17 @@ func _on_scorecard_pause_toggled() -> void:
 func _update_scorecard_pause_ui() -> void:
 	if _scorecard_countdown_paused:
 		if _scorecard_pause_btn != null:
-			_scorecard_pause_btn.text = "▶ Resume"
-			apply_material_button_style(_scorecard_pause_btn, Color(0.22, 0.52, 0.32, 0.85))
+			_scorecard_pause_btn.text = "Resume"
+			_UIIcons.apply_button_icon(_scorecard_pause_btn, "play_triangle", 15, Color.WHITE)
+			apply_material_button_style(_scorecard_pause_btn, Color(0.12, 0.48, 0.30, 0.92))
 		if _scorecard_countdown_lbl != null:
 			_scorecard_countdown_lbl.text = "Auto-advance paused"
-			_scorecard_countdown_lbl.add_theme_color_override("font_color", Color(1.0, 0.82, 0.4, 1.0))
+			_scorecard_countdown_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	else:
 		if _scorecard_pause_btn != null:
-			_scorecard_pause_btn.text = "⏸ Pause"
-			apply_material_button_style(_scorecard_pause_btn, Color(0.35, 0.38, 0.45, 0.85))
+			_scorecard_pause_btn.text = "Pause"
+			_scorecard_pause_btn.icon = null
+			apply_material_button_style(_scorecard_pause_btn, Color(0.14, 0.19, 0.28, 0.90))
 		if _scorecard_countdown_lbl != null:
 			_scorecard_countdown_lbl.add_theme_color_override("font_color", Color(0.9, 0.92, 1.0, 1.0))
 		if _scorecard_countdown_time_left < 1.0:
@@ -8487,6 +9667,9 @@ func _set_other_elements_visible(is_visible: bool) -> void:
 	if mulligan_btn != null:
 		var is_match_play = not MultiplayerManager.players.is_empty() and not MultiplayerManager.practice_mode_active
 		mulligan_btn.visible = is_visible and is_match_play and not _is_online_match()
+	if _scorecard_dock_btn != null:
+		var is_match_play_sc = not MultiplayerManager.players.is_empty() and not MultiplayerManager.practice_mode_active
+		_scorecard_dock_btn.visible = is_visible and is_match_play_sc
 	if forfeit_btn != null:
 		var is_match_play = not MultiplayerManager.players.is_empty() and not MultiplayerManager.practice_mode_active
 		var active_p = MultiplayerManager.get_active_player()
@@ -8512,6 +9695,8 @@ func _set_other_elements_visible(is_visible: bool) -> void:
 		catch_up_banner.visible = is_visible and MultiplayerManager.is_in_catch_up
 	if club_selector_node != null:
 		club_selector_node.visible = is_visible
+	if _career_broadcast_hud != null and is_instance_valid(_career_broadcast_hud):
+		_career_broadcast_hud.visible = is_visible
 
 
 func _on_manage_players_toggle_pressed() -> void:
@@ -8606,9 +9791,9 @@ func _populate_manage_players() -> void:
 		if not p.get("active", true):
 			status_str = " (Out)"
 		elif p.get("paused", false):
-			status_str = " (⏸️ Paused)"
+			status_str = " (Paused)"
 		elif MultiplayerManager.is_in_catch_up and MultiplayerManager.catch_up_player_name == p.get("name", ""):
-			status_str = " (⛳ Catching up)"
+			status_str = " (Catching up)"
 		var p_name_str = p.get("name", "Player")
 		var p_tee_str = p.get("tee", "White")
 		name_lbl.text = "%s (%s)%s" % [p_name_str, p_tee_str, status_str]
@@ -8628,8 +9813,9 @@ func _populate_manage_players() -> void:
 			pause_btn.custom_minimum_size = Vector2(105, 44)
 			pause_btn.focus_mode = Control.FOCUS_ALL
 			if p.get("paused", false):
-				pause_btn.text = "▶ Resume"
-				apply_material_button_style(pause_btn, Color(0.2, 0.6, 0.5, 0.9))
+				pause_btn.text = "Resume"
+				_UIIcons.apply_button_icon(pause_btn, "play_triangle", 15, Color.WHITE)
+				apply_material_button_style(pause_btn, Color(0.12, 0.48, 0.36, 0.92))
 				pause_btn.pressed.connect(func():
 					var saved = p.get("saved_paused_state", {})
 					var paused_hole_idx = saved.get("hole_index", MultiplayerManager.current_hole_index)
@@ -8641,8 +9827,8 @@ func _populate_manage_players() -> void:
 						_show_resume_player_dialog(i, p, paused_hole_idx)
 				)
 			else:
-				pause_btn.text = "⏸ Pause"
-				apply_material_button_style(pause_btn, Color(0.85, 0.55, 0.15, 0.9))
+				pause_btn.text = "Pause"
+				apply_material_button_style(pause_btn, Color(0.68, 0.44, 0.12, 0.92))
 				pause_btn.disabled = MultiplayerManager.is_in_catch_up
 				pause_btn.pressed.connect(func():
 					MultiplayerManager.pause_player(i)
@@ -8810,7 +9996,8 @@ func _show_add_player_dialog(p_name: String, tee_color: String) -> void:
 	
 	var join_cur_btn = Button.new()
 	join_cur_btn.name = "JoinCurrentButton"
-	join_cur_btn.text = "⛳ Put on Hole %d (Dashes on Holes 1-%d)" % [cur_hole_num, missed_cnt]
+	join_cur_btn.text = "Put on Hole %d (Dashes on Holes 1-%d)" % [cur_hole_num, missed_cnt]
+	_UIIcons.apply_button_icon(join_cur_btn, "flag_pin", 16, Color.WHITE)
 	join_cur_btn.custom_minimum_size = Vector2(0, 48)
 	join_cur_btn.focus_mode = Control.FOCUS_ALL
 	apply_material_button_style(join_cur_btn, Color(0.24, 0.46, 0.72, 0.9))
@@ -8963,7 +10150,8 @@ func _show_resume_player_dialog(idx: int, p: Dictionary, paused_hole_idx: int) -
 	
 	var skip_btn = Button.new()
 	skip_btn.name = "SkipButton"
-	skip_btn.text = "⛳ Skip to Hole %d (Dashes on Missed Holes)" % cur_hole_num
+	skip_btn.text = "Skip to Hole %d (Dashes on Missed Holes)" % cur_hole_num
+	_UIIcons.apply_button_icon(skip_btn, "flag_pin", 16, Color.WHITE)
 	skip_btn.custom_minimum_size = Vector2(0, 48)
 	skip_btn.focus_mode = Control.FOCUS_ALL
 	apply_material_button_style(skip_btn, Color(0.24, 0.46, 0.72, 0.9))
@@ -9059,7 +10247,7 @@ func _update_catch_up_hud() -> void:
 	if MultiplayerManager.is_in_catch_up:
 		catch_up_banner.visible = _hud_elements_visible
 		if catch_up_lbl != null:
-			catch_up_lbl.text = "⛳ Solo Catch-Up: %s on Hole %d (Group on Hole %d)" % [
+			catch_up_lbl.text = "Solo Catch-Up: %s on Hole %d (Group on Hole %d)" % [
 				MultiplayerManager.catch_up_player_name,
 				MultiplayerManager.current_hole_index + 1,
 				MultiplayerManager.catch_up_saved_group_hole_index + 1
@@ -9455,12 +10643,10 @@ func _populate_overview() -> void:
 	winner_panel.add_child(winner_vbox)
 	
 	var winner_title = Label.new()
-	winner_title.text = "🏆 WINNER 🏆"
+	winner_title.text = "WINNER"
 	winner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	winner_title.add_theme_font_size_override("font_size", 24)
-	winner_title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.38))
-	winner_title.add_theme_color_override("font_outline_color", Color.BLACK)
-	winner_title.add_theme_constant_override("outline_size", 4)
+	ThemeManager.apply_display_font(winner_title, 24, "bold")
+	winner_title.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	winner_vbox.add_child(winner_title)
 	
 	var winner_name_lbl = Label.new()
@@ -9781,9 +10967,9 @@ func _update_grid_button_state(active: bool) -> void:
 	if grid_btn == null:
 		return
 	if active:
-		apply_circular_button_style(grid_btn, Color(0.2, 0.6, 0.3, 0.85)) # Green when active
+		apply_circular_button_style(grid_btn, Color(0.08, 0.34, 0.22, 0.92)) # Emerald when active
 	else:
-		apply_circular_button_style(grid_btn, Color(0.15, 0.15, 0.15, 0.85)) # Gray when inactive
+		apply_circular_button_style(grid_btn, Color(0.055, 0.085, 0.135, 0.90)) # Obsidian when inactive
 
 
 func _exit_tree() -> void:

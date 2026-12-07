@@ -1,0 +1,217 @@
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+
+// ============================================================================
+// Ultra Cinema-Realistic 3D Grass, Native Fescue, Seed Stalks & Wildflower Shader
+// Iteration 2: All palette uniforms use `: source_color` for exact linear PBR matching
+// against `terrain_splat_ultra.gdshader` — lush dark olive roots, sage/olive mid-blades,
+// warm golden-wheat tips, delicate thin tan seed panicles, & buttercup/white wildflowers!
+// ============================================================================
+
+uniform vec3 root_color : source_color = vec3(0.11, 0.19, 0.07);
+uniform vec3 mid_color : source_color = vec3(0.28, 0.42, 0.15);
+uniform vec3 tip_color : source_color = vec3(0.42, 0.50, 0.21);
+uniform vec3 straw_tip_color : source_color = vec3(0.58, 0.50, 0.25);
+uniform vec3 panicle_color : source_color = vec3(0.62, 0.54, 0.30);
+uniform vec3 buttercup_color : source_color = vec3(0.95, 0.78, 0.12);
+uniform vec3 white_flower_color : source_color = vec3(0.92, 0.93, 0.86);
+uniform vec3 flower_center_color : source_color = vec3(0.88, 0.56, 0.08);
+
+uniform float straw_patch_influence : hint_range(0.0, 1.0) = 0.80;
+uniform float dry_tip_amount : hint_range(0.0, 1.0) = 0.55;
+
+uniform float roughness : hint_range(0.0, 1.0) = 0.56;
+uniform float specular : hint_range(0.0, 1.0) = 0.16;
+uniform vec3 backlight_color : source_color = vec3(0.42, 0.56, 0.18);
+uniform float backlight_strength : hint_range(0.0, 2.5) = 0.78;
+
+uniform vec2 wind_direction = vec2(0.85, 0.52);
+uniform float wind_speed : hint_range(0.0, 5.0) = 1.05;
+uniform float wind_strength : hint_range(0.0, 0.4) = 0.030;
+
+uniform float max_render_distance : hint_range(5.0, 400.0) = 52.0;
+uniform float fade_start_distance : hint_range(3.0, 350.0) = 32.0;
+uniform float seed_stalk_probability : hint_range(0.0, 1.0) = 0.18;
+uniform float wildflower_probability : hint_range(0.0, 1.0) = 0.26;
+
+uniform bool use_splat_mask = false;
+uniform bool mask_allow_fairway = false;
+uniform sampler2D splat_map : hint_default_black, filter_linear, repeat_disable;
+uniform vec2 terrain_min_xz = vec2(-500.0, -500.0);
+uniform vec2 terrain_size_xz = vec2(1000.0, 1000.0);
+
+varying float v_height_pct;
+varying float v_seed;
+varying vec3 v_instance_tint;
+varying float v_cull_mask;
+varying vec2 v_world_xz;
+varying vec4 v_vert_color;
+varying float v_straw_patch;
+
+vec2 hash2(vec2 p) {
+	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
+	return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
+}
+
+float gnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(dot(hash2(i + vec2(0.0, 0.0)), f - vec2(0.0, 0.0)),
+	               dot(hash2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x),
+	           mix(dot(hash2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)),
+	               dot(hash2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0)), u.x), u.y);
+}
+
+float ultra_fescue_straw_patch(vec2 wp) {
+	float n1 = gnoise(wp * 0.085) * 0.5 + 0.5;
+	float n2 = gnoise(wp * 0.21 + vec2(7.3, 13.1)) * 0.5 + 0.5;
+	return clamp(n1 * 0.68 + n2 * 0.32, 0.0, 1.0);
+}
+
+void vertex() {
+	v_height_pct = clamp(1.0 - UV.y, 0.0, 1.0);
+	vec3 world_origin = MODEL_MATRIX[3].xyz;
+	v_world_xz = world_origin.xz;
+	v_seed = INSTANCE_CUSTOM.a > 0.001 ? INSTANCE_CUSTOM.a : fract(sin(dot(world_origin.xz, vec2(12.9898, 78.233))) * 43758.5453);
+	v_instance_tint = INSTANCE_CUSTOM.a > 0.001 ? INSTANCE_CUSTOM.rgb : vec3(1.0);
+	v_vert_color = COLOR;
+	v_straw_patch = ultra_fescue_straw_patch(world_origin.xz);
+
+	vec3 cam_pos = INV_VIEW_MATRIX[3].xyz;
+	float dist = distance(world_origin, cam_pos);
+	float dist_scale = 1.0 - smoothstep(fade_start_distance, max_render_distance, dist);
+	float ortho_allow = step(abs(PROJECTION_MATRIX[3][3]), 0.5);
+
+	float surface_allow = 1.0;
+	if (use_splat_mask && terrain_size_xz.x > 1.0 && terrain_size_xz.y > 1.0) {
+		vec2 uv2 = clamp((world_origin.xz - terrain_min_xz) / terrain_size_xz, vec2(0.0), vec2(1.0));
+		vec4 sp = textureLod(splat_map, uv2, 0.0);
+		if (sp.b > 0.46 || sp.r > 0.50 || (!mask_allow_fairway && sp.g > 0.78)) {
+			surface_allow = 0.0;
+		} else {
+			float disallow_gb = max(sp.r, sp.b);
+			float allow_gb = 1.0 - smoothstep(0.40, 0.50, disallow_gb);
+			float allow_fw = mask_allow_fairway ? 1.0 : (1.0 - smoothstep(0.68, 0.80, sp.g));
+			surface_allow = min(allow_gb, allow_fw);
+		}
+	}
+
+	float elem_allow = 1.0;
+	if (COLOR.r >= 0.85) {
+		float colony = smoothstep(0.50, 0.76, gnoise(world_origin.xz * 0.36 + vec2(17.2, 5.9)) * 0.5 + 0.5);
+		float fl_hash = fract(sin(dot(world_origin.xz, vec2(31.7, 61.3)) + COLOR.g * 97.1) * 43758.5453);
+		if (fl_hash > wildflower_probability * (0.15 + 1.15 * colony)) {
+			elem_allow = 0.0;
+		}
+	} else if (COLOR.r >= 0.25) {
+		float st_hash = fract(sin(dot(world_origin.xz, vec2(19.19, 47.73)) + COLOR.g * 113.1) * 43758.5453);
+		float prob = seed_stalk_probability * mix(0.45, 1.35, v_straw_patch);
+		if (st_hash > prob) {
+			elem_allow = 0.0;
+		} else if (VERTEX.y > 0.0) {
+			VERTEX.y *= mix(0.86, 1.20, fract(st_hash * 29.3));
+		}
+	} else if (VERTEX.y > 0.0) {
+		float bh = fract(sin(dot(world_origin.xz, vec2(12.9898, 78.233)) + COLOR.g * 83.17) * 43758.5453);
+		VERTEX.y *= mix(0.76, 1.24, bh);
+	}
+
+	v_cull_mask = dist_scale * surface_allow * ortho_allow * elem_allow;
+	VERTEX *= v_cull_mask;
+
+	float flex = v_height_pct * v_height_pct;
+	if (COLOR.r >= 0.25 && COLOR.r < 0.85) {
+		flex *= 1.15;
+	}
+	vec2 wind_dir = length(wind_direction) > 0.01 ? normalize(wind_direction) : normalize(vec2(0.85, 0.52));
+	float gust_phase = dot(world_origin.xz, wind_dir * 0.20) + TIME * wind_speed + v_seed * 6.28318;
+	float gust = sin(gust_phase) * 0.72 + sin(gust_phase * 2.05 + 1.3) * 0.28;
+	float sway = gust * wind_strength * flex * v_cull_mask;
+	VERTEX.xz += wind_dir * sway;
+	VERTEX.y -= abs(sway) * 0.20;
+
+	NORMAL = normalize(mix(vec3(0.0, 1.0, 0.0), NORMAL, 0.26));
+}
+
+void fragment() {
+	if (v_cull_mask < 0.02) {
+		discard;
+	}
+
+	if (v_vert_color.r >= 0.85) {
+		if (v_vert_color.b >= 0.5) {
+			vec2 p_uv = UV * 2.0 - 1.0;
+			float r = length(p_uv);
+			float ang = atan(p_uv.y, p_uv.x);
+			float petal_r = 0.68 + 0.26 * cos(ang * 5.0 + v_seed * 6.28);
+			if (r > petal_r) {
+				discard;
+			}
+			float species_n = gnoise(v_world_xz * 0.95 + vec2(31.0, 12.0)) * 0.5 + 0.5;
+			bool is_white = (species_n > 0.76) || (fract(v_seed * 13.7) > 0.84);
+			vec3 petal_col = is_white ? white_flower_color : buttercup_color;
+			ALBEDO = mix(flower_center_color, petal_col, smoothstep(0.14, 0.40, r));
+			ROUGHNESS = 0.54;
+			SPECULAR = 0.14;
+			AO = 0.95;
+			BACKLIGHT = petal_col * 0.35;
+		} else {
+			ALBEDO = mix(root_color, mid_color, 0.55) * v_instance_tint;
+			ROUGHNESS = 0.78;
+			SPECULAR = 0.08;
+			AO = mix(0.65, 0.96, v_height_pct);
+			BACKLIGHT = backlight_color * 0.25;
+		}
+	} else if (v_vert_color.r >= 0.55) {
+		// Delicate Feathery Golden-Tan Seed Stalk Panicle (properly linear via `panicle_color : source_color`!)
+		float side_dist = abs(UV.x - 0.5) * 2.0;
+		float plume_v = clamp(v_vert_color.b, 0.0, 1.0);
+		float feather_edge = 0.82 * sin(plume_v * 3.14159) * (0.62 + 0.38 * sin(plume_v * 28.0 + v_seed * 9.0));
+		if (side_dist > max(feather_edge, 0.18)) {
+			discard;
+		}
+		vec3 plume_col = mix(straw_tip_color * 0.88, panicle_color * 1.12, v_straw_patch * 0.60 + plume_v * 0.40);
+		ALBEDO = clamp(plume_col, 0.0, 1.0);
+		ROUGHNESS = 0.74;
+		SPECULAR = 0.10;
+		AO = 0.92;
+		BACKLIGHT = panicle_color * (backlight_strength * 0.75);
+	} else if (v_vert_color.r >= 0.25) {
+		vec3 culm_col = mix(mid_color, straw_tip_color, smoothstep(0.20, 0.95, v_height_pct) * (0.55 + 0.45 * v_straw_patch));
+		ALBEDO = clamp(culm_col * v_instance_tint, 0.0, 1.0);
+		ROUGHNESS = 0.66;
+		SPECULAR = 0.12;
+		AO = mix(0.60, 1.0, v_height_pct);
+		BACKLIGHT = backlight_color * (backlight_strength * 0.55);
+	} else {
+		float patch_straw = v_straw_patch * straw_patch_influence;
+		vec3 local_mid = mix(mid_color, mix(mid_color, straw_tip_color * 0.92, 0.48), patch_straw);
+		vec3 local_tip = mix(tip_color, straw_tip_color * 1.08, clamp(patch_straw * 0.82 + dry_tip_amount * 0.32, 0.0, 1.0));
+
+		vec3 blade_col = mix(root_color, local_mid, smoothstep(0.0, 0.48, v_height_pct));
+		blade_col = mix(blade_col, local_tip, smoothstep(0.46, 0.98, v_height_pct));
+
+		float blade_dry_seed = v_vert_color.b;
+		if (dry_tip_amount > 0.05 && blade_dry_seed > (1.0 - dry_tip_amount * 0.36)) {
+			float dry_blend = smoothstep(0.22, 0.85, v_height_pct);
+			blade_col = mix(blade_col, straw_tip_color * 1.04, dry_blend * (0.50 + 0.38 * patch_straw));
+		}
+
+		blade_col *= v_instance_tint;
+
+		float blade_noise = fract(sin(v_seed * 43.12 + v_vert_color.g * 19.3) * 43758.5453);
+		blade_col *= (0.91 + 0.18 * blade_noise);
+
+		float blade_center_dist = abs(UV.x - 0.5) * 2.0;
+		float rib = 1.0 - smoothstep(0.0, 0.45, blade_center_dist);
+		blade_col *= (0.96 + 0.08 * rib);
+
+		ALBEDO = clamp(blade_col, 0.0, 1.0);
+		ROUGHNESS = mix(roughness + 0.10, roughness - 0.06, v_height_pct);
+		SPECULAR = specular * v_height_pct;
+		AO = mix(0.48, 1.0, smoothstep(0.0, 0.65, v_height_pct));
+		AO_LIGHT_AFFECT = 0.40;
+		BACKLIGHT = backlight_color * backlight_strength * (0.28 + 0.72 * v_height_pct);
+	}
+}

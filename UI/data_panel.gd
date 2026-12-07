@@ -4,22 +4,70 @@ extends PanelContainer
 @export var units: String = "units"
 
 const DEFAULT_DATA_FONT_SIZE: int = 22
-const DEFAULT_LABEL_FONT_SIZE: int = 14
+const DEFAULT_LABEL_FONT_SIZE: int = 11
 
-# Called when the node enters the scene tree for the first time.
+var _accent_color: Color = Color("#38BDF8")
+var _arrival_tween: Tween = null
+
+
 func _ready() -> void:
 	clip_contents = true
-	ThemeManager.apply_data_panel_style(self)
+	_apply_glass_style()
+	_apply_typography()
+	_refresh_accent_color()
 	set_label(label)
 	set_data(data)
 	set_units(units)
 
 
-func set_label(l: String):
-	label = l
+func _apply_glass_style() -> void:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.039, 0.071, 0.110, 0.88)
+	style.border_color = Color(0.58, 0.64, 0.72, 0.16)
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(8)
+	style.content_margin_left = 8
+	style.content_margin_top = 5
+	style.content_margin_right = 8
+	style.content_margin_bottom = 4
+	# No shadow: clip_contents would crop it into a sharp-cornered rectangle.
+	style.shadow_size = 0
+	add_theme_stylebox_override("panel", style)
+
+
+func _apply_typography() -> void:
 	if has_node("VBoxContainer/Label"):
-		$VBoxContainer/Label.text = l
-		_adjust_label_font_size(l)
+		var label_lbl: Label = $VBoxContainer/Label
+		ThemeManager.apply_ui_font(label_lbl, DEFAULT_LABEL_FONT_SIZE, "semibold")
+		label_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
+	if has_node("VBoxContainer/Data"):
+		var data_lbl: Label = $VBoxContainer/Data
+		ThemeManager.apply_mono_font(data_lbl, DEFAULT_DATA_FONT_SIZE, "bold")
+		data_lbl.add_theme_color_override("font_color", Color("#F8FAFC"))
+	if has_node("VBoxContainer/Units"):
+		var units_lbl: Label = $VBoxContainer/Units
+		ThemeManager.apply_ui_font(units_lbl, 10, "medium")
+		units_lbl.add_theme_color_override("font_color", Color("#64748B"))
+
+
+func _refresh_accent_color() -> void:
+	# Unified Obsidian-Glass card styling with consistent hairline border
+	_accent_color = Color.TRANSPARENT
+	queue_redraw()
+
+
+func _draw() -> void:
+	pass
+
+
+func set_label(l: String) -> void:
+	label = l
+	_refresh_accent_color()
+	if has_node("VBoxContainer/Label"):
+		var label_lbl: Label = $VBoxContainer/Label
+		var display_txt := l.to_upper()
+		label_lbl.text = display_txt
+		_adjust_label_font_size(display_txt)
 
 
 func _adjust_label_font_size(val: String) -> void:
@@ -30,11 +78,9 @@ func _adjust_label_font_size(val: String) -> void:
 	var str_len: int = val.length()
 
 	if str_len >= 16:
-		target_size = 10
+		target_size = 9
 	elif str_len >= 13:
-		target_size = 11
-	elif str_len >= 10:
-		target_size = 12
+		target_size = 10
 	else:
 		target_size = DEFAULT_LABEL_FONT_SIZE
 
@@ -50,12 +96,33 @@ func _adjust_label_font_size(val: String) -> void:
 	label_lbl.add_theme_font_size_override("font_size", target_size)
 
 
-func set_data(value: String):
+func set_data(value: String) -> void:
+	var prev_data := data
 	data = value
 	if has_node("VBoxContainer/Data"):
 		var data_lbl: Label = $VBoxContainer/Data
 		data_lbl.text = value
 		_adjust_data_font_size(value)
+		_trigger_arrival_tint(data_lbl, prev_data, value)
+
+
+func _trigger_arrival_tint(data_lbl: Label, prev_val: String, new_val: String) -> void:
+	if data_lbl == null or not is_instance_valid(data_lbl) or not is_inside_tree():
+		return
+	if new_val == prev_val or new_val == "---" or new_val == "N/A" or new_val.is_empty():
+		data_lbl.add_theme_color_override("font_color", Color("#F8FAFC"))
+		return
+	if _arrival_tween != null and _arrival_tween.is_valid():
+		_arrival_tween.kill()
+	var flash_col := _accent_color.lightened(0.35)
+	data_lbl.add_theme_color_override("font_color", flash_col)
+	_arrival_tween = data_lbl.create_tween()
+	_arrival_tween.set_trans(Tween.TRANS_CUBIC)
+	_arrival_tween.set_ease(Tween.EASE_OUT)
+	_arrival_tween.tween_method(func(col: Color):
+		if is_instance_valid(data_lbl):
+			data_lbl.add_theme_color_override("font_color", col)
+	, flash_col, Color("#F8FAFC"), 0.18)
 
 
 func _adjust_data_font_size(val: String) -> void:
@@ -86,7 +153,7 @@ func _adjust_data_font_size(val: String) -> void:
 	data_lbl.add_theme_font_size_override("font_size", target_size)
 
 
-func set_units(u: String):
+func set_units(u: String) -> void:
 	if units == u and has_node("VBoxContainer/Units") and $VBoxContainer/Units.text == u:
 		return
 	units = u

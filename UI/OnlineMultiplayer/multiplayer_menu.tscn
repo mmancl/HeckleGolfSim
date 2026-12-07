@@ -2,7 +2,7 @@
 
 [ext_resource type="Script" path="res://UI/OnlineMultiplayer/multiplayer_menu.gd" id="1_menu"]
 [ext_resource type="Script" path="res://UI/Account/budget_paused_banner.gd" id="2_banner"]
-[ext_resource type="Texture2D" path="res://assets/images/menu/cabo_openfairway_bnw.png" id="3_bg"]
+[ext_resource type="Texture2D" path="res://assets/images/menu/airways_small.png" id="3_bg"]
 
 [node name="MultiplayerMenu" type="Control"]
 process_mode = 3
@@ -56,9 +56,9 @@ theme_override_constants/separation = 16
 
 [node name="BackButton" type="Button" parent="MainMargin/RootVBox/TopBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(160, 44)
+custom_minimum_size = Vector2(150, 44)
 layout_mode = 2
-text = "← Main Menu"
+text = "Main Menu"
 
 [node name="TitleLabel" type="Label" parent="MainMargin/RootVBox/TopBar"]
 layout_mode = 2
@@ -79,7 +79,7 @@ vertical_alignment = 1
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 40)
 layout_mode = 2
-text = "☁ Account"
+text = "Account"
 
 [node name="BudgetBanner" type="PanelContainer" parent="MainMargin/RootVBox"]
 unique_name_in_owner = true
@@ -93,15 +93,15 @@ theme_override_constants/separation = 8
 
 [node name="ModeMatchesButton" type="Button" parent="MainMargin/RootVBox/ModeSelectorBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(200, 48)
+custom_minimum_size = Vector2(210, 48)
 layout_mode = 2
-text = "⛳ Matches"
+text = "LIVE MATCHES"
 
 [node name="ModeTournamentsButton" type="Button" parent="MainMargin/RootVBox/ModeSelectorBar"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(200, 48)
+custom_minimum_size = Vector2(210, 48)
 layout_mode = 2
-text = "🏆 Tournaments"
+text = "TOURNAMENTS"
 
 [node name="TabBar" type="HBoxContainer" parent="MainMargin/RootVBox"]
 unique_name_in_owner = true

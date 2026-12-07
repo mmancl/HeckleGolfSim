@@ -161,6 +161,94 @@
     }
     .video-wrapper iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; }
 
+    /* ─── CAREER MODE ───────────────────────────────────────────── */
+    #career {
+      background: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(34,197,94,0.10), transparent 70%),
+                  radial-gradient(ellipse 60% 45% at 85% 100%, rgba(245,158,11,0.08), transparent 70%),
+                  var(--bg);
+      border-top: 1px solid var(--card-border);
+      border-bottom: 1px solid var(--card-border);
+    }
+    .career-badge {
+      display: inline-flex; align-items: center; gap: 0.45rem;
+      padding: 0.35rem 0.9rem; border-radius: 999px;
+      border: 1px solid rgba(245,158,11,0.4);
+      background: rgba(245,158,11,0.1);
+      color: #fbbf24; font-size: 0.78rem; font-weight: 700;
+      letter-spacing: 0.06em; text-transform: uppercase;
+      margin-bottom: 1rem;
+    }
+    .career-gallery {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 1.5rem;
+      margin-bottom: 2.5rem;
+    }
+    .career-shot-card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: var(--radius);
+      overflow: hidden;
+      cursor: pointer;
+      transition: transform 0.22s, border-color 0.22s, box-shadow 0.22s;
+      display: flex;
+      flex-direction: column;
+    }
+    .career-shot-card:hover {
+      transform: translateY(-4px);
+      border-color: rgba(34,197,94,0.45);
+      box-shadow: 0 18px 48px rgba(0,0,0,0.45);
+    }
+    .career-shot-card img {
+      width: 100%;
+      aspect-ratio: 16/9;
+      object-fit: cover;
+      display: block;
+    }
+    .career-shot-body {
+      padding: 1.15rem 1.3rem 1.3rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.35rem;
+    }
+    .career-shot-body h3 {
+      font-size: 1.05rem;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .career-shot-body p {
+      font-size: 0.88rem;
+      color: var(--muted);
+      line-height: 1.55;
+    }
+    .career-pillars {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 1.1rem;
+    }
+    .career-pillar {
+      background: rgba(17,24,39,0.75);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 1.25rem 1.3rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+    }
+    .career-pillar-title {
+      font-size: 0.95rem;
+      font-weight: 700;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+    }
+    .career-pillar p {
+      font-size: 0.85rem;
+      color: var(--muted);
+      line-height: 1.5;
+    }
+
     /* ─── FEATURES ──────────────────────────────────────────────── */
     .features-grid {
       display: grid;
@@ -338,6 +426,7 @@
 
     /* ─── RESPONSIVE ────────────────────────────────────────────── */
     @media (max-width: 768px) {
+      .career-gallery { grid-template-columns: 1fr; }
       .nav-links { display: none; }
       .hamburger { display: block; }
       .nav-links.mobile-open {
@@ -370,6 +459,7 @@
 
     <ul class="nav-links" id="nav-links">
       <li><a href="#video">Video</a></li>
+      <li><a href="#career">Career Mode</a></li>
       <li><a href="#features">Features</a></li>
       <li><a href="#screenshots">Screenshots</a></li>
       <li><a href="#download">Download</a></li>
@@ -406,7 +496,7 @@
   <section class="hero">
     <span class="hero-badge">🏌️ Free to Play · No Subscriptions</span>
     <h1>Golf Simulator with<br><span>Live Heckling Commentary</span></h1>
-    <p>Real-world courses from OpenStreetMap, AI-powered heckling after every shot, swing analysis, and fun practice minigames — completely free.</p>
+    <p>Real-world courses from OpenStreetMap, a full 3-tier Career Mode, AI-powered heckling after every shot, swing analysis, and practice minigames — completely free.</p>
     <div class="hero-actions">
       <a href="https://play.google.com/store/apps/details?id=com.hecklegolf.simulator&hl=en_US"
          class="btn-primary" target="_blank" rel="noopener">
@@ -434,6 +524,68 @@
           title="Heckle Golf Simulator App Overview"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen loading="lazy"></iframe>
+      </div>
+    </div>
+  </section>
+
+  <!-- ══ CAREER MODE ═══════════════════════════════════════════ -->
+  <section id="career">
+    <div class="section-inner">
+      <span class="career-badge">🏆 Major Feature · Virtual Career Mode</span>
+      <h2 class="section-title">Climb from Amateur to Tour Legend</h2>
+      <p class="section-desc">Tee off on real-world courses across a 3-tier career pyramid — from the Amateur Circuit and Semi-Pro League to the Pro Tour, Majors, and Playoffs — powered by 100% pure simulator physics.</p>
+
+      <div class="career-gallery">
+        <div class="career-shot-card" onclick="openLightbox('images/career_tour_central.png')">
+          <img src="images/career_tour_central.png" alt="Career Mode Tour Central Hub showing upcoming tournament, World Ranking, and Season Pulse" loading="lazy">
+          <div class="career-shot-body">
+            <h3>Tour Central Command Hub</h3>
+            <p>Track your World Ranking (OWGR), season points cutoff, Caddie Diagnostic Pulse, and upcoming real-world venue — then jump straight to the first tee.</p>
+          </div>
+        </div>
+
+        <div class="career-shot-card" onclick="openLightbox('images/career_broadcast.png')">
+          <img src="images/career_broadcast.png" alt="Career Mode live TV broadcast HUD with tournament leaderboard and rival pairing" loading="lazy">
+          <div class="career-shot-body">
+            <h3>Live TV Golf Broadcast</h3>
+            <p>Play paired head-to-head with an AI contender or rival, complete with a live tournament leaderboard, midway cut updates, and sudden-death playoffs.</p>
+          </div>
+        </div>
+
+        <div class="career-shot-card" onclick="openLightbox('images/career_rivals.png')">
+          <img src="images/career_rivals.png" alt="Career Mode Rivals & Showdowns screen comparing stats head-to-head" loading="lazy">
+          <div class="career-shot-body">
+            <h3>24 Named Rivals &amp; Showdowns</h3>
+            <p>Battle 180 unique AI golfers and 24 named rivals across three tiers with head-to-head stat matchups, dynamic emergent rivalries, and legacy trophies.</p>
+          </div>
+        </div>
+
+        <div class="career-shot-card" onclick="openLightbox('images/career_standings.png')">
+          <img src="images/career_standings.png" alt="Career Mode real-world season schedule and standings timeline" loading="lazy">
+          <div class="career-shot-body">
+            <h3>Real-World Schedules &amp; Standings</h3>
+            <p>Compete across real courses downloaded from OpenStreetMap with Tour Points, OWGR rankings, Q-School promotion stakes, and shared friend standings.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="career-pillars">
+        <div class="career-pillar">
+          <div class="career-pillar-title">🏌️ 100% Pure Sim Physics</div>
+          <p>Zero artificial RPG buffs or pay-to-win gear. Your real launch monitor swings drive every shot, cut, and trophy.</p>
+        </div>
+        <div class="career-pillar">
+          <div class="career-pillar-title">⚖️ Calibrated to Your Game</div>
+          <p>Match AI scoring and cut lines to High Handicap, Mid Handicap, Scratch, or Tour Pro — or auto-calibrate from your stats.</p>
+        </div>
+        <div class="career-pillar">
+          <div class="career-pillar-title">🤝 Async Shared Careers</div>
+          <p>Play with local profiles or invite remote friends via a 6-character Join Code in the exact same 180-golfer universe — no waiting on anyone.</p>
+        </div>
+        <div class="career-pillar">
+          <div class="career-pillar-title">⏸️ Stop &amp; Resume Anywhere</div>
+          <p>Every shot checkpoints automatically so you can pause mid-hole or mid-tournament and pick right back up whenever you're ready.</p>
+        </div>
       </div>
     </div>
   </section>
@@ -593,6 +745,7 @@
         Heckle <span style="color:var(--green);">Golf Simulator</span>
       </div>
       <div class="footer-links">
+        <a href="#career">Career Mode</a>
         <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#download">Download</a>
@@ -683,7 +836,7 @@
           'Download new courses directly from within the app',
           'Contribute missing courses via OpenStreetMap',
         ],
-        media: { type: 'image', src: 'images/feature_osm_courses.png', alt: 'OpenStreetMap course downloader showing 6553 cached courses' },
+        media: { type: 'image', src: 'images/feature_osm_courses.png', alt: 'OpenStreetMap course downloader showing 6,883 cached courses' },
       },
       {
         icon: '📡',

@@ -36,6 +36,10 @@ except ImportError:
     sys.exit(1)
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+if SCRIPT_DIR not in sys.path:
+    sys.path.insert(0, SCRIPT_DIR)
+import course_assets_cache
+
 PROJECT_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
 DEFAULT_CACHE_DIR = os.path.join(PROJECT_ROOT, "Courses", "CachedGeometry")
 DEFAULT_CATALOG_PATH = os.path.join(PROJECT_ROOT, "Courses", "Catalog", "golf_courses.json")
@@ -1170,6 +1174,7 @@ def _worker_extract_pbf(
         osm_json = {
             "version": 0.6,
             "generator": "HeckleGolfSim-OsmSync/1.0",
+            "supplemented_roads_buildings": True,
             "elements": elements
         }
 
@@ -1344,7 +1349,11 @@ def run_monthly_sync(
     chunk_size_mb=8,
     single_thread=False,
     idx_type="auto",
-    temp_dir=None
+    temp_dir=None,
+    max_total_courses=5000,
+    skip_assets=False,
+    refresh_assets=False,
+    asset_workers=6
 ):
     print("=" * 70)
     print("  HeckleGolfSim Monthly OpenStreetMap Course Sync & Pre-Packager")
@@ -1354,6 +1363,8 @@ def run_monthly_sync(
     print(f"Cached Geometries  : {cache_dir}")
     print(f"Global Catalog     : {catalog_path}")
     print(f"Max Courses/Region : {max_courses if max_courses > 0 else 'Unlimited'}")
+    print(f"Max Total Cached   : {max_total_courses if max_total_courses > 0 else 'Unlimited'}")
+    print(f"Offline Assets     : {'Skipped (--skip-assets)' if skip_assets else f'Elevation (128x128) + Aerial (512x512 WebP Q65), workers={asset_workers}'}")
     print(f"Download Mode      : {'Single-threaded' if single_thread else f'Parallel ({num_threads} threads, {chunk_size_mb} MB chunks)'}")
     print(f"Location Indexing  : {idx_type} (auto switches to disk-backed for large extracts)")
     print(f"Auto-Clean Disk    : {'Enabled (reclaims PBF and index files immediately)' if clean else 'Disabled'}")
@@ -1421,6 +1432,26 @@ def run_monthly_sync(
 
         if all_catalog_entries:
             update_global_catalog(all_catalog_entries, catalog_path)
+
+        # Enforce global cached course cap before downloading elevation/aerial assets
+        if max_total_courses > 0:
+            course_assets_cache.enforce_max_cached_courses(
+                cache_dir=cache_dir,
+                catalog_path=catalog_path,
+                max_total_courses=max_total_courses,
+                slugify_fn=slugify,
+                priority_fn=compute_course_priority,
+                log_fn=log_timestamp,
+            )
+
+        # Download & compress elevation + aerial view sidecars (<slug>.assets) for offline generation
+        if not skip_assets:
+            course_assets_cache.populate_cached_assets_for_directory(
+                cache_dir=cache_dir,
+                max_workers=asset_workers,
+                skip_existing=not refresh_assets,
+                log_fn=log_timestamp,
+            )
 
         print("\n" + "=" * 70)
         print("Monthly OpenStreetMap sync complete! Enjoy fast, offline course play.")
@@ -1500,7 +1531,29 @@ def main():
         "--max-courses",
         type=int,
         default=2500,
-        help="Maximum courses to extract per region (default: 2500 for a total of ~5000)."
+        help="Maximum courses to extract per region (default: 2500)."
+    )
+    parser.add_argument(
+        "--max-total-courses",
+        type=int,
+        default=5000,
+        help="Global cap on total cached courses kept in cache-dir (0 = unlimited, default: 5000)."
+    )
+    parser.add_argument(
+        "--skip-assets",
+        action="store_true",
+        help="Skip downloading compressed elevation and aerial view .assets sidecars."
+    )
+    parser.add_argument(
+        "--refresh-assets",
+        action="store_true",
+        help="Re-download elevation and aerial view .assets even if they already exist."
+    )
+    parser.add_argument(
+        "--asset-workers",
+        type=int,
+        default=6,
+        help="Number of concurrent workers for fetching elevation and aerial view assets (default: 6)."
     )
     parser.add_argument(
         "--skip-download",
@@ -1585,7 +1638,11 @@ def main():
         chunk_size_mb=args.chunk_size_mb,
         single_thread=args.single_thread,
         idx_type=args.idx_type,
-        temp_dir=args.temp_dir
+        temp_dir=args.temp_dir,
+        max_total_courses=args.max_total_courses,
+        skip_assets=args.skip_assets,
+        refresh_assets=args.refresh_assets,
+        asset_workers=args.asset_workers
     )
 
 

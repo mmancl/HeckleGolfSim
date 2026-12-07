@@ -795,8 +795,17 @@ static func convert_scene_foliage_to_multimesh(scene_root: Node, persist_for_sav
 			"tier": 0
 		})
 
-	# Classify trees into tiers (0=Low, 1=Medium, 2=High) distributed evenly across all holes
+	# Classify trees into tiers (0=Low, 1=Medium, 2=High, 3=Ultra when > 6000 trees) distributed evenly across all holes
 	classify_trees_into_tiers(raw_trees, hole_corridors)
+	if raw_trees.size() > 6200:
+		var high_budget_ratio := clampf(6000.0 / float(raw_trees.size()), 0.50, 0.95)
+		var tier2_seen := 0
+		for rt in raw_trees:
+			if int(rt.get("tier", 0)) == 2:
+				tier2_seen += 1
+				# Demote proportional share of tier-2 trees into tier-3 (Ultra-only density)
+				if fposmod(float(tier2_seen) * (1.0 - high_budget_ratio), 1.0) < (1.0 - high_budget_ratio):
+					rt["tier"] = 3
 
 	for entry in raw_trees:
 		var pos: Vector3 = entry["pos"]
@@ -885,18 +894,24 @@ static func convert_scene_foliage_to_multimesh(scene_root: Node, persist_for_sav
 
 		var c_low := 0
 		var c_med := 0
+		var c_high := 0
 		for item in items:
 			var t: int = item.get("tier", 0)
 			if t == 0:
 				c_low += 1
 				c_med += 1
+				c_high += 1
 			elif t == 1:
 				c_med += 1
+				c_high += 1
+			elif t == 2:
+				c_high += 1
 
 		if cat == "Bush":
-			# Low graphics = 0 bushes, Medium = 50%, High = 100%
+			# Low graphics = 0 bushes, Medium = 50%, High/Ultra = 100%
 			c_low = 0
 			c_med = maxi(1, int(count * 0.5))
+			c_high = count
 
 		var m_key: String = bucket["mesh_key"]
 		var base_mesh: Mesh = mesh_lookup[m_key]
@@ -972,7 +987,8 @@ static func convert_scene_foliage_to_multimesh(scene_root: Node, persist_for_sav
 		mmi.multimesh = mm
 		mmi.set_meta("tier_low_count", c_low)
 		mmi.set_meta("tier_med_count", c_med)
-		mmi.set_meta("tier_high_count", count)
+		mmi.set_meta("tier_high_count", c_high)
+		mmi.set_meta("tier_ultra_count", count)
 
 		if cat == "Tree":
 			mmi.visibility_range_end = 500.0
@@ -1070,6 +1086,7 @@ static func ensure_multimesh_tiers(scene_root: Node, mm_container: Node = null, 
 
 		var c_low := 0
 		var c_med := 0
+		var c_high := 0
 		var buf := PackedFloat32Array()
 		buf.resize(count * 16)
 		for i in range(count):
@@ -1080,8 +1097,12 @@ static func ensure_multimesh_tiers(scene_root: Node, mm_container: Node = null, 
 			if t == 0:
 				c_low += 1
 				c_med += 1
+				c_high += 1
 			elif t == 1:
 				c_med += 1
+				c_high += 1
+			elif t == 2:
+				c_high += 1
 
 			var b_idx := i * 16
 			buf[b_idx + 0] = xf.basis.x.x
@@ -1106,7 +1127,8 @@ static func ensure_multimesh_tiers(scene_root: Node, mm_container: Node = null, 
 		mm.buffer = buf
 		mmi.set_meta("tier_low_count", c_low)
 		mmi.set_meta("tier_med_count", c_med)
-		mmi.set_meta("tier_high_count", count)
+		mmi.set_meta("tier_high_count", c_high)
+		mmi.set_meta("tier_ultra_count", count)
 
 	sync_consolidated_foliage_collision(scene_root, mm_container, persist_for_save)
 
@@ -1407,6 +1429,7 @@ static func sync_consolidated_foliage_collision(scene_root: Node, mm_container: 
 		var trunk_spec := get_visual_trunk_collider_spec(mm.mesh, mmi.name)
 		var low_cnt: int = mmi.get_meta("tier_low_count", -1)
 		var med_cnt: int = mmi.get_meta("tier_med_count", -1)
+		var high_cnt: int = mmi.get_meta("tier_high_count", mm.instance_count)
 		for i in range(mm.instance_count):
 			var inst_xf := mm.get_instance_transform(i)
 			var trunk_col := _create_aligned_trunk_collision_shape(inst_xf, trunk_spec, shared_shape_cache)
@@ -1416,8 +1439,10 @@ static func sync_consolidated_foliage_collision(scene_root: Node, mm_container: 
 					tier = 0
 				elif i < med_cnt:
 					tier = 1
-				else:
+				elif i < high_cnt:
 					tier = 2
+				else:
+					tier = 3
 			else:
 				var t_frac := float(i) / float(maxi(1, mm.instance_count))
 				tier = 0 if t_frac < 0.35 else (1 if t_frac < 0.70 else 2)

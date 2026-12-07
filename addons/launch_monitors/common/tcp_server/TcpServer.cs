@@ -16,9 +16,16 @@ public partial class TcpServer : Node
 	private StreamPeerTcp? _tcpConnection;
 	private bool _tcpConnected;
 	private string _tcpString = string.Empty;
+	private string _receiveBuffer = string.Empty;
 	private Dictionary _shotData = new();
-	private readonly Dictionary _resp200 = new() { { "Code", 200 } };
+	private readonly Dictionary _resp200 = new() { { "Code", 200 }, { "Message", "GSProLM API Ready" } };
 	private readonly Dictionary _resp50x = new() { { "Code", 501 }, { "Message", "Failure Occured" } };
+
+	[Export]
+	public string PlayerHanded { get; set; } = "RH";
+
+	[Export]
+	public string PlayerClub { get; set; } = "DR";
 
 	[Signal]
 	public delegate void HitBallEventHandler(Dictionary data);
@@ -75,6 +82,8 @@ public partial class TcpServer : Node
 			{
 				GD.Print($"We have a tcp connection at {_tcpConnection.GetConnectedHost()}");
 				_tcpConnected = true;
+				_receiveBuffer = string.Empty;
+				SendHandshakeGreeting();
 			}
 
 			return;
@@ -91,6 +100,7 @@ public partial class TcpServer : Node
 		if (status == StreamPeerTcp.Status.None)
 		{
 			_tcpConnected = false;
+			_receiveBuffer = string.Empty;
 			GD.Print("tcp disconnected");
 			return;
 		}
@@ -106,15 +116,109 @@ public partial class TcpServer : Node
 			return;
 		}
 
-		if (bytesAvailable > MaxTcpBuffer)
+		if (bytesAvailable > MaxTcpBuffer || _receiveBuffer.Length + bytesAvailable > MaxTcpBuffer)
 		{
 			GD.PushWarning($"TCP payload too large ({bytesAvailable} bytes), dropping");
 			_ = _tcpConnection.GetUtf8String(bytesAvailable);
+			_receiveBuffer = string.Empty;
 			respond_error(413, "Payload too large");
 			return;
 		}
 
-		_tcpString = _tcpConnection.GetUtf8String(bytesAvailable);
+		_receiveBuffer += _tcpConnection.GetUtf8String(bytesAvailable);
+		ProcessReceiveBuffer();
+	}
+
+	private void ProcessReceiveBuffer()
+	{
+		int index = 0;
+		while (index < _receiveBuffer.Length)
+		{
+			// Skip whitespace and any stray characters before the next JSON object
+			int start = _receiveBuffer.IndexOf('{', index);
+			if (start < 0)
+			{
+				var trailing = _receiveBuffer.Substring(index).Trim();
+				if (!string.IsNullOrEmpty(trailing))
+				{
+					respond_error(501, "Bad JSON data");
+				}
+				_receiveBuffer = string.Empty;
+				return;
+			}
+
+			if (start > index)
+			{
+				var skipped = _receiveBuffer.Substring(index, start - index).Trim();
+				if (!string.IsNullOrEmpty(skipped))
+				{
+					respond_error(501, "Bad JSON data");
+				}
+			}
+
+			int depth = 0;
+			bool inString = false;
+			bool escaped = false;
+			int end = -1;
+
+			for (int i = start; i < _receiveBuffer.Length; i++)
+			{
+				char c = _receiveBuffer[i];
+				if (escaped)
+				{
+					escaped = false;
+					continue;
+				}
+				if (inString)
+				{
+					if (c == '\\')
+					{
+						escaped = true;
+					}
+					else if (c == '"')
+					{
+						inString = false;
+					}
+					continue;
+				}
+
+				if (c == '"')
+				{
+					inString = true;
+				}
+				else if (c == '{')
+				{
+					depth++;
+				}
+				else if (c == '}')
+				{
+					depth--;
+					if (depth == 0)
+					{
+						end = i;
+						break;
+					}
+				}
+			}
+
+			if (end < 0)
+			{
+				// Incomplete JSON object; wait for remaining bytes
+				_receiveBuffer = _receiveBuffer.Substring(start);
+				return;
+			}
+
+			string packet = _receiveBuffer.Substring(start, end - start + 1);
+			index = end + 1;
+			HandleJsonPacket(packet);
+		}
+
+		_receiveBuffer = string.Empty;
+	}
+
+	private void HandleJsonPacket(string packet)
+	{
+		_tcpString = packet;
 		var json = new Json();
 		if (json.Parse(_tcpString) != Error.Ok)
 		{
@@ -136,10 +240,19 @@ public partial class TcpServer : Node
 			&& shotDataOptionsVar.VariantType == Variant.Type.Dictionary)
 		{
 			var shotDataOptions = shotDataOptionsVar.AsGodotDictionary();
-			if (shotDataOptions.TryGetValue("ContainsBallData", out var containsBallDataVar)
+			bool containsBallData = shotDataOptions.TryGetValue("ContainsBallData", out var containsBallDataVar)
 				&& containsBallDataVar.VariantType == Variant.Type.Bool
-				&& (bool)containsBallDataVar
-				&& _shotData.TryGetValue("BallData", out var ballDataVar)
+				&& (bool)containsBallDataVar;
+
+			if (!containsBallData)
+			{
+				// OpenConnect v1 heartbeat, readiness status, or club-only message
+				SendOkResponse("GSProLM API Ready");
+				SendPlayerInfoResponse();
+				return;
+			}
+
+			if (_shotData.TryGetValue("BallData", out var ballDataVar)
 				&& ballDataVar.VariantType == Variant.Type.Dictionary)
 			{
 				var ballData = ballDataVar.AsGodotDictionary();
@@ -219,18 +332,60 @@ public partial class TcpServer : Node
 				if (ballSpeed <= 0.1f)
 				{
 					GD.Print($"[TcpServer] Ignored practice swing or stationary ball ({ballSpeed:F1} mph).");
+					SendOkResponse("GSProLM API Ready");
 					return;
 				}
 
+				_shotAcked = true;
+				SendOkResponse("Shot received successfully");
 				EmitSignal(SignalName.HitBall, hitData);
 				return;
 			}
 		}
 
+		// Handle minimal handshake / heartbeat packets that omit ShotDataOptions
+		if (_shotData.ContainsKey("IsHeartBeat") || _shotData.ContainsKey("APIversion") || _shotData.ContainsKey("DeviceID"))
+		{
+			SendOkResponse("GSProLM API Ready");
+			SendPlayerInfoResponse();
+			return;
+		}
+
 		respond_error(501, "Missing or invalid shot data");
 	}
 
-	public void respond_error(int code, string message)
+	private bool _shotAcked;
+
+	private void SendHandshakeGreeting()
+	{
+		SendOkResponse("GSProLM API Ready");
+		SendPlayerInfoResponse();
+	}
+
+	private void SendOkResponse(string message)
+	{
+		_resp200["Code"] = 200;
+		_resp200["Message"] = message;
+		SendJsonResponse(_resp200);
+	}
+
+	private void SendPlayerInfoResponse()
+	{
+		var player = new Dictionary
+		{
+			{ "Handed", string.IsNullOrWhiteSpace(PlayerHanded) ? "RH" : PlayerHanded },
+			{ "Club", string.IsNullOrWhiteSpace(PlayerClub) ? "DR" : PlayerClub }
+		};
+		var resp201 = new Dictionary
+		{
+			{ "Code", 201 },
+			{ "Message", "GSPro Player Information" },
+			{ "Player", player }
+		};
+		SendJsonResponse(resp201);
+	}
+
+	private void SendJsonResponse(Dictionary payload)
 	{
 		if (_tcpConnection == null)
 		{
@@ -242,6 +397,7 @@ public partial class TcpServer : Node
 		if (status == StreamPeerTcp.Status.None)
 		{
 			_tcpConnected = false;
+			_receiveBuffer = string.Empty;
 			return;
 		}
 
@@ -250,30 +406,25 @@ public partial class TcpServer : Node
 			return;
 		}
 
+		string jsonLine = Json.Stringify(payload) + "\n";
+		_tcpConnection.PutData(Encoding.UTF8.GetBytes(jsonLine));
+	}
+
+	public void respond_error(int code, string message)
+	{
 		_resp50x["Code"] = code;
 		_resp50x["Message"] = message;
-		_tcpConnection.PutData(Encoding.ASCII.GetBytes(Json.Stringify(_resp50x)));
+		SendJsonResponse(_resp50x);
 	}
 
 	public void _on_golf_ball_good_data()
 	{
-		if (_tcpConnection == null)
+		if (_shotAcked)
 		{
+			_shotAcked = false;
 			return;
 		}
-
-		_tcpConnection.Poll();
-		var status = _tcpConnection.GetStatus();
-		if (status == StreamPeerTcp.Status.None)
-		{
-			_tcpConnected = false;
-			return;
-		}
-
-		if (status == StreamPeerTcp.Status.Connected)
-		{
-			_tcpConnection.PutData(Encoding.ASCII.GetBytes(Json.Stringify(_resp200)));
-		}
+		SendOkResponse("GSProLM API Ready");
 	}
 
 	public void _on_player_bad_data()
@@ -378,6 +529,9 @@ public partial class TcpServer : Node
 			_tcpConnected = false;
 		}
 
+		_receiveBuffer = string.Empty;
+		_shotAcked = false;
+
 		LastError = string.Empty;
 		var error = _tcpServer.Listen((ushort)Port, BindAddress);
 		if (error != Error.Ok)
@@ -430,8 +584,10 @@ public partial class TcpServer : Node
 		}
 
 		_tcpConnected = false;
+		_shotAcked = false;
 		_shotData.Clear();
 		_tcpString = string.Empty;
+		_receiveBuffer = string.Empty;
 
 		if (_tcpServer.IsListening())
 		{

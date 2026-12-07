@@ -35,6 +35,8 @@ var _is_minimized: bool = false
 var _phone_stream_failed_count: int = 0
 var _is_requesting_frame: bool = false
 var _stream_established: bool = false
+var _mjpeg_fallback_triggered: bool = false
+var _mjpeg_connect_start_msec: int = 0
 var _alt_endpoint_idx: int = 0
 var _current_camera_feed_index: int = 0
 
@@ -111,6 +113,20 @@ var putting_mishit_filter_enabled: bool:
 			GlobalSettings.save_settings()
 		if _state_machine != null:
 			_state_machine.mishit_filter_enabled = val
+
+var putting_speed_calibration: float:
+	get:
+		if is_inside_tree() and has_node("/root/GlobalSettings"):
+			if GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("putting_speed_calibration"):
+				return float(GlobalSettings.range_settings.putting_speed_calibration.value)
+		return 1.0
+	set(val):
+		var clamped: float = clampf(val, 0.4, 2.0)
+		if is_inside_tree() and has_node("/root/GlobalSettings"):
+			GlobalSettings.range_settings.putting_speed_calibration.set_value(clamped)
+			GlobalSettings.save_settings()
+		if _state_machine != null:
+			_state_machine.speed_calibration_multiplier = clamped
 
 
 func _ready() -> void:
@@ -342,7 +358,7 @@ func _build_ui() -> void:
 	_camera_feed_rect = TextureRect.new()
 	_camera_feed_rect.name = "CameraFeedRect"
 	_camera_feed_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	_camera_feed_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	_camera_feed_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 	_camera_feed_rect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_camera_feed_rect.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_camera_feed_rect.mouse_filter = Control.MOUSE_FILTER_PASS
@@ -579,43 +595,22 @@ func _on_feed_gui_input(event: InputEvent) -> void:
 	if feed_sz.x <= 1.0 or feed_sz.y <= 1.0 or img_w < 2 or img_h < 2:
 		return
 
-	# Account for STRETCH_KEEP_ASPECT_COVERED
-	var scale_x = float(img_w) / feed_sz.x
-	var scale_y = float(img_h) / feed_sz.y
-	var scale_factor = minf(scale_x, scale_y) # covered scale
-
-	var visible_w = feed_sz.x * scale_factor
-	var visible_h = feed_sz.y * scale_factor
-	var offset_x = (float(img_w) - visible_w) * 0.5
-	var offset_y = (float(img_h) - visible_h) * 0.5
+	# Account for STRETCH_KEEP_ASPECT_CENTERED
+	var draw_scale = minf(feed_sz.x / float(img_w), feed_sz.y / float(img_h))
+	var draw_w = float(img_w) * draw_scale
+	var draw_h = float(img_h) * draw_scale
+	var pad_x = (feed_sz.x - draw_w) * 0.5
+	var pad_y = (feed_sz.y - draw_h) * 0.5
 
 	var click_pos = event.position
-	var img_x = int(offset_x + click_pos.x * scale_factor)
-	var img_y = int(offset_y + click_pos.y * scale_factor)
+	var img_x = int((click_pos.x - pad_x) / maxf(draw_scale, 0.0001))
+	var img_y = int((click_pos.y - pad_y) / maxf(draw_scale, 0.0001))
 
 	img_x = clampi(img_x, 0, img_w - 1)
 	img_y = clampi(img_y, 0, img_h - 1)
 
-	# Sample 7x7 patch around click point
-	var h_list: Array[float] = []
-	var s_list: Array[float] = []
-	var v_list: Array[float] = []
-
-	var patch_r: int = 3
-	for py in range(maxi(0, img_y - patch_r), mini(img_h, img_y + patch_r + 1)):
-		for px in range(maxi(0, img_x - patch_r), mini(img_w, img_x + patch_r + 1)):
-			var c: Color = _last_feed_image.get_pixel(px, py)
-			var hsv: Vector3 = PuttingBallDetector._rgb_to_hsv(c)
-			h_list.append(hsv.x)
-			s_list.append(hsv.y)
-			v_list.append(hsv.z)
-
-	if h_list.size() > 0 and _color_profile != null:
-		h_list.sort()
-		s_list.sort()
-		v_list.sort()
-		var mid: int = h_list.size() / 2
-		var sampled_hsv = Vector3(h_list[mid], s_list[mid], v_list[mid])
+	var sampled_hsv: Vector3 = PuttingBallDetector.sample_patch_hsv(_last_feed_image, Vector2i(img_x, img_y), 3, false)
+	if sampled_hsv.x >= 0.0 and _color_profile != null:
 
 		match _picker_mode:
 			PickerMode.PICK_BALL:
@@ -1144,17 +1139,32 @@ func _on_flip_camera_pressed() -> void:
 		_open_camera_setup_dialog()
 
 
+func _apply_feed_texture(img: Image) -> void:
+	if _camera_feed_rect == null or img == null:
+		return
+	var cur_tex = _camera_feed_rect.texture
+	if cur_tex is ImageTexture:
+		var img_tex: ImageTexture = cur_tex as ImageTexture
+		if img_tex.get_size() == Vector2(img.get_width(), img.get_height()) and img_tex.get_format() == img.get_format():
+			img_tex.update(img)
+			return
+	_camera_feed_rect.texture = ImageTexture.create_from_image(img)
+
+
 func _start_phone_camera_stream(url_str: String) -> void:
 	_stop_local_camera_stream()
+	_stop_phone_camera_stream()
 	_phone_cam_url = _normalize_phone_url(url_str)
 	if _phone_cam_url.is_empty():
 		_update_status_overlay("INVALID PHONE STREAM URL\n[ Enter IP e.g. 192.168.1.100:8080 ]", true)
 		return
 
 	_stream_established = false
+	_mjpeg_fallback_triggered = false
+	_mjpeg_connect_start_msec = Time.get_ticks_msec()
 	_phone_stream_failed_count = 0
 	_alt_endpoint_idx = 0
-	_update_status_overlay("CONNECTING TO PHONE STREAM...\n" + _phone_cam_url, true)
+	_update_status_overlay("CONNECTING TO PHONE STREAM...\n" + url_str.strip_edges(), true)
 
 	if _mjpeg_reader == null:
 		_mjpeg_reader = MJPEGStreamReaderClass.new()
@@ -1163,7 +1173,8 @@ func _start_phone_camera_stream(url_str: String) -> void:
 		_mjpeg_reader.frame_received.connect(_on_mjpeg_frame_received)
 		_mjpeg_reader.connection_status_changed.connect(_on_mjpeg_connection_changed)
 
-	_mjpeg_reader.start_stream(_phone_cam_url)
+	# Pass the raw/stream URL so MJPEGStreamReader uses /video or /mjpegfeed instead of /shot.jpg
+	_mjpeg_reader.start_stream(url_str.strip_edges())
 
 
 func _on_mjpeg_frame_received(img: Image, timestamp_usec: int) -> void:
@@ -1176,22 +1187,33 @@ func _on_mjpeg_frame_received(img: Image, timestamp_usec: int) -> void:
 	apply_image_rotation(img)
 	_last_feed_image = img
 
-	var tex = ImageTexture.create_from_image(img)
-	if _camera_feed_rect != null:
-		_camera_feed_rect.texture = tex
+	_apply_feed_texture(img)
 	_update_status_overlay("", false)
 
 	if _state_machine != null:
 		_state_machine.process_frame(img, timestamp_usec)
 
 
-func _on_mjpeg_connection_changed(connected: bool, _message: String) -> void:
+func _on_mjpeg_connection_changed(connected: bool, message: String) -> void:
 	if connected:
 		_stream_established = true
+		_is_requesting_frame = false
+		if _http_req != null and _http_req.get_http_client_status() != HTTPClient.STATUS_DISCONNECTED:
+			_http_req.cancel_request()
 		_update_status_overlay("", false)
 	else:
-		if not _stream_established and _is_active:
-			# Fallback to polling /shot.jpg if MJPEG stream endpoint is unavailable
+		var is_failure_msg: bool = (
+			message.begins_with("Connection dropped")
+			or message.begins_with("Connection error")
+			or message.begins_with("Request failed")
+			or message.begins_with("Invalid host")
+		)
+		var timed_out: bool = _mjpeg_connect_start_msec > 0 and (Time.get_ticks_msec() - _mjpeg_connect_start_msec) > 2500
+		if not _stream_established and _is_active and _use_phone_stream and not _mjpeg_fallback_triggered and (is_failure_msg or timed_out):
+			# Fallback to polling /shot.jpg only after MJPEG connection fails, and stop MJPEG reader
+			_mjpeg_fallback_triggered = true
+			if _mjpeg_reader != null and _mjpeg_reader.has_method("stop_stream"):
+				_mjpeg_reader.stop_stream()
 			if _http_req == null:
 				_http_req = HTTPRequest.new()
 				_http_req.name = "PhoneCameraHTTPRequest"
@@ -1235,9 +1257,7 @@ func _on_phone_cam_frame_received(result: int, response_code: int, _headers: Pac
 			apply_image_rotation(img)
 			_last_feed_image = img
 
-			var tex = ImageTexture.create_from_image(img)
-			if _camera_feed_rect != null:
-				_camera_feed_rect.texture = tex
+			_apply_feed_texture(img)
 			_update_status_overlay("", false)
 
 			if _state_machine != null:
@@ -1882,6 +1902,50 @@ func _open_camera_setup_dialog() -> void:
 	max_spd_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	max_spd_card.add_child(max_spd_hint)
 	vbox.add_child(max_spd_card)
+
+	# Speed Calibration Multiplier Slider
+	var cal_card = VBoxContainer.new()
+	cal_card.add_theme_constant_override("separation", 4)
+
+	var cal_hdr = HBoxContainer.new()
+	var cal_lbl = Label.new()
+	cal_lbl.text = "Speed Calibration:"
+	cal_lbl.add_theme_font_size_override("font_size", 14 if is_mob else 13)
+	cal_lbl.add_theme_color_override("font_color", Color(0.9, 0.95, 1.0))
+	cal_hdr.add_child(cal_lbl)
+
+	var cal_spacer = Control.new()
+	cal_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cal_hdr.add_child(cal_spacer)
+
+	var cal_val_lbl = Label.new()
+	cal_val_lbl.text = "%.2fx" % putting_speed_calibration
+	cal_val_lbl.add_theme_font_size_override("font_size", 15 if is_mob else 13)
+	cal_val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+	cal_hdr.add_child(cal_val_lbl)
+	cal_card.add_child(cal_hdr)
+
+	var cal_slider = HSlider.new()
+	cal_slider.min_value = 0.4
+	cal_slider.max_value = 2.0
+	cal_slider.step = 0.05
+	cal_slider.value = putting_speed_calibration
+	cal_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cal_slider.custom_minimum_size = Vector2(0, 48 if is_mob else 38)
+	ThemeManager.apply_slider_style(cal_slider, 48 if is_mob else 38)
+	cal_slider.value_changed.connect(func(v: float):
+		cal_val_lbl.text = "%.2fx" % v
+		putting_speed_calibration = v
+	)
+	cal_card.add_child(cal_slider)
+
+	var cal_hint = Label.new()
+	cal_hint.text = "Scale speed to match your camera height/distance (decrease if putts roll too far)."
+	cal_hint.add_theme_font_size_override("font_size", 12 if is_mob else 11)
+	cal_hint.add_theme_color_override("font_color", Color(0.65, 0.7, 0.75))
+	cal_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	cal_card.add_child(cal_hint)
+	vbox.add_child(cal_card)
 
 	var close_btn = Button.new()
 	close_btn.text = "Close"

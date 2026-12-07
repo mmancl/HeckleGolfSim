@@ -483,3 +483,26 @@ func _test_course_graphics_upgrader() -> void:
 	DirAccess.remove_absolute(course_dir)
 	DirAccess.remove_absolute(test_base)
 	print("  PASS: CourseGraphicsUpgrader detected v1 course, upgraded it in-place to v2, and stamped graphics_version=2.")
+
+	# 8. Verify Ultra foliage shader, material parameters, lighting, and UltraTreeMeshLibrary
+	var ultra_sh := load("res://Courses/Environments/shaders/foliage_ultra.gdshader") as Shader
+	assert(ultra_sh != null, "foliage_ultra.gdshader must load and compile cleanly")
+	var u_mat := MobilePerformance._get_ultra_tree_material(null, "Pine_Leaves", 1) as ShaderMaterial
+	assert(u_mat != null and u_mat.shader == ultra_sh, "Ultra foliage material must use foliage_ultra.gdshader")
+	assert(float(u_mat.get_shader_parameter("spherical_normal_blend")) >= 0.80, "Ultra conifer spherical_normal_blend must match smooth crown rounding")
+	assert(float(u_mat.get_shader_parameter("backlight_strength")) <= 0.35, "Ultra backlight_strength must stay subtle to preserve leaf texture detail")
+	assert(float(u_mat.get_shader_parameter("canopy_depth_ao")) <= 0.50, "Ultra canopy_depth_ao must avoid crushing undersides to black")
+
+	var u_lib = load("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
+	assert(u_lib != null, "UltraTreeMeshLibrary must load cleanly")
+	var u_pine: ArrayMesh = u_lib.get_ultra_tree_mesh_for_chunk("TreeChunk_Pine_Test", null, 0)
+	assert(u_pine != null and u_pine.get_surface_count() >= 2, "UltraTreeMeshLibrary must build valid 2-surface pine mesh")
+
+	var ultra_scene := _create_mock_v1_course_scene()
+	root.add_child(ultra_scene)
+	var ultra_env := (ultra_scene.get_node("Sky3D") as WorldEnvironment).environment
+	HighFidelityLighting.apply_ultra(ultra_scene)
+	assert(ultra_env.ambient_light_energy >= 0.30, "Ultra ambient_light_energy must be >= 0.30 to prevent black tree undersides")
+	HighFidelityLighting.remove(ultra_scene)
+	ultra_scene.free()
+	print("  PASS: Ultra foliage shader, realistic material tuning, UltraTreeMeshLibrary, and Ultra lighting verified.")

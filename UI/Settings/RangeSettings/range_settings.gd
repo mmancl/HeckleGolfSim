@@ -1,5 +1,11 @@
 extends PanelContainer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+const _UITabPills = preload("res://UI/Components/ui_tab_pills.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
+
 signal toggle_settings_requested
 signal close_settings_requested
 signal manage_players_requested
@@ -39,12 +45,32 @@ var _rebind_mode : String = "key"
 var _controller_status_label : Label = null
 var _last_applied_graphics_quality: String = ""
 var _graphics_quality_changed: bool = false
+var _graphics_quality_option_btn: OptionButton = null
+var _graphics_hw_hint_label: Label = null
+var _graphics_hw_guide_panel: PanelContainer = null
 var _wind_slider : HSlider = null
 var _wind_slider_lbl : Label = null
 var _fullscreen_check : CheckButton = null
 var _units_label : Label = null
 var _physics_ui_sync_callbacks : Array[Callable] = []
 var _physics_reset_status_lbl : Label = null
+var _sidebar_overlay : Control = null
+var _sidebar_rail : PanelContainer = null
+var _sidebar_buttons : Array[Button] = []
+var _mobile_pills_scroll : ScrollContainer = null
+var _mobile_pills : _UITabPills = null
+var _focus_hint_panel : PanelContainer = null
+var _focus_hint_label : Label = null
+var _category_defs : Array[Dictionary] = [
+	{"id": "0", "tab_name": "Gameplay", "label": "Gameplay & Assists", "icon": "golf_ball"},
+	{"id": "1", "tab_name": "Stats", "label": "Units, HUD & Telemetry", "icon": "chart_bars"},
+	{"id": "2", "tab_name": "Camera", "label": "Graphics & Projector", "icon": "eye"},
+	{"id": "3", "tab_name": "LaunchMonitor", "label": "Launch Monitor & Hardware", "icon": "radar_wifi"},
+	{"id": "4", "tab_name": "Announcer", "label": "Audio & Commentary", "icon": "volume_on"},
+	{"id": "5", "tab_name": "Physics", "label": "Ball & Course Physics", "icon": "sliders"},
+	{"id": "6", "tab_name": "Keybindings", "label": "Controls & Keybindings", "icon": "play_triangle"},
+	{"id": "7", "tab_name": "DeveloperDebug", "label": "Developer & Diagnostics", "icon": "settings"},
+]
 
 const SQUARE_UI_LOG_PREFIX := "[SquareUI]"
 const SQUARE_CLUBS := {
@@ -64,6 +90,110 @@ const SQUARE_CLUBS := {
 	"SW": "0c06"
 }
 
+const SETTING_TOOLTIPS := {
+	# Gameplay
+	"range_units": "Switch displayed distances, speeds, temperature, and elevation between Imperial (yd, mph, F, ft) and Metric (m, km/h, C, m).",
+	"auto_ball_reset": "Automatically tee up the next ball after your shot finishes rolling.",
+	"ball_reset_timer": "Delay after the ball stops rolling before resetting the ball or switching to the next player's shot.",
+	"shot_tracer_count": "Number of recent shot flight tracer lines kept visible on the driving range.",
+	"temperature": "Ambient air temperature used for air density and carry distance calculations.",
+	"altitude": "Course elevation above sea level; higher altitude reduces air density and increases carry distance.",
+	"surface_type": "Default turf surface firmness and friction for driving range shots.",
+	"ball_type": "Golf ball physics profile affecting spin, launch compression, and distance.",
+	"gimme_range_1_enabled": "Show the inner Gimme +1 auto-putt circle around the hole.",
+	"gimme_range_2_enabled": "Show the middle Gimme +2 auto-putt circle around the hole.",
+	"gimme_range_3_enabled": "Show the outer Gimme +3 auto-putt circle around the hole.",
+	"gimme_range_1_distance": "Maximum distance from the pin that counts as a +1 stroke gimme.",
+	"gimme_range_2_distance": "Maximum distance from the pin that counts as a +2 stroke gimme.",
+	"gimme_range_3_distance": "Maximum distance from the pin that counts as a +3 stroke gimme.",
+	"turn_order_mode": "Controls multiplayer turn rotation: Stay Up (finish hole), Classic (furthest from pin), or Full Hole.",
+	"custom_next_player": "Allow the same player to hit again if their shot travels less than 35% of the remaining distance.",
+	"golf_clap_enabled": "Play crowd applause audio after great shots and holed putts.",
+	"ambient_sound_enabled": "Play ambient outdoor nature and wind sound effects on courses and ranges.",
+	"menu_music_enabled": "Play background soundtrack music while navigating menus.",
+	"minigame_music_enabled": "Play background soundtrack music during putting and chipping minigames.",
+	"tension_effects_enabled": "Enable dramatic heartbeat audio and tunnel vision effects on high-stakes shots in Course Play.",
+	"shot_analysis_enabled": "Show post-shot swing feedback and club adjustment suggestions.",
+	"track_club_averages": "Automatically record shot distances per club to build your personal club averages.",
+
+	# Camera & Visual Effects
+	"camera_follow_mode": "Follow the golf ball in flight instead of keeping a fixed tee-box camera.",
+	"shot_replay_follow": "Follow the ball with the camera during shot replays.",
+	"camera_distance": "Distance behind the golf ball for the default tee camera.",
+	"camera_height": "Height above the ground for the default tee camera.",
+	"camera_fov": "Camera field of view in degrees (higher = wider angle; lower = narrower zoom).",
+	"camera_far": "Maximum render distance for terrain, trees, and distant course features.",
+	"ball_visual_scale": "Visual size multiplier for the golf ball to make it easier to spot on screen or projector.",
+	"dof_enabled": "Enable Depth of Field background blur for a cinematic camera look.",
+	"vignette_enabled": "Enable subtle edge darkening around the screen.",
+	"dof_blur_amount": "Strength of the Depth of Field background blur when enabled.",
+	"vignette_intensity": "Strength of the screen-edge Vignette darkening when enabled.",
+	"fullscreen": "Toggle between windowed mode and borderless windowed full screen.",
+
+	# Launch Monitor
+	"shot_injector_enabled": "Enable the on-screen Shot Injector tool for manually testing or simulating shots without a launch monitor.",
+	"square_enabled": "Enable Bluetooth connection support for Square Golf and Garmin Approach R10 launch monitors.",
+	"square_remember": "Automatically reconnect to your last paired Bluetooth launch monitor when the app starts.",
+	"square_device_type": "Choose your launch monitor model or Auto-Detect to scan for any supported device.",
+	"square_device": "Select a discovered Bluetooth launch monitor to connect.",
+	"square_club": "Active club sent to the launch monitor (e.g., Putter mode vs full-swing irons/woods).",
+	"square_handedness": "Set golfer handedness (Right or Left) for launch monitor alignment.",
+	"square_ready_ding": "Play an audio chime when the launch monitor is ready for your shot.",
+	"square_ready_indicator": "Display an on-screen ready status badge when the launch monitor is armed.",
+	"square_placement_guide": "Show a ball placement alignment guide for your launch monitor.",
+	"tcp_port": "TCP port for receiving GSPro Open Connect v1 shot packets (default 49152, legacy 921).",
+	"tcp_ip": "Network interface IP to listen on (0.0.0.0 listens on all interfaces; 127.0.0.1 is local PC only).",
+
+	# Announcer
+	"AnnouncerCoursePlay": "Enable spoken play-by-play announcer commentary during Course Play.",
+	"HeckleCoursePlay": "Allow the announcer to heckle poor shots during Course Play.",
+	"AnnouncerRange": "Enable spoken announcer commentary on the Driving Range.",
+	"HeckleRange": "Allow the announcer to heckle poor shots on the Driving Range.",
+	"AnnouncerMiniGames": "Enable spoken announcer commentary during Putting & Chipping Minigames.",
+	"HeckleMiniGames": "Allow the announcer to heckle poor shots during Minigames.",
+	"PraiseEnabled": "Allow the announcer to praise great shots and birdies/eagles.",
+	"announcer_voice": "Select the text-to-speech voice and accent used by the announcer.",
+	"announcer_pitch": "Adjust the pitch of the announcer's voice (lower = deeper, higher = brighter).",
+	"announcer_rate": "Adjust how fast the announcer speaks.",
+
+	# Physics & Calibration
+	"ball_rollout_enabled": "Enable realistic ball bounce and ground rollout after landing (disable for carry-only).",
+	"wind_enabled": "Enable wind speed and direction forces acting on the ball in flight.",
+	"wind_speed": "Set the simulated wind speed in MPH (0 = calm).",
+	"power_calibration_percent": "Fine-tune launch monitor ball speed from -10% to +10% if your monitor reads consistently high or low (0% = default).",
+	"foam_ball_boost_enabled": "Compensates for the reduced launch velocity of foam practice balls by scaling ball speed from the launch monitor before calculating flight and stats.",
+	"foam_ball_boost_percent": "Percentage boost applied to measured ball speed when Foam Ball Boost Mode is enabled.",
+
+	# Developer & Diagnostics
+	"debug_show_suspense_cone": "Displays a real-time 3D cone of vision projecting from the ball in the world. Green/Cyan indicates the hole is within the suspense vision cone; Red/Orange indicates the hole is outside the cone.",
+	"debug_show_hit_distance": "Enables the 'Hit Distance' button in helper menus and activates its shortcut keybind for testing and manual shot simulation.",
+	"debug_logging_enabled": "When enabled, captures application version, hardware & OS analysis, file integrity checks, Bluetooth launch monitor telemetry, shot metrics, and engine errors to a diagnostic log file.",
+	"debug_log_path": "File path where diagnostic logs are written when Debug Logging is enabled.",
+	"osm_bypass": "Bypasses the 1 course per day rate limit for direct OpenStreetMap downloads. Requires entering developer verification passcode to unlock.",
+}
+
+
+func _get_setting_tooltip(key: String, fallback: String = "") -> String:
+	if SETTING_TOOLTIPS.has(key):
+		return str(SETTING_TOOLTIPS[key])
+	return fallback
+
+
+func _apply_tooltip_to_controls(controls: Array, tooltip: String) -> void:
+	if tooltip.is_empty():
+		return
+	for ctrl in controls:
+		if ctrl == null or not is_instance_valid(ctrl):
+			continue
+		if ctrl is Control:
+			ctrl.tooltip_text = tooltip
+			if ctrl is Label and ctrl.mouse_filter == Control.MOUSE_FILTER_IGNORE:
+				ctrl.mouse_filter = Control.MOUSE_FILTER_PASS
+			if ctrl is SpinBox:
+				var le: LineEdit = ctrl.get_line_edit()
+				if le != null:
+					le.tooltip_text = tooltip
+
 
 func _setup_spin_box(spin_box: SpinBox, setting: Setting, step: float) -> void:
 	if spin_box == null:
@@ -77,18 +207,20 @@ func _setup_spin_box(spin_box: SpinBox, setting: Setting, step: float) -> void:
 	spin_box.value = setting.value
 	spin_box.set_block_signals(false)
 	
-	spin_box.custom_minimum_size = Vector2(110, 52)
+	spin_box.custom_minimum_size = Vector2(100, 48)
+	spin_box.focus_mode = Control.FOCUS_CLICK
 	var line_edit = spin_box.get_line_edit()
 	if line_edit != null:
+		line_edit.focus_mode = Control.FOCUS_CLICK
 		line_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
-		line_edit.add_theme_font_size_override("font_size", 19)
+		line_edit.add_theme_font_size_override("font_size", 18)
 		ThemeManager.apply_input_style(line_edit, 8)
 	
 	if spin_box.value != setting.value:
 		setting.set_value(spin_box.value)
 
 
-func _enhance_spinbox_with_stepper(spin_box: SpinBox, step: float) -> void:
+func _enhance_spinbox_with_stepper(spin_box: SpinBox, step: float, tooltip: String = "") -> void:
 	if spin_box == null:
 		return
 	var parent = spin_box.get_parent()
@@ -97,9 +229,9 @@ func _enhance_spinbox_with_stepper(spin_box: SpinBox, step: float) -> void:
 		
 	var minus_btn = Button.new()
 	minus_btn.name = spin_box.name + "_MinusBtn"
-	minus_btn.text = "－"
-	minus_btn.custom_minimum_size = Vector2(52, 52)
-	minus_btn.add_theme_font_size_override("font_size", 22)
+	minus_btn.text = "-"
+	minus_btn.custom_minimum_size = Vector2(48, 48)
+	ThemeManager.apply_mono_font(minus_btn, 20, "bold")
 	ThemeManager.apply_nav_button_style(minus_btn, 8)
 	minus_btn.pressed.connect(func():
 		spin_box.value = clamp(spin_box.value - step, spin_box.min_value, spin_box.max_value)
@@ -107,9 +239,9 @@ func _enhance_spinbox_with_stepper(spin_box: SpinBox, step: float) -> void:
 	
 	var plus_btn = Button.new()
 	plus_btn.name = spin_box.name + "_PlusBtn"
-	plus_btn.text = "＋"
-	plus_btn.custom_minimum_size = Vector2(52, 52)
-	plus_btn.add_theme_font_size_override("font_size", 22)
+	plus_btn.text = "+"
+	plus_btn.custom_minimum_size = Vector2(48, 48)
+	ThemeManager.apply_mono_font(plus_btn, 20, "bold")
 	ThemeManager.apply_nav_button_style(plus_btn, 8)
 	plus_btn.pressed.connect(func():
 		spin_box.value = clamp(spin_box.value + step, spin_box.min_value, spin_box.max_value)
@@ -121,6 +253,9 @@ func _enhance_spinbox_with_stepper(spin_box: SpinBox, step: float) -> void:
 	
 	parent.add_child(plus_btn)
 	parent.move_child(plus_btn, spin_index + 2)
+
+	if not tooltip.is_empty():
+		_apply_tooltip_to_controls([minus_btn, spin_box, plus_btn], tooltip)
 
 
 func _setup_touch_option_button(opt: OptionButton) -> void:
@@ -167,9 +302,263 @@ func _apply_tab_scroll_style(scroll: ScrollContainer) -> void:
 			child.add_theme_constant_override("margin_right", right_margin)
 
 
+func _create_section_card(title_text: String, subtitle_text: String = "", accent_color: Color = Color.TRANSPARENT) -> Dictionary:
+	var card := PanelContainer.new()
+	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color("#131F2EEB")
+	card_style.border_color = Color(accent_color.r, accent_color.g, accent_color.b, 0.35) if accent_color != Color.TRANSPARENT else ThemeManager.COLOR_BORDER_SUBTLE
+	card_style.set_border_width_all(1)
+	if accent_color != Color.TRANSPARENT:
+		card_style.border_width_left = 3
+	card_style.set_corner_radius_all(12)
+	card_style.content_margin_left = 18
+	card_style.content_margin_right = 18
+	card_style.content_margin_top = 14
+	card_style.content_margin_bottom = 14
+	card.add_theme_stylebox_override("panel", card_style)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override("separation", 12)
+	card.add_child(vbox)
+
+	if not title_text.is_empty():
+		var title := Label.new()
+		title.text = title_text.to_upper()
+		ThemeManager.apply_display_font(title, 20, "bold")
+		title.add_theme_color_override("font_color", accent_color if accent_color != Color.TRANSPARENT else ThemeManager.COLOR_TEXT_GOLD)
+		vbox.add_child(title)
+
+	if not subtitle_text.is_empty():
+		var desc := Label.new()
+		desc.text = subtitle_text
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ThemeManager.apply_ui_font(desc, 13, "regular")
+		desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		vbox.add_child(desc)
+
+	return {"card": card, "vbox": vbox}
+
+
+func _on_reset_all_defaults_pressed() -> void:
+	_UIModalFrame.confirm(
+		self,
+		"Reset All Settings to Defaults",
+		"Reset all simulator settings, units, camera, audio, and physics tuning back to factory defaults?\n\nThis will immediately apply and save the default configuration.",
+		"Reset to Defaults",
+		true,
+		func():
+			if GlobalSettings != null:
+				if GlobalSettings.has_method("resett_defaults"):
+					GlobalSettings.resett_defaults()
+				elif GlobalSettings.has_method("reset_physics_defaults"):
+					GlobalSettings.reset_physics_defaults()
+				GlobalSettings.save_settings()
+			_sync_all_physics_controls()
+			_sync_displayed_stats_checkboxes()
+			_UIToast.show_toast(self, "All settings reset to defaults", "info", 2.8)
+	)
+
+
+func _setup_category_rail(tab_container: TabContainer) -> void:
+	if _sidebar_overlay != null and is_instance_valid(_sidebar_overlay):
+		_sidebar_overlay.queue_free()
+
+	_sidebar_overlay = Control.new()
+	_sidebar_overlay.name = "SidebarOverlay"
+	_sidebar_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_sidebar_overlay.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_sidebar_overlay.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	add_child(_sidebar_overlay)
+
+	_sidebar_rail = PanelContainer.new()
+	_sidebar_rail.name = "CategorySidebarRail"
+	_sidebar_rail.anchor_left = 0.0
+	_sidebar_rail.anchor_top = 0.0
+	_sidebar_rail.anchor_bottom = 1.0
+	_sidebar_rail.offset_left = 20
+	_sidebar_rail.offset_right = 260
+	_sidebar_rail.offset_top = 16
+	_sidebar_rail.offset_bottom = -16
+	var rail_sb := StyleBoxFlat.new()
+	rail_sb.bg_color = Color(0.045, 0.072, 0.115, 0.96)
+	rail_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	rail_sb.set_border_width_all(1)
+	rail_sb.set_corner_radius_all(12)
+	rail_sb.content_margin_left = 12
+	rail_sb.content_margin_right = 12
+	rail_sb.content_margin_top = 16
+	rail_sb.content_margin_bottom = 16
+	_sidebar_rail.add_theme_stylebox_override("panel", rail_sb)
+	_sidebar_overlay.add_child(_sidebar_rail)
+
+	var rail_vbox := VBoxContainer.new()
+	rail_vbox.add_theme_constant_override("separation", 8)
+	_sidebar_rail.add_child(rail_vbox)
+
+	var brand_row := HBoxContainer.new()
+	brand_row.add_theme_constant_override("separation", 8)
+	brand_row.add_child(_UIIcons.create_icon_rect("sliders", 18, ThemeManager.COLOR_ACCENT_EMERALD))
+	var brand_lbl := Label.new()
+	brand_lbl.text = "CATEGORIES"
+	ThemeManager.apply_display_font(brand_lbl, 18, "bold")
+	brand_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	brand_row.add_child(brand_lbl)
+	rail_vbox.add_child(brand_row)
+
+	var sep := HSeparator.new()
+	rail_vbox.add_child(sep)
+
+	var rail_scroll := ScrollContainer.new()
+	rail_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rail_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	ThemeManager.apply_scroll_container_style(rail_scroll)
+	TouchScrollHelper.attach_to(rail_scroll)
+	rail_vbox.add_child(rail_scroll)
+
+	var btns_vbox := VBoxContainer.new()
+	btns_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btns_vbox.add_theme_constant_override("separation", 6)
+	rail_scroll.add_child(btns_vbox)
+
+	_sidebar_buttons.clear()
+	for idx in range(tab_container.get_tab_count()):
+		var tab_ctrl := tab_container.get_tab_control(idx)
+		var cat_label := tab_container.get_tab_title(idx)
+		var icon_id := "settings"
+		for cdef in _category_defs:
+			if tab_ctrl != null and tab_ctrl.name == cdef["tab_name"]:
+				cat_label = cdef["label"]
+				icon_id = cdef["icon"]
+				break
+
+		var btn := Button.new()
+		btn.name = "SidebarCat_" + str(idx)
+		btn.text = cat_label
+		btn.tooltip_text = "Switch to %s settings. (Controller: LB / RB also switches tabs)" % cat_label
+		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		btn.custom_minimum_size = Vector2(0, 48)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_ALL
+		_UIIcons.apply_button_icon(btn, icon_id, 17, ThemeManager.COLOR_TEXT_SECONDARY)
+		var target_idx := idx
+		btn.pressed.connect(func():
+			if is_instance_valid(tab_container):
+				tab_container.current_tab = target_idx
+		)
+		_UIMotion.bind_card_hover(btn, 1.015)
+		btns_vbox.add_child(btn)
+		_sidebar_buttons.append(btn)
+
+	# Mobile horizontal pill bar (hidden >= 900px, shown < 900px)
+	var main_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
+	if main_vbox != null:
+		_mobile_pills_scroll = ScrollContainer.new()
+		_mobile_pills_scroll.name = "MobileCategoryPillsScroll"
+		_mobile_pills_scroll.custom_minimum_size = Vector2(0, 54)
+		_mobile_pills_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+		_mobile_pills_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+		_mobile_pills_scroll.visible = false
+		main_vbox.add_child(_mobile_pills_scroll)
+		main_vbox.move_child(_mobile_pills_scroll, tab_container.get_index())
+
+		_mobile_pills = _UITabPills.new()
+		var pill_defs: Array = []
+		for idx in range(tab_container.get_tab_count()):
+			var tab_ctrl := tab_container.get_tab_control(idx)
+			var cat_label := tab_container.get_tab_title(idx)
+			var icon_id := "settings"
+			for cdef in _category_defs:
+				if tab_ctrl != null and tab_ctrl.name == cdef["tab_name"]:
+					cat_label = cdef["label"]
+					icon_id = cdef["icon"]
+					break
+			pill_defs.append({"id": str(idx), "label": cat_label, "icon": icon_id})
+		_mobile_pills.set_tabs(pill_defs, str(tab_container.current_tab))
+		_mobile_pills.tab_selected.connect(func(tid: String):
+			if is_instance_valid(tab_container):
+				tab_container.current_tab = int(tid)
+		)
+		_mobile_pills_scroll.add_child(_mobile_pills)
+
+	if not tab_container.tab_changed.is_connected(_sync_category_rail_selection):
+		tab_container.tab_changed.connect(_sync_category_rail_selection)
+	_sync_category_rail_selection(tab_container.current_tab)
+	_update_settings_responsive_layout()
+
+	# Wire up/down wrapping on sidebar category buttons
+	for i in range(_sidebar_buttons.size()):
+		var b := _sidebar_buttons[i]
+		var prev_b := _sidebar_buttons[(i - 1 + _sidebar_buttons.size()) % _sidebar_buttons.size()]
+		var next_b := _sidebar_buttons[(i + 1) % _sidebar_buttons.size()]
+		b.focus_neighbor_top = b.get_path_to(prev_b)
+		b.focus_neighbor_bottom = b.get_path_to(next_b)
+
+
+func _sync_category_rail_selection(tab_idx: int) -> void:
+	for i in range(_sidebar_buttons.size()):
+		var btn := _sidebar_buttons[i]
+		if not is_instance_valid(btn):
+			continue
+		var is_active := (i == tab_idx)
+		var sb := StyleBoxFlat.new()
+		sb.set_corner_radius_all(8)
+		sb.content_margin_left = 12
+		sb.content_margin_right = 10
+		sb.content_margin_top = 8
+		sb.content_margin_bottom = 8
+		if is_active:
+			sb.bg_color = Color(0.06, 0.24, 0.18, 0.94)
+			sb.border_color = ThemeManager.COLOR_ACCENT_EMERALD
+			sb.set_border_width_all(1)
+			sb.border_width_left = 4
+			btn.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+			btn.add_theme_color_override("icon_normal_color", ThemeManager.COLOR_ACCENT_EMERALD_HOVER)
+		else:
+			sb.bg_color = Color(0.06, 0.095, 0.145, 0.55)
+			sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+			sb.set_border_width_all(1)
+			btn.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+			btn.add_theme_color_override("icon_normal_color", ThemeManager.COLOR_TEXT_MUTED)
+		var hov := sb.duplicate() as StyleBoxFlat
+		hov.bg_color = Color(0.10, 0.16, 0.24, 0.88)
+		var foc := sb.duplicate() as StyleBoxFlat
+		foc.border_color = ThemeManager.COLOR_BORDER_FOCUS
+		foc.set_border_width_all(2)
+		ThemeManager.apply_ui_font(btn, 14, "bold" if is_active else "semibold")
+		btn.add_theme_stylebox_override("normal", sb)
+		btn.add_theme_stylebox_override("hover", hov)
+		btn.add_theme_stylebox_override("pressed", hov)
+		btn.add_theme_stylebox_override("focus", foc)
+
+	if _mobile_pills != null and is_instance_valid(_mobile_pills):
+		_mobile_pills.select_tab(str(tab_idx), false)
+
+
+func _update_settings_responsive_layout() -> void:
+	var vp := get_viewport()
+	var vp_w: float = vp.get_visible_rect().size.x if vp != null else 1728.0
+	var is_compact: bool = vp_w < 900.0
+	var margin_node := get_node_or_null("MarginContainer") as MarginContainer
+	if margin_node != null:
+		margin_node.add_theme_constant_override("margin_left", 20 if is_compact else 276)
+	if _sidebar_overlay != null and is_instance_valid(_sidebar_overlay):
+		_sidebar_overlay.visible = not is_compact
+	if _mobile_pills_scroll != null and is_instance_valid(_mobile_pills_scroll):
+		_mobile_pills_scroll.visible = is_compact
+
+
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
-	ThemeManager.apply_modal_style(self, 0)
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.035, 0.055, 0.088, 0.98)
+	bg_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	bg_sb.set_border_width_all(1)
+	bg_sb.set_corner_radius_all(14)
+	bg_sb.shadow_color = Color(0, 0, 0, 0.65)
+	bg_sb.shadow_size = 24
+	add_theme_stylebox_override("panel", bg_sb)
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -187,35 +576,81 @@ func _ready() -> void:
 	if is_visible_in_tree():
 		_on_settings_opened()
 
-	# Header Close Button Styling
-	var header_close_btn = get_node_or_null("MarginContainer/VBoxContainer/HeaderHBox/HeaderCloseButton")
-	if header_close_btn != null:
-		header_close_btn.custom_minimum_size = Vector2(48, 48)
-		header_close_btn.add_theme_font_size_override("font_size", 20)
-		header_close_btn.focus_mode = Control.FOCUS_ALL
-		ThemeManager.apply_nav_button_style(header_close_btn, 8)
+	# Header Bar Styling (Settings Hub + Reset + Save & Apply + Close)
+	var header_hbox := get_node_or_null("MarginContainer/VBoxContainer/HeaderHBox") as HBoxContainer
+	if header_hbox != null:
+		header_hbox.custom_minimum_size = Vector2(0, 56)
+		var left_sp := header_hbox.get_node_or_null("HeaderSpacerLeft")
+		if left_sp != null:
+			left_sp.queue_free()
+		var title_lbl := header_hbox.get_node_or_null("SettingsTitle") as Label
+		if title_lbl != null:
+			title_lbl.text = "SETTINGS HUB"
+			title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+			ThemeManager.apply_display_font(title_lbl, 28, "bold")
+			title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 
-	# Style TabContainer
+		var header_close_btn := header_hbox.get_node_or_null("HeaderCloseButton") as Button
+		var close_idx := header_close_btn.get_index() if header_close_btn != null else header_hbox.get_child_count()
+
+		var reset_defaults_btn := Button.new()
+		reset_defaults_btn.name = "ResetDefaultsButton"
+		reset_defaults_btn.text = "RESET TO DEFAULTS"
+		reset_defaults_btn.custom_minimum_size = Vector2(180, 44)
+		reset_defaults_btn.focus_mode = Control.FOCUS_ALL
+		reset_defaults_btn.tooltip_text = "Restore all settings across every tab back to their default values."
+		ThemeManager.apply_secondary_button_style(reset_defaults_btn, 8)
+		_UIIcons.apply_button_icon(reset_defaults_btn, "refresh", 15, ThemeManager.COLOR_ACCENT_CRIMSON)
+		reset_defaults_btn.pressed.connect(_on_reset_all_defaults_pressed)
+		header_hbox.add_child(reset_defaults_btn)
+		header_hbox.move_child(reset_defaults_btn, close_idx)
+
+		var save_apply_btn := Button.new()
+		save_apply_btn.name = "SaveApplyButton"
+		save_apply_btn.text = "SAVE & APPLY"
+		save_apply_btn.custom_minimum_size = Vector2(165, 44)
+		save_apply_btn.focus_mode = Control.FOCUS_ALL
+		save_apply_btn.tooltip_text = "Save all current settings to disk and apply changes immediately."
+		ThemeManager.apply_primary_button_style(save_apply_btn, 8)
+		_UIIcons.apply_button_icon(save_apply_btn, "check", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+		save_apply_btn.pressed.connect(func():
+			if GlobalSettings != null:
+				GlobalSettings.save_settings()
+			_UIToast.show_toast(self, "Settings saved & applied", "success", 2.5)
+		)
+		header_hbox.add_child(save_apply_btn)
+		header_hbox.move_child(save_apply_btn, close_idx + 1)
+
+		if header_close_btn != null:
+			header_close_btn.text = ""
+			header_close_btn.custom_minimum_size = Vector2(46, 46)
+			header_close_btn.focus_mode = Control.FOCUS_ALL
+			ThemeManager.apply_icon_button_style(header_close_btn, 999, 10)
+			_UIIcons.apply_button_icon(header_close_btn, "close", 18, ThemeManager.COLOR_TEXT_PRIMARY)
+
+	# Style TabContainer (tabs_visible = false so Category Sidebar Rail / Mobile Pills drive navigation)
 	var tab_container = get_node_or_null("MarginContainer/VBoxContainer/TabContainer")
 	if tab_container != null:
-		tab_container.add_theme_font_size_override("font_size", 20)
-		tab_container.add_theme_constant_override("side_margin", 16)
-		tab_container.add_theme_stylebox_override("tab_selected", _create_tab_style(ThemeManager.COLOR_PRIMARY_NORMAL, ThemeManager.COLOR_PRIMARY_NORMAL.lightened(0.2)))
-		tab_container.add_theme_stylebox_override("tab_unselected", _create_tab_style(ThemeManager.COLOR_NAV_NORMAL, Color(1, 1, 1, 0.15)))
-		tab_container.add_theme_stylebox_override("tab_hovered", _create_tab_style(ThemeManager.COLOR_NAV_HOVER, Color(1, 1, 1, 0.3)))
-		
-		# Set clear, attractive tab labels
-		tab_container.set_tab_title(0, "⛳ Gameplay")
-		tab_container.set_tab_title(1, "📊 Stats")
-		tab_container.set_tab_title(2, "📷 Camera")
-		tab_container.set_tab_title(3, "📡 Launch Monitor")
-		tab_container.set_tab_title(4, "🎙 Announcer")
+		tab_container.tabs_visible = false
+		var panel_sb := StyleBoxFlat.new()
+		panel_sb.bg_color = Color(0.045, 0.072, 0.112, 0.72)
+		panel_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+		panel_sb.set_border_width_all(1)
+		panel_sb.set_corner_radius_all(12)
+		tab_container.add_theme_stylebox_override("panel", panel_sb)
+
+		tab_container.set_tab_title(0, "Gameplay")
+		tab_container.set_tab_title(1, "Stats")
+		tab_container.set_tab_title(2, "Camera")
+		tab_container.set_tab_title(3, "Launch Monitor")
+		tab_container.set_tab_title(4, "Announcer")
 
 	# Apply touch-friendly scrollbar styling, kinetic swipe scrolling, and clearance padding to all tabs
 	for tab_name in ["Gameplay", "Stats", "Camera", "LaunchMonitor", "Announcer"]:
 		var tab_scroll = get_node_or_null("MarginContainer/VBoxContainer/TabContainer/" + tab_name) as ScrollContainer
 		if tab_scroll != null:
 			_apply_tab_scroll_style(tab_scroll)
+			TouchScrollHelper.attach_to(tab_scroll)
 
 	reset_spin_box = $MarginContainer/VBoxContainer/TabContainer/Gameplay/MarginContainer/GameplayVBox/BallResetTimer/ResetSpinBox
 	temperature_spin_box = $MarginContainer/VBoxContainer/TabContainer/Gameplay/MarginContainer/GameplayVBox/Temperature/TemperatureSpinBox
@@ -228,19 +663,35 @@ func _ready() -> void:
 
 	# Reset Timer Settings
 	_setup_spin_box(reset_spin_box, GlobalSettings.range_settings.ball_reset_timer, 0.5)
-	_enhance_spinbox_with_stepper(reset_spin_box, 0.5)
+	_enhance_spinbox_with_stepper(reset_spin_box, 0.5, _get_setting_tooltip("ball_reset_timer"))
 
 	# Temperature Settings
 	_setup_spin_box(temperature_spin_box, GlobalSettings.range_settings.temperature, 1.0)
-	_enhance_spinbox_with_stepper(temperature_spin_box, 1.0)
+	_enhance_spinbox_with_stepper(temperature_spin_box, 1.0, _get_setting_tooltip("temperature"))
 
 	# Altitude Settings
 	_setup_spin_box(altitude_spin_box, GlobalSettings.range_settings.altitude, 10.0)
-	_enhance_spinbox_with_stepper(altitude_spin_box, 10.0)
+	_enhance_spinbox_with_stepper(altitude_spin_box, 10.0, _get_setting_tooltip("altitude"))
 
 	# Tracer count
 	_setup_spin_box(tracer_count_spin_box, GlobalSettings.range_settings.shot_tracer_count, 1.0)
-	_enhance_spinbox_with_stepper(tracer_count_spin_box, 1.0)
+	_enhance_spinbox_with_stepper(tracer_count_spin_box, 1.0, _get_setting_tooltip("shot_tracer_count"))
+
+	for pair in [
+		[reset_spin_box, "ball_reset_timer"],
+		[temperature_spin_box, "temperature"],
+		[altitude_spin_box, "altitude"],
+		[tracer_count_spin_box, "shot_tracer_count"]
+	]:
+		var sb: SpinBox = pair[0]
+		var tip_key: String = pair[1]
+		if sb != null and sb.get_parent() != null:
+			var row_node := sb.get_parent()
+			var lbl := row_node.get_node_or_null("Label")
+			var unit_lbl := row_node.get_node_or_null("Label2") as Label
+			if unit_lbl != null:
+				unit_lbl.custom_minimum_size = Vector2(52, 0)
+			_apply_tooltip_to_controls([lbl, unit_lbl], _get_setting_tooltip(tip_key))
 
 	# Surface type options
 	surface_option.clear()
@@ -253,6 +704,8 @@ func _ready() -> void:
 	if surface_index >= 0:
 		surface_option.select(surface_index)
 	_setup_touch_option_button(surface_option)
+	if surface_option.get_parent() != null:
+		_apply_tooltip_to_controls([surface_option.get_parent().get_node_or_null("Label"), surface_option], _get_setting_tooltip("surface_type"))
 
 	# Ball type options
 	if ball_type_option != null:
@@ -264,6 +717,8 @@ func _ready() -> void:
 		if ball_id < ball_type_option.item_count:
 			ball_type_option.select(ball_id)
 		_setup_touch_option_button(ball_type_option)
+		if ball_type_option.get_parent() != null:
+			_apply_tooltip_to_controls([ball_type_option.get_parent().get_node_or_null("Label"), ball_type_option], _get_setting_tooltip("ball_type"))
 
 	GlobalSettings.range_settings.range_units.setting_changed.connect(update_units)
 
@@ -294,12 +749,12 @@ func _ready() -> void:
 	if shot_injector_check != null:
 		shot_injector_check.set_pressed_no_signal(GlobalSettings.range_settings.shot_injector_enabled.value)
 
-	_format_static_toggle_row(units_row, "Units (Metric)" if GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.METRIC else "Units (Imperial)")
+	_format_static_toggle_row(units_row, "Units (Metric)" if GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.METRIC else "Units (Imperial)", _get_setting_tooltip("range_units"))
 	_units_label = units_row.get_node_or_null("Label") if units_row != null else null
-	_format_static_toggle_row(auto_reset_row, "Auto Ball Reset")
-	_format_static_toggle_row(camera_follow_row, "Camera Follow Mode")
-	_format_static_toggle_row(shot_replay_follow_row, "Shot Replay Follow")
-	_format_static_toggle_row(shot_injector_row, "Shot Injector")
+	_format_static_toggle_row(auto_reset_row, "Auto Ball Reset", _get_setting_tooltip("auto_ball_reset"))
+	_format_static_toggle_row(camera_follow_row, "Camera Follow Mode", _get_setting_tooltip("camera_follow_mode"))
+	_format_static_toggle_row(shot_replay_follow_row, "Shot Replay Follow", _get_setting_tooltip("shot_replay_follow"))
+	_format_static_toggle_row(shot_injector_row, "Shot Injector", _get_setting_tooltip("shot_injector_enabled"))
 
 	var cam_toggles = []
 	if camera_follow_row != null:
@@ -438,12 +893,18 @@ func _ready() -> void:
 	fx_label.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
 	camera_vbox.add_child(fx_label)
 	
-	var graphics_options: Array[String] = (["Low", "Medium"] as Array[String]) if MobilePerformance.is_mobile() else (["Low", "Medium", "High"] as Array[String])
+	var graphics_options: Array[String] = (["Low", "Medium"] as Array[String]) if MobilePerformance.is_mobile() else (["Low", "Medium", "High", "Ultra"] as Array[String])
 	if MobilePerformance.is_mobile() and GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("graphics_quality"):
-		if str(GlobalSettings.range_settings.settings["graphics_quality"].value) == "High":
+		var cur_mob_q := str(GlobalSettings.range_settings.settings["graphics_quality"].value)
+		if cur_mob_q == "High" or cur_mob_q == "Ultra":
 			GlobalSettings.range_settings.settings["graphics_quality"].set_value("Medium")
 	var graphics_row = _create_option_setting_row("Graphics Quality", "graphics_quality", graphics_options)
+	_attach_graphics_hardware_tooltips(graphics_row, graphics_options, camera_vbox)
 	camera_vbox.add_child(graphics_row)
+	if _graphics_hw_hint_label != null:
+		camera_vbox.add_child(_graphics_hw_hint_label)
+	if _graphics_hw_guide_panel != null:
+		camera_vbox.add_child(_graphics_hw_guide_panel)
 	
 	var visual_toggles: Array[Control] = []
 	if GlobalSettings != null and GlobalSettings.has_method("is_fullscreen_supported") and GlobalSettings.is_fullscreen_supported():
@@ -467,28 +928,68 @@ func _ready() -> void:
 	var vfx_range_grid = _create_range_grid([blur_row, vig_int_row], 2)
 	camera_vbox.add_child(vfx_range_grid)
 
-	# Add Close button dynamically to ButtonsHBox and style all buttons
+	# Add live Focus Description Bar (displays tooltip text for controller/keyboard focused controls)
+	var main_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
 	var buttons_hbox = get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox")
+	if main_vbox != null:
+		_focus_hint_panel = PanelContainer.new()
+		_focus_hint_panel.name = "FocusHintPanel"
+		_focus_hint_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var hint_sb := StyleBoxFlat.new()
+		hint_sb.bg_color = Color(0.035, 0.06, 0.095, 0.85)
+		hint_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+		hint_sb.set_border_width_all(1)
+		hint_sb.set_corner_radius_all(8)
+		hint_sb.content_margin_left = 12
+		hint_sb.content_margin_right = 12
+		hint_sb.content_margin_top = 6
+		hint_sb.content_margin_bottom = 6
+		_focus_hint_panel.add_theme_stylebox_override("panel", hint_sb)
+
+		var hint_hbox := HBoxContainer.new()
+		hint_hbox.add_theme_constant_override("separation", 8)
+		var hint_icon := _UIIcons.create_icon_rect("sliders", 15, ThemeManager.COLOR_ACCENT_CYAN)
+		hint_icon.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		hint_hbox.add_child(hint_icon)
+
+		_focus_hint_label = Label.new()
+		_focus_hint_label.name = "FocusHintLabel"
+		_focus_hint_label.text = "Highlight or hover any setting to view its description  •  LB/RB: Switch Tab  •  B/Esc: Close"
+		ThemeManager.apply_ui_font(_focus_hint_label, 14, "regular")
+		_focus_hint_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		_focus_hint_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_focus_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		hint_hbox.add_child(_focus_hint_label)
+		_focus_hint_panel.add_child(hint_hbox)
+
+		main_vbox.add_child(_focus_hint_panel)
+		if buttons_hbox != null:
+			main_vbox.move_child(_focus_hint_panel, buttons_hbox.get_index())
+
+	# Add Close button dynamically to ButtonsHBox and style all buttons
 	if buttons_hbox != null:
 		var reset_btn = buttons_hbox.get_node_or_null("ResetLayoutButton")
 		if reset_btn != null:
 			reset_btn.custom_minimum_size = Vector2(170, 54)
 			reset_btn.add_theme_font_size_override("font_size", 18)
+			reset_btn.tooltip_text = "Reset the HUD tile layout on the driving range back to default positions."
 			ThemeManager.apply_secondary_button_style(reset_btn, 8)
 
 		var exit_btn = buttons_hbox.get_node_or_null("ExitButton")
 		if exit_btn != null:
 			exit_btn.custom_minimum_size = Vector2(170, 54)
 			exit_btn.add_theme_font_size_override("font_size", 18)
+			exit_btn.tooltip_text = "Exit the current session and return to the Main Menu."
 			ThemeManager.apply_danger_button_style(exit_btn, 8)
 
 		if not MultiplayerManager.players.is_empty() and not MultiplayerManager.practice_mode_active:
 			var players_btn = Button.new()
 			players_btn.name = "PlayersButton"
-			players_btn.text = "👥 Players"
-			players_btn.custom_minimum_size = Vector2(170, 54)
-			players_btn.add_theme_font_size_override("font_size", 18)
+			players_btn.text = "Players"
+			players_btn.custom_minimum_size = Vector2(170, 52)
+			players_btn.tooltip_text = "Manage players in the current match."
 			ThemeManager.apply_primary_button_style(players_btn, 8)
+			_UIIcons.apply_button_icon(players_btn, "users_group", 18, ThemeManager.COLOR_TEXT_PRIMARY)
 			players_btn.pressed.connect(func():
 				manage_players_requested.emit()
 				request_close()
@@ -498,10 +999,10 @@ func _ready() -> void:
 		var close_btn = Button.new()
 		close_btn.name = "CloseButton"
 		close_btn.text = "Close"
-		close_btn.custom_minimum_size = Vector2(170, 54)
-		close_btn.add_theme_font_size_override("font_size", 18)
+		close_btn.custom_minimum_size = Vector2(170, 52)
 		close_btn.focus_mode = Control.FOCUS_ALL
-		ThemeManager.apply_primary_button_style(close_btn, 8)
+		close_btn.tooltip_text = "Save and close Settings."
+		ThemeManager.apply_secondary_button_style(close_btn, 8)
 		close_btn.pressed.connect(func(): request_close())
 		buttons_hbox.add_child(close_btn)
 
@@ -510,6 +1011,15 @@ func _ready() -> void:
 		for child in tab_container.get_children():
 			if child is ScrollContainer:
 				_apply_tab_scroll_style(child)
+				TouchScrollHelper.attach_to(child)
+		_setup_category_rail(tab_container)
+		ThemeManager.apply_global_ui_theme(self)
+		var vp := get_viewport()
+		if vp != null:
+			if not vp.size_changed.is_connected(_update_settings_responsive_layout):
+				vp.size_changed.connect(_update_settings_responsive_layout)
+			if not vp.gui_focus_changed.is_connected(_on_gui_focus_changed):
+				vp.gui_focus_changed.connect(_on_gui_focus_changed)
 
 
 func request_close() -> void:
@@ -705,7 +1215,7 @@ func _setup_square_monitor_section() -> void:
 	square_enabled_button.custom_minimum_size = Vector2(72, 48)
 	square_enabled_button.set_pressed_no_signal(bool(launch_monitor.settings.get("enabled", false)))
 	square_enabled_button.toggled.connect(_on_square_enabled_toggled)
-	var enabled_row := _create_toggle_widget("Enabled", square_enabled_button)
+	var enabled_row := _create_toggle_widget("Enabled", square_enabled_button, _get_setting_tooltip("square_enabled"))
 
 	var square_remember_button := CheckButton.new()
 	square_remember_button.custom_minimum_size = Vector2(72, 48)
@@ -713,12 +1223,13 @@ func _setup_square_monitor_section() -> void:
 	square_remember_button.toggled.connect(func(toggled_on: bool):
 		launch_monitor.set_remember_device(toggled_on)
 	)
-	var remember_row := _create_toggle_widget("Remember Device (Auto-Connect on Startup)", square_remember_button)
+	var remember_row := _create_toggle_widget("Remember Device (Auto-Connect on Startup)", square_remember_button, _get_setting_tooltip("square_remember"))
 	section.add_child(_create_toggle_grid([enabled_row, remember_row], 2))
 
 	var type_row := HBoxContainer.new()
 	type_row.custom_minimum_size = Vector2(0, 52)
-	type_row.add_child(_make_label("Device Type"))
+	var type_lbl := _make_label("Device Type")
+	type_row.add_child(type_lbl)
 	square_device_type_option = OptionButton.new()
 	square_device_type_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	square_device_type_option.add_item("Auto-Detect (Recommended)", 0)
@@ -738,16 +1249,19 @@ func _setup_square_monitor_section() -> void:
 		_refresh_square_devices()
 	)
 	_setup_touch_option_button(square_device_type_option)
+	_apply_tooltip_to_controls([type_lbl, square_device_type_option], _get_setting_tooltip("square_device_type"))
 	type_row.add_child(square_device_type_option)
 	section.add_child(type_row)
 
 	var device_row := HBoxContainer.new()
 	device_row.custom_minimum_size = Vector2(0, 52)
-	device_row.add_child(_make_label("Device"))
+	var device_lbl := _make_label("Device")
+	device_row.add_child(device_lbl)
 	square_device_option = OptionButton.new()
 	square_device_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_setup_touch_option_button(square_device_option)
 	square_device_option.item_selected.connect(_on_square_device_selected)
+	_apply_tooltip_to_controls([device_lbl, square_device_option], _get_setting_tooltip("square_device"))
 	device_row.add_child(square_device_option)
 	section.add_child(device_row)
 
@@ -822,7 +1336,8 @@ func _setup_square_monitor_section() -> void:
 
 	var club_row := HBoxContainer.new()
 	club_row.custom_minimum_size = Vector2(0, 52)
-	club_row.add_child(_make_label("Club"))
+	var club_lbl := _make_label("Club")
+	club_row.add_child(club_lbl)
 	square_club_option = OptionButton.new()
 	square_club_option.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	for club_name in SQUARE_CLUBS.keys():
@@ -833,12 +1348,14 @@ func _setup_square_monitor_section() -> void:
 	_select_option_by_metadata(square_club_option, current_club)
 	square_club_option.item_selected.connect(_on_square_club_selected)
 	_setup_touch_option_button(square_club_option)
+	_apply_tooltip_to_controls([club_lbl, square_club_option], _get_setting_tooltip("square_club"))
 	club_row.add_child(square_club_option)
 	section.add_child(club_row)
 
 	var handedness_row := HBoxContainer.new()
 	handedness_row.custom_minimum_size = Vector2(0, 52)
-	handedness_row.add_child(_make_label("Handedness"))
+	var hand_lbl := _make_label("Handedness")
+	handedness_row.add_child(hand_lbl)
 	square_handedness_option = OptionButton.new()
 	square_handedness_option.add_item("Right", 0)
 	square_handedness_option.add_item("Left", 1)
@@ -848,6 +1365,7 @@ func _setup_square_monitor_section() -> void:
 		square_handedness_option.select(hand_index)
 	square_handedness_option.item_selected.connect(_on_square_handedness_selected)
 	_setup_touch_option_button(square_handedness_option)
+	_apply_tooltip_to_controls([hand_lbl, square_handedness_option], _get_setting_tooltip("square_handedness"))
 	handedness_row.add_child(square_handedness_option)
 	section.add_child(handedness_row)
 
@@ -857,7 +1375,7 @@ func _setup_square_monitor_section() -> void:
 	sound_button.toggled.connect(func(toggled_on: bool):
 		launch_monitor.set_ready_ding_enabled(toggled_on)
 	)
-	var sound_row := _create_toggle_widget("Ready Sound", sound_button)
+	var sound_row := _create_toggle_widget("Ready Sound", sound_button, _get_setting_tooltip("square_ready_ding"))
 
 	var hud_button := CheckButton.new()
 	hud_button.custom_minimum_size = Vector2(72, 48)
@@ -865,7 +1383,7 @@ func _setup_square_monitor_section() -> void:
 	hud_button.toggled.connect(func(toggled_on: bool):
 		launch_monitor.set_ready_indicator_enabled(toggled_on)
 	)
-	var hud_row := _create_toggle_widget("Ready Indicator", hud_button)
+	var hud_row := _create_toggle_widget("Ready Indicator", hud_button, _get_setting_tooltip("square_ready_indicator"))
 
 	var guide_button := CheckButton.new()
 	guide_button.custom_minimum_size = Vector2(72, 48)
@@ -874,7 +1392,7 @@ func _setup_square_monitor_section() -> void:
 		if launch_monitor.has_method("set_ball_placement_guide_enabled"):
 			launch_monitor.set_ball_placement_guide_enabled(toggled_on)
 	)
-	var guide_row := _create_toggle_widget("Placement Guide", guide_button)
+	var guide_row := _create_toggle_widget("Placement Guide", guide_button, _get_setting_tooltip("square_placement_guide"))
 
 	var lm_toggles_grid = _create_toggle_grid([sound_row, hud_row, guide_row], 3)
 	section.add_child(lm_toggles_grid)
@@ -937,7 +1455,7 @@ func _setup_tcp_monitor_section() -> void:
 		var p = int(GlobalSettings.range_settings.tcp_server_port.value) if "tcp_server_port" in GlobalSettings.range_settings else 49152
 		var ip = str(GlobalSettings.range_settings.tcp_server_ip.value) if "tcp_server_ip" in GlobalSettings.range_settings else "0.0.0.0"
 		var host_str = ip if ip != "0.0.0.0" and ip != "*" else "all interfaces (0.0.0.0)"
-		tcp_status_lbl.text = "🟢 Active Listener: %s on port %d" % [host_str, p]
+		tcp_status_lbl.text = "Active Listener: %s on port %d" % [host_str, p]
 	
 	update_status_text.call()
 	section.add_child(tcp_status_lbl)
@@ -946,7 +1464,8 @@ func _setup_tcp_monitor_section() -> void:
 	var port_row := HBoxContainer.new()
 	port_row.custom_minimum_size = Vector2(0, 52)
 	port_row.add_theme_constant_override("separation", 10)
-	port_row.add_child(_make_label("Port"))
+	var port_lbl := _make_label("Port")
+	port_row.add_child(port_lbl)
 	
 	var btn_49152 := Button.new()
 	btn_49152.text = "49152 (Default)"
@@ -961,6 +1480,7 @@ func _setup_tcp_monitor_section() -> void:
 	port_row.add_child(btn_921)
 	
 	var port_spin := SpinBox.new()
+	port_spin.focus_mode = Control.FOCUS_CLICK
 	port_spin.min_value = 1
 	port_spin.max_value = 65535
 	port_spin.step = 1
@@ -968,10 +1488,12 @@ func _setup_tcp_monitor_section() -> void:
 	port_spin.custom_minimum_size = Vector2(130, 48)
 	var spin_le = port_spin.get_line_edit()
 	if spin_le != null:
+		spin_le.focus_mode = Control.FOCUS_CLICK
 		spin_le.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		spin_le.add_theme_font_size_override("font_size", 18)
 		ThemeManager.apply_input_style(spin_le, 8)
 	port_row.add_child(port_spin)
+	_apply_tooltip_to_controls([port_lbl, btn_49152, btn_921, port_spin], _get_setting_tooltip("tcp_port"))
 	
 	section.add_child(port_row)
 	
@@ -979,7 +1501,8 @@ func _setup_tcp_monitor_section() -> void:
 	var ip_row := HBoxContainer.new()
 	ip_row.custom_minimum_size = Vector2(0, 52)
 	ip_row.add_theme_constant_override("separation", 10)
-	ip_row.add_child(_make_label("Bind IP"))
+	var ip_lbl := _make_label("Bind IP")
+	ip_row.add_child(ip_lbl)
 	
 	var btn_ip_all := Button.new()
 	btn_ip_all.text = "0.0.0.0 (All)"
@@ -994,6 +1517,7 @@ func _setup_tcp_monitor_section() -> void:
 	ip_row.add_child(btn_ip_local)
 	
 	var ip_input := LineEdit.new()
+	ip_input.focus_mode = Control.FOCUS_CLICK
 	ip_input.text = current_ip
 	ip_input.placeholder_text = "0.0.0.0"
 	ip_input.custom_minimum_size = Vector2(140, 48)
@@ -1001,6 +1525,7 @@ func _setup_tcp_monitor_section() -> void:
 	ip_input.add_theme_font_size_override("font_size", 16)
 	ThemeManager.apply_input_style(ip_input, 8)
 	ip_row.add_child(ip_input)
+	_apply_tooltip_to_controls([ip_lbl, btn_ip_all, btn_ip_local, ip_input], _get_setting_tooltip("tcp_ip"))
 	
 	section.add_child(ip_row)
 	
@@ -1011,7 +1536,7 @@ func _setup_tcp_monitor_section() -> void:
 		if not addr.contains(":") and not addr.begins_with("127.") and not addr.begins_with("169.254."):
 			lan_ip = addr
 			break
-	lan_lbl.text = "💡 Local Network IP: %s (configure this destination in phone or tablet connector apps on Wi-Fi)" % lan_ip
+	lan_lbl.text = "Local Network IP: %s (configure this destination in phone or tablet connector apps on Wi-Fi)" % lan_ip
 	lan_lbl.add_theme_font_size_override("font_size", 14)
 	lan_lbl.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
 	lan_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -1237,7 +1762,7 @@ func _refresh_square_devices(preferred_device_id: String = "") -> void:
 			var prefix := ""
 			if saved_t == "auto":
 				prefix = "[Garmin R10] " if dev_type == "garmin" else "[Square] "
-			var live_suffix := " 📶" if is_live else " (Offline)"
+			var live_suffix := " (Live)" if is_live else " (Offline)"
 			var label := prefix + dev_name + live_suffix
 			var index := square_device_option.item_count
 			square_device_option.add_item(label)
@@ -1447,7 +1972,7 @@ func _create_announcer_toggle_row(label_text: String, prop_name: String, announc
 			else:
 				announcer.call("SpeakHecklesDisabled")
 	)
-	return _create_toggle_widget(label_text, btn)
+	return _create_toggle_widget(label_text, btn, _get_setting_tooltip(prop_name, label_text))
 
 
 func _setup_hecklelinks_announcer_section() -> void:
@@ -1575,6 +2100,7 @@ func _setup_hecklelinks_announcer_section() -> void:
 		GlobalSettings.save_settings()
 	)
 	_setup_touch_option_button(voice_opt)
+	_apply_tooltip_to_controls([voice_lbl, voice_opt], _get_setting_tooltip("announcer_voice"))
 	voice_row.add_child(voice_opt)
 	section.add_child(voice_row)
 
@@ -1601,6 +2127,7 @@ func _setup_hecklelinks_announcer_section() -> void:
 	pitch_row.add_child(pitch_minus_btn)
 	
 	var pitch_slider := HSlider.new()
+	pitch_slider.focus_mode = Control.FOCUS_CLICK
 	pitch_slider.min_value = 0.5
 	pitch_slider.max_value = 2.0
 	pitch_slider.step = 0.1
@@ -1627,6 +2154,7 @@ func _setup_hecklelinks_announcer_section() -> void:
 	pitch_plus_btn.pressed.connect(func():
 		pitch_slider.value = clamp(pitch_slider.value + 0.1, pitch_slider.min_value, pitch_slider.max_value)
 	)
+	_apply_tooltip_to_controls([pitch_label, pitch_minus_btn, pitch_slider, pitch_plus_btn], _get_setting_tooltip("announcer_pitch"))
 
 	# Voice Speed/Rate Slider Row with Touch Stepper
 	var rate_row := HBoxContainer.new()
@@ -1651,6 +2179,7 @@ func _setup_hecklelinks_announcer_section() -> void:
 	rate_row.add_child(rate_minus_btn)
 	
 	var rate_slider := HSlider.new()
+	rate_slider.focus_mode = Control.FOCUS_CLICK
 	rate_slider.min_value = 0.5
 	rate_slider.max_value = 2.0
 	rate_slider.step = 0.1
@@ -1677,6 +2206,7 @@ func _setup_hecklelinks_announcer_section() -> void:
 	rate_plus_btn.pressed.connect(func():
 		rate_slider.value = clamp(rate_slider.value + 0.1, rate_slider.min_value, rate_slider.max_value)
 	)
+	_apply_tooltip_to_controls([rate_label, rate_minus_btn, rate_slider, rate_plus_btn], _get_setting_tooltip("announcer_rate"))
 
 	var announcer_voice_grid = _create_range_grid([pitch_row, rate_row], 2)
 	section.add_child(announcer_voice_grid)
@@ -1727,7 +2257,7 @@ func _create_range_grid(items: Array, columns: int = 2) -> GridContainer:
 	return grid
 
 
-func _create_spinbox_setting_row(label_text: String, setting_name: String, min_val: float, max_val: float, step: float, suffix: String = "") -> HBoxContainer:
+func _create_spinbox_setting_row(label_text: String, setting_name: String, min_val: float, max_val: float, step: float, suffix: String = "", tooltip: String = "") -> HBoxContainer:
 	var row = HBoxContainer.new()
 	row.name = label_text.replace(" ", "")
 	row.custom_minimum_size = Vector2(0, 52)
@@ -1740,7 +2270,6 @@ func _create_spinbox_setting_row(label_text: String, setting_name: String, min_v
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	label.tooltip_text = label_text
 	row.add_child(label)
 	
 	var setting = GlobalSettings.range_settings.settings[setting_name]
@@ -1755,6 +2284,7 @@ func _create_spinbox_setting_row(label_text: String, setting_name: String, min_v
 	
 	var spinbox = SpinBox.new()
 	spinbox.custom_minimum_size = Vector2(100, 48)
+	spinbox.focus_mode = Control.FOCUS_CLICK
 	spinbox.min_value = min_val
 	spinbox.max_value = max_val
 	spinbox.step = step
@@ -1762,6 +2292,7 @@ func _create_spinbox_setting_row(label_text: String, setting_name: String, min_v
 	
 	var line_edit = spinbox.get_line_edit()
 	if line_edit != null:
+		line_edit.focus_mode = Control.FOCUS_CLICK
 		line_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
 		line_edit.add_theme_font_size_override("font_size", 18)
 		ThemeManager.apply_input_style(line_edit, 8)
@@ -1786,13 +2317,17 @@ func _create_spinbox_setting_row(label_text: String, setting_name: String, min_v
 		spinbox.value = clamp(spinbox.value + step, spinbox.min_value, spinbox.max_value)
 	)
 	
-	if suffix != "":
-		var label2 = Label.new()
-		label2.text = suffix
-		label2.add_theme_font_size_override("font_size", 18)
-		label2.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-		label2.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		row.add_child(label2)
+	# Always reserve consistent unit suffix width so "-" / SpinBox / "+" align vertically across rows
+	var label2 = Label.new()
+	label2.text = suffix
+	label2.custom_minimum_size = Vector2(52, 0)
+	label2.add_theme_font_size_override("font_size", 18)
+	label2.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	label2.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	row.add_child(label2)
+
+	var resolved_tip := tooltip if not tooltip.is_empty() else _get_setting_tooltip(setting_name, label_text)
+	_apply_tooltip_to_controls([label, minus_btn, spinbox, plus_btn, label2], resolved_tip)
 	
 	return row
 
@@ -1809,7 +2344,7 @@ func _find_check_button(node: Node) -> CheckButton:
 	return null
 
 
-func _format_static_toggle_row(row: HBoxContainer, label_text: String) -> HBoxContainer:
+func _format_static_toggle_row(row: HBoxContainer, label_text: String, tooltip: String = "") -> HBoxContainer:
 	if row == null:
 		return null
 	var label: Label = null
@@ -1831,7 +2366,6 @@ func _format_static_toggle_row(row: HBoxContainer, label_text: String) -> HBoxCo
 		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-		label.tooltip_text = label_text
 	if check != null:
 		check.custom_minimum_size = Vector2(72, 48)
 		check.size_flags_vertical = Control.SIZE_SHRINK_CENTER
@@ -1839,10 +2373,12 @@ func _format_static_toggle_row(row: HBoxContainer, label_text: String) -> HBoxCo
 			row.move_child(check, label.get_index())
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	row.add_theme_constant_override("separation", 10)
+	var resolved_tip := tooltip if not tooltip.is_empty() else label_text
+	_apply_tooltip_to_controls([label, check], resolved_tip)
 	return row
 
 
-func _create_toggle_widget(label_text: String, check_btn: CheckButton) -> HBoxContainer:
+func _create_toggle_widget(label_text: String, check_btn: CheckButton, tooltip: String = "") -> HBoxContainer:
 	var item := HBoxContainer.new()
 	item.name = label_text.replace(" ", "")
 	item.custom_minimum_size = Vector2(0, 52)
@@ -1855,12 +2391,14 @@ func _create_toggle_widget(label_text: String, check_btn: CheckButton) -> HBoxCo
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
-	label.tooltip_text = label_text
 	item.add_child(label)
 	
 	check_btn.custom_minimum_size = Vector2(72, 48)
 	check_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	item.add_child(check_btn)
+
+	var resolved_tip := tooltip if not tooltip.is_empty() else label_text
+	_apply_tooltip_to_controls([label, check_btn], resolved_tip)
 	
 	return item
 
@@ -1884,7 +2422,7 @@ func _create_toggle_grid(items: Array, columns: int = 3) -> GridContainer:
 	return grid
 
 
-func _create_toggle_setting_row(label_text: String, setting_name: String) -> HBoxContainer:
+func _create_toggle_setting_row(label_text: String, setting_name: String, tooltip: String = "") -> HBoxContainer:
 	var check = CheckButton.new()
 	check.custom_minimum_size = Vector2(72, 48)
 	var setting = GlobalSettings.range_settings.settings[setting_name]
@@ -1892,7 +2430,8 @@ func _create_toggle_setting_row(label_text: String, setting_name: String) -> HBo
 	check.toggled.connect(func(on):
 		setting.set_value(on)
 	)
-	return _create_toggle_widget(label_text, check)
+	var resolved_tip := tooltip if not tooltip.is_empty() else _get_setting_tooltip(setting_name, label_text)
+	return _create_toggle_widget(label_text, check, resolved_tip)
 
 
 func _create_fullscreen_setting_row(label_text: String) -> HBoxContainer:
@@ -1906,7 +2445,7 @@ func _create_fullscreen_setting_row(label_text: String) -> HBoxContainer:
 	if GlobalSettings.has_signal("fullscreen_changed"):
 		if not GlobalSettings.fullscreen_changed.is_connected(_on_global_fullscreen_changed):
 			GlobalSettings.fullscreen_changed.connect(_on_global_fullscreen_changed)
-	return _create_toggle_widget(label_text, _fullscreen_check)
+	return _create_toggle_widget(label_text, _fullscreen_check, _get_setting_tooltip("fullscreen", label_text))
 
 
 func _on_displayed_stats_setting_changed(_v) -> void:
@@ -1970,12 +2509,125 @@ func _create_option_setting_row(label_text: String, setting_name: String, option
 				mp_mgr.save_current_match()
 		elif setting_name == "graphics_quality":
 			_graphics_quality_changed = true
+			_update_graphics_quality_hardware_ui(val)
 			if GlobalSettings:
 				GlobalSettings.save_settings()
 	)
 	row.add_child(opt)
 
+	var resolved_tip := _get_setting_tooltip(setting_name)
+	if not resolved_tip.is_empty():
+		_apply_tooltip_to_controls([label, opt], resolved_tip)
+
 	return row
+
+
+func _attach_graphics_hardware_tooltips(graphics_row: HBoxContainer, graphics_options: Array[String], _parent_vbox: VBoxContainer) -> void:
+	if graphics_row == null:
+		return
+
+	var is_mob := MobilePerformance.is_mobile()
+	var all_recs_tooltip := MobilePerformance.get_all_graphics_quality_recommendations_tooltip(is_mob)
+
+	var opt: OptionButton = null
+	var row_label: Label = null
+	for child in graphics_row.get_children():
+		if child is OptionButton:
+			opt = child
+		elif child is Label:
+			row_label = child
+
+	_graphics_quality_option_btn = opt
+
+	if row_label != null:
+		row_label.mouse_filter = Control.MOUSE_FILTER_STOP
+		row_label.tooltip_text = all_recs_tooltip
+
+	# Compact info badge button next to the dropdown (hover for tooltip, click/tap to toggle full hardware guide)
+	var info_btn := Button.new()
+	info_btn.name = "GraphicsHardwareInfoButton"
+	info_btn.text = "?"
+	info_btn.custom_minimum_size = Vector2(36, 36)
+	info_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	info_btn.focus_mode = Control.FOCUS_ALL
+	info_btn.tooltip_text = all_recs_tooltip + "\n\nClick to expand or hide the hardware guide."
+	ThemeManager.apply_secondary_button_style(info_btn, 18)
+	info_btn.add_theme_font_size_override("font_size", 16)
+	info_btn.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+
+	# Insert info button right before the OptionButton
+	graphics_row.add_child(info_btn)
+	if opt != null:
+		graphics_row.move_child(info_btn, opt.get_index())
+		var popup := opt.get_popup()
+		if popup != null:
+			for i in range(graphics_options.size()):
+				popup.set_item_tooltip(i, MobilePerformance.get_graphics_quality_tooltip(graphics_options[i]))
+
+	# Concise live hardware recommendation line below the Graphics Quality row
+	_graphics_hw_hint_label = Label.new()
+	_graphics_hw_hint_label.name = "GraphicsHardwareHintLabel"
+	_graphics_hw_hint_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_graphics_hw_hint_label.mouse_filter = Control.MOUSE_FILTER_STOP
+	ThemeManager.apply_ui_font(_graphics_hw_hint_label, 14, "regular")
+	_graphics_hw_hint_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+
+	# Collapsible full hardware recommendation guide (great for touchscreens & quick reference)
+	_graphics_hw_guide_panel = PanelContainer.new()
+	_graphics_hw_guide_panel.name = "GraphicsHardwareGuidePanel"
+	_graphics_hw_guide_panel.visible = false
+	var guide_style := StyleBoxFlat.new()
+	guide_style.bg_color = ThemeManager.COLOR_SURFACE_RECESSED
+	guide_style.border_color = ThemeManager.COLOR_BORDER_STRONG
+	guide_style.set_border_width_all(1)
+	guide_style.set_corner_radius_all(10)
+	guide_style.content_margin_left = 14
+	guide_style.content_margin_right = 14
+	guide_style.content_margin_top = 10
+	guide_style.content_margin_bottom = 10
+	_graphics_hw_guide_panel.add_theme_stylebox_override("panel", guide_style)
+
+	var guide_vbox := VBoxContainer.new()
+	guide_vbox.add_theme_constant_override("separation", 6)
+	_graphics_hw_guide_panel.add_child(guide_vbox)
+
+	var guide_title := Label.new()
+	guide_title.text = "Hardware Recommendations (Suggested for this device: %s)" % MobilePerformance.get_default_graphics_quality()
+	ThemeManager.apply_ui_font(guide_title, 15, "semibold")
+	guide_title.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	guide_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	guide_vbox.add_child(guide_title)
+
+	for tier in graphics_options:
+		var info := MobilePerformance.get_graphics_quality_hardware_info(tier)
+		var tier_lbl := Label.new()
+		tier_lbl.text = "• %s — GPU: %s | CPU: %s | RAM: %s | Target: %s" % [
+			info["title"], info["gpu"], info["cpu"], info["ram"], info["target"]
+		]
+		tier_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ThemeManager.apply_ui_font(tier_lbl, 13, "regular")
+		tier_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		guide_vbox.add_child(tier_lbl)
+
+	info_btn.pressed.connect(func():
+		if is_instance_valid(_graphics_hw_guide_panel):
+			_graphics_hw_guide_panel.visible = not _graphics_hw_guide_panel.visible
+	)
+
+	var initial_q := MobilePerformance.get_default_graphics_quality()
+	if GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("graphics_quality"):
+		initial_q = str(GlobalSettings.range_settings.settings["graphics_quality"].value)
+	_update_graphics_quality_hardware_ui(initial_q)
+
+
+func _update_graphics_quality_hardware_ui(quality: String) -> void:
+	var info := MobilePerformance.get_graphics_quality_hardware_info(quality)
+	var full_tip := MobilePerformance.get_graphics_quality_tooltip(quality)
+	if is_instance_valid(_graphics_quality_option_btn):
+		_graphics_quality_option_btn.tooltip_text = full_tip
+	if is_instance_valid(_graphics_hw_hint_label):
+		_graphics_hw_hint_label.text = "Recommended hardware (%s): %s" % [info["quality"], info["short_hw"]]
+		_graphics_hw_hint_label.tooltip_text = full_tip
 
 
 func _create_slider_setting_row(label_prefix: String, setting_name: String, min_val: float, max_val: float, step: float) -> HBoxContainer:
@@ -1984,52 +2636,68 @@ func _create_slider_setting_row(label_prefix: String, setting_name: String, min_
 	row.custom_minimum_size = Vector2(0, 52)
 	row.add_theme_constant_override("separation", 10)
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	
+
 	var setting = GlobalSettings.range_settings.settings[setting_name]
-	
+
 	var label := Label.new()
-	label.text = "%s: %.1f" % [label_prefix, setting.value]
-	label.add_theme_font_size_override("font_size", 18)
+	label.text = label_prefix
+	ThemeManager.apply_ui_font(label, 16, "semibold")
+	label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	label.tooltip_text = label_prefix
 	row.add_child(label)
-	
+
 	var minus_btn := Button.new()
-	minus_btn.text = "－"
-	minus_btn.custom_minimum_size = Vector2(48, 48)
-	minus_btn.add_theme_font_size_override("font_size", 20)
+	minus_btn.text = "-"
+	minus_btn.custom_minimum_size = Vector2(44, 44)
+	ThemeManager.apply_mono_font(minus_btn, 18, "bold")
 	ThemeManager.apply_nav_button_style(minus_btn, 8)
 	row.add_child(minus_btn)
-	
+
 	var slider := HSlider.new()
+	slider.focus_mode = Control.FOCUS_CLICK
 	slider.min_value = min_val
 	slider.max_value = max_val
 	slider.step = step
 	slider.value = setting.value
-	slider.custom_minimum_size = Vector2(140, 48)
+	slider.custom_minimum_size = Vector2(140, 44)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	slider.value_changed.connect(func(val):
-		setting.set_value(val)
-		label.text = "%s: %.1f" % [label_prefix, val]
-	)
+	ThemeManager.apply_slider_style(slider)
 	row.add_child(slider)
-	
+
 	var plus_btn := Button.new()
-	plus_btn.text = "＋"
-	plus_btn.custom_minimum_size = Vector2(48, 48)
-	plus_btn.add_theme_font_size_override("font_size", 20)
+	plus_btn.text = "+"
+	plus_btn.custom_minimum_size = Vector2(44, 44)
+	ThemeManager.apply_mono_font(plus_btn, 18, "bold")
 	ThemeManager.apply_nav_button_style(plus_btn, 8)
 	row.add_child(plus_btn)
-	
+
+	var val_pill := PanelContainer.new()
+	val_pill.custom_minimum_size = Vector2(76, 36)
+	val_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeManager.apply_glass_pill_style(val_pill, ThemeManager.COLOR_BORDER_STRONG, 8)
+	var val_lbl := Label.new()
+	val_lbl.text = "%.1f" % float(setting.value)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	val_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ThemeManager.apply_mono_font(val_lbl, 14, "bold")
+	val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	val_pill.add_child(val_lbl)
+	row.add_child(val_pill)
+
+	slider.value_changed.connect(func(val):
+		setting.set_value(val)
+		val_lbl.text = "%.1f" % float(val)
+	)
 	minus_btn.pressed.connect(func():
 		slider.value = clamp(slider.value - step, slider.min_value, slider.max_value)
 	)
 	plus_btn.pressed.connect(func():
 		slider.value = clamp(slider.value + step, slider.min_value, slider.max_value)
 	)
-	
+
 	return row
 
 
@@ -2053,10 +2721,12 @@ func _setup_displayed_stats_section() -> void:
 	header_vbox.add_theme_constant_override("separation", 6)
 	
 	var header_top_hbox := HBoxContainer.new()
+	header_top_hbox.add_theme_constant_override("separation", 8)
+	header_top_hbox.add_child(_UIIcons.create_icon_rect("target_reticle", 20, ThemeManager.COLOR_ACCENT_CYAN))
 	var header_title := Label.new()
-	header_title.text = "🎯 On-Screen Displayed Statistics"
-	header_title.add_theme_font_size_override("font_size", 20)
-	header_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	header_title.text = "On-Screen Displayed Statistics"
+	ThemeManager.apply_display_font(header_title, 22, "bold")
+	header_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	header_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_top_hbox.add_child(header_title)
 	
@@ -2241,13 +2911,7 @@ func _create_stat_card_row(stat: Dictionary) -> PanelContainer:
 	title_hbox.add_child(short_badge)
 	
 	text_vbox.add_child(title_hbox)
-	
-	var desc_lbl := Label.new()
-	desc_lbl.text = str(stat.get("description", ""))
-	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	desc_lbl.add_theme_font_size_override("font_size", 15)
-	desc_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	text_vbox.add_child(desc_lbl)
+	text_vbox.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	
 	hbox.add_child(text_vbox)
 	
@@ -2267,6 +2931,10 @@ func _create_stat_card_row(stat: Dictionary) -> PanelContainer:
 
 	hbox.add_child(check_btn)
 	card.add_child(hbox)
+
+	var stat_desc := str(stat.get("description", ""))
+	var stat_tip := stat_desc if not stat_desc.is_empty() else str(stat.get("name", ""))
+	_apply_tooltip_to_controls([card, title_lbl, short_badge, check_btn], stat_tip)
 	return card
 
 
@@ -2292,66 +2960,28 @@ func _on_stat_toggled(stat_id: String, toggled_on: bool, btn: CheckButton) -> vo
 
 func _show_stat_limit_popup() -> void:
 	if _stat_limit_modal != null and is_instance_valid(_stat_limit_modal):
-		_stat_limit_modal.queue_free()
+		if _stat_limit_modal.has_method("close"):
+			_stat_limit_modal.close()
+		else:
+			_stat_limit_modal.queue_free()
 		_stat_limit_modal = null
-		
-	var overlay := ColorRect.new()
-	overlay.name = "StatLimitOverlay"
-	overlay.color = Color(0, 0, 0, 0.70)
-	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
-	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
-	
-	var modal := PanelContainer.new()
-	modal.custom_minimum_size = Vector2(520, 270)
-	ThemeManager.apply_modal_style(modal, 14)
-	
-	var vbox := VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 16)
-	
-	var title := Label.new()
-	title.text = "⚠️ Maximum Display Limit Reached"
-	title.add_theme_font_size_override("font_size", 22)
-	title.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	vbox.add_child(title)
-	
+
+	var modal := _UIModalFrame.new()
+	modal.name = "StatLimitOverlay"
+	modal.configure("Maximum Display Limit Reached", "warning", 520.0, ThemeManager.COLOR_ACCENT_GOLD)
 	var msg := Label.new()
 	msg.text = "You can display a maximum of %d stats on screen at a time.\n\nPlease disable one of your currently enabled stats before enabling this one to keep it at %d total displayed stats." % [StatDefinitions.MAX_DISPLAYED_STATS, StatDefinitions.MAX_DISPLAYED_STATS]
 	msg.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	msg.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	msg.add_theme_font_size_override("font_size", 17)
-	msg.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
-	vbox.add_child(msg)
-	
-	var spacer := Control.new()
-	spacer.custom_minimum_size = Vector2(0, 10)
-	vbox.add_child(spacer)
-	
-	var ok_btn := Button.new()
-	ok_btn.text = "Got It"
-	ok_btn.custom_minimum_size = Vector2(160, 52)
-	ok_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	ThemeManager.apply_primary_button_style(ok_btn, 8)
-	ok_btn.pressed.connect(func():
-		overlay.queue_free()
+	ThemeManager.apply_ui_font(msg, 15, "regular")
+	msg.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	modal.body_container.add_child(msg)
+	var ok_btn := modal.add_footer_button("Got It", "primary", func():
+		modal.close()
 		_stat_limit_modal = null
-	)
-	vbox.add_child(ok_btn)
-	
-	modal.add_child(vbox)
-	overlay.add_child(modal)
-	
-	modal.anchor_left = 0.5
-	modal.anchor_top = 0.5
-	modal.anchor_right = 0.5
-	modal.anchor_bottom = 0.5
-	modal.offset_left = -260
-	modal.offset_top = -135
-	modal.offset_right = 260
-	modal.offset_bottom = 135
-	
-	add_child(overlay)
-	_stat_limit_modal = overlay
+	, 140.0)
+	add_child(modal)
+	modal.open(ok_btn)
+	_stat_limit_modal = modal
 
 
 func _input(event: InputEvent) -> void:
@@ -2448,6 +3078,72 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 					return
 
+		# 7. Controller directional focus fallback so focus never gets stuck at region edges
+		var is_dir := event.is_action_pressed("ui_left") or event.is_action_pressed("ui_right") or event.is_action_pressed("ui_up") or event.is_action_pressed("ui_down")
+		if is_dir:
+			var vp := get_viewport()
+			var focus_owner: Control = vp.gui_get_focus_owner() if vp != null else null
+			if focus_owner == null or not is_ancestor_of(focus_owner):
+				_focus_first_in_current_tab()
+				if vp != null:
+					vp.set_input_as_handled()
+				return
+
+			var buttons_hbox := get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox")
+			var header_hbox := get_node_or_null("MarginContainer/VBoxContainer/HeaderHBox")
+			var in_sidebar := _sidebar_rail != null and is_instance_valid(_sidebar_rail) and _sidebar_rail.is_ancestor_of(focus_owner)
+			var in_tab := tab_container.is_ancestor_of(focus_owner)
+			var in_buttons := buttons_hbox != null and buttons_hbox.is_ancestor_of(focus_owner)
+			var in_header := header_hbox != null and header_hbox.is_ancestor_of(focus_owner)
+
+			if event.is_action_pressed("ui_left") and (in_tab or in_buttons):
+				if _sidebar_rail != null and _sidebar_rail.is_visible_in_tree() and not _sidebar_buttons.is_empty():
+					var idx := clampi(tab_container.current_tab, 0, _sidebar_buttons.size() - 1)
+					if is_instance_valid(_sidebar_buttons[idx]):
+						_sidebar_buttons[idx].grab_focus()
+						vp.set_input_as_handled()
+						return
+			elif event.is_action_pressed("ui_right") and in_sidebar:
+				_focus_first_in_current_tab()
+				vp.set_input_as_handled()
+				return
+			elif event.is_action_pressed("ui_down") and in_tab:
+				if buttons_hbox != null and KeybindingManager.focus_first_control(buttons_hbox):
+					vp.set_input_as_handled()
+					return
+			elif event.is_action_pressed("ui_down") and in_header:
+				_focus_first_in_current_tab()
+				vp.set_input_as_handled()
+				return
+			elif event.is_action_pressed("ui_up") and in_tab:
+				if header_hbox != null and KeybindingManager.focus_first_control(header_hbox):
+					vp.set_input_as_handled()
+					return
+			elif event.is_action_pressed("ui_up") and in_buttons:
+				_focus_first_in_current_tab()
+				vp.set_input_as_handled()
+				return
+
+
+func _on_gui_focus_changed(control: Control) -> void:
+	if _focus_hint_label == null or not is_instance_valid(_focus_hint_label):
+		return
+	if not is_visible_in_tree():
+		return
+	var tip := ""
+	var curr: Node = control
+	while curr != null and curr != self:
+		if curr is Control and not (curr as Control).tooltip_text.is_empty():
+			tip = (curr as Control).tooltip_text
+			break
+		curr = curr.get_parent()
+	if tip.is_empty():
+		_focus_hint_label.text = "Highlight or hover any setting to view its description  •  LB/RB: Switch Tab  •  B/Esc: Close"
+		_focus_hint_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	else:
+		_focus_hint_label.text = tip
+		_focus_hint_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
 
 func _focus_first_in_current_tab() -> void:
 	var tab_container = get_node_or_null("MarginContainer/VBoxContainer/TabContainer") as TabContainer
@@ -2459,30 +3155,7 @@ func _focus_first_in_current_tab() -> void:
 
 
 func _create_physics_section_card(title_text: String, desc_text: String) -> Dictionary:
-	var card := PanelContainer.new()
-	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_card_panel_style(card, true, 10, 16, 14, 16, 14)
-
-	var vbox := VBoxContainer.new()
-	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vbox.add_theme_constant_override("separation", 12)
-	card.add_child(vbox)
-
-	var title := Label.new()
-	title.text = title_text
-	title.add_theme_font_size_override("font_size", 21)
-	title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
-	vbox.add_child(title)
-
-	if not desc_text.is_empty():
-		var desc := Label.new()
-		desc.text = desc_text
-		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		desc.add_theme_font_size_override("font_size", 15)
-		desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-		vbox.add_child(desc)
-
-	return {"card": card, "vbox": vbox}
+	return _create_section_card(title_text, desc_text, ThemeManager.COLOR_ACCENT_EMERALD)
 
 
 func _create_physics_multiplier_row(
@@ -2498,7 +3171,7 @@ func _create_physics_multiplier_row(
 	var wrapper := VBoxContainer.new()
 	wrapper.name = setting_name + "_Container"
 	wrapper.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	wrapper.add_theme_constant_override("separation", 2)
+	wrapper.add_theme_constant_override("separation", 4)
 
 	var row := HBoxContainer.new()
 	row.name = setting_name + "_Row"
@@ -2510,8 +3183,9 @@ func _create_physics_multiplier_row(
 
 	var label := Label.new()
 	label.name = setting_name + "_Label"
-	label.text = ("%s: " + value_format) % [label_prefix, float(setting.value)]
-	label.add_theme_font_size_override("font_size", 18)
+	label.text = label_prefix
+	ThemeManager.apply_ui_font(label, 16, "semibold")
+	label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
@@ -2519,32 +3193,47 @@ func _create_physics_multiplier_row(
 	row.add_child(label)
 
 	var minus_btn := Button.new()
-	minus_btn.text = "－"
-	minus_btn.custom_minimum_size = Vector2(48, 48)
-	minus_btn.add_theme_font_size_override("font_size", 20)
+	minus_btn.text = "-"
+	minus_btn.custom_minimum_size = Vector2(44, 44)
+	ThemeManager.apply_mono_font(minus_btn, 18, "bold")
 	ThemeManager.apply_nav_button_style(minus_btn, 8)
 	row.add_child(minus_btn)
 
 	var slider := HSlider.new()
+	slider.focus_mode = Control.FOCUS_CLICK
 	slider.name = slider_node_name if not slider_node_name.is_empty() else (setting_name + "_Slider")
 	slider.min_value = min_val
 	slider.max_value = max_val
 	slider.step = step
 	slider.value = float(setting.value)
-	slider.custom_minimum_size = Vector2(140, 48)
+	slider.custom_minimum_size = Vector2(140, 44)
 	slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_slider_style(slider)
 	row.add_child(slider)
 
 	var plus_btn := Button.new()
-	plus_btn.text = "＋"
-	plus_btn.custom_minimum_size = Vector2(48, 48)
-	plus_btn.add_theme_font_size_override("font_size", 20)
+	plus_btn.text = "+"
+	plus_btn.custom_minimum_size = Vector2(44, 44)
+	ThemeManager.apply_mono_font(plus_btn, 18, "bold")
 	ThemeManager.apply_nav_button_style(plus_btn, 8)
 	row.add_child(plus_btn)
 
+	var val_pill := PanelContainer.new()
+	val_pill.custom_minimum_size = Vector2(84, 36)
+	val_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeManager.apply_glass_pill_style(val_pill, ThemeManager.COLOR_BORDER_STRONG, 8)
+	var val_lbl := Label.new()
+	val_lbl.text = value_format % float(setting.value)
+	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	val_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	ThemeManager.apply_mono_font(val_lbl, 14, "bold")
+	val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	val_pill.add_child(val_lbl)
+	row.add_child(val_pill)
+
 	slider.value_changed.connect(func(val: float):
 		setting.set_value(val)
-		label.text = ("%s: " + value_format) % [label_prefix, val]
+		val_lbl.text = value_format % val
 		if _physics_reset_status_lbl != null:
 			_physics_reset_status_lbl.text = ""
 	)
@@ -2558,18 +3247,13 @@ func _create_physics_multiplier_row(
 	_physics_ui_sync_callbacks.append(func():
 		var cur_val := float(setting.value)
 		slider.set_value_no_signal(cur_val)
-		label.text = ("%s: " + value_format) % [label_prefix, cur_val]
+		val_lbl.text = value_format % cur_val
 	)
 
 	wrapper.add_child(row)
 
-	if not description.is_empty():
-		var hint := Label.new()
-		hint.text = description
-		hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		hint.add_theme_font_size_override("font_size", 14)
-		hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-		wrapper.add_child(hint)
+	var resolved_tip := description if not description.is_empty() else label_prefix
+	_apply_tooltip_to_controls([label, minus_btn, slider, plus_btn, val_pill], resolved_tip)
 
 	return wrapper
 
@@ -2599,7 +3283,7 @@ func _setup_physics_section() -> void:
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		tab_container.add_child(scroll)
 		var t_idx = scroll.get_index()
-		tab_container.set_tab_title(t_idx, "⚡ Physics")
+		tab_container.set_tab_title(t_idx, "Physics")
 
 	for c in scroll.get_children():
 		c.queue_free()
@@ -2658,16 +3342,17 @@ func _setup_physics_section() -> void:
 
 	var reset_physics_btn := Button.new()
 	reset_physics_btn.name = "ResetPhysicsDefaultsButton"
-	reset_physics_btn.text = "↺ Reset Physics to Defaults"
+	reset_physics_btn.text = "Reset Physics to Defaults"
 	reset_physics_btn.custom_minimum_size = Vector2(260, 52)
 	reset_physics_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	reset_physics_btn.add_theme_font_size_override("font_size", 18)
 	ThemeManager.apply_danger_button_style(reset_physics_btn, 8)
+	_UIIcons.apply_button_icon(reset_physics_btn, "refresh", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	reset_physics_btn.pressed.connect(func():
 		GlobalSettings.reset_physics_defaults()
 		_sync_all_physics_controls()
 		if _physics_reset_status_lbl != null:
-			_physics_reset_status_lbl.text = "✓ All physics settings reset to defaults."
+			_physics_reset_status_lbl.text = "All physics settings reset to defaults."
+		_UIToast.show_toast(self, "Physics settings reset to defaults", "info", 2.2)
 	)
 	header_hbox.add_child(reset_physics_btn)
 	root.add_child(header_card)
@@ -2814,6 +3499,7 @@ func _setup_physics_section() -> void:
 	wind_slider_row.add_child(wind_minus_btn)
 
 	_wind_slider = HSlider.new()
+	_wind_slider.focus_mode = Control.FOCUS_CLICK
 	_wind_slider.name = "WindSpeedSlider"
 	_wind_slider.min_value = 0.0
 	_wind_slider.max_value = 35.0
@@ -2829,6 +3515,8 @@ func _setup_physics_section() -> void:
 	wind_plus_btn.add_theme_font_size_override("font_size", 20)
 	ThemeManager.apply_nav_button_style(wind_plus_btn, 8)
 	wind_slider_row.add_child(wind_plus_btn)
+
+	_apply_tooltip_to_controls([_wind_slider_lbl, wind_minus_btn, _wind_slider, wind_plus_btn], _get_setting_tooltip("wind_speed"))
 
 	wind_slider_container.add_child(wind_slider_row)
 
@@ -2925,13 +3613,6 @@ func _setup_physics_section() -> void:
 	power_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
 	ball_vbox.add_child(power_title)
 
-	var power_desc = Label.new()
-	power_desc.text = "Fine-tune launch monitor ball speed from -10% to +10% if your monitor reads consistently high or low (0% = default)."
-	power_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	power_desc.add_theme_font_size_override("font_size", 15)
-	power_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	ball_vbox.add_child(power_desc)
-
 	var power_slider_container = VBoxContainer.new()
 	power_slider_container.name = "PowerCalibrationContainer"
 	power_slider_container.add_theme_constant_override("separation", 6)
@@ -2967,6 +3648,7 @@ func _setup_physics_section() -> void:
 	power_slider_row.add_child(power_minus_btn)
 
 	var power_slider = HSlider.new()
+	power_slider.focus_mode = Control.FOCUS_CLICK
 	power_slider.name = "PowerCalibrationSlider"
 	power_slider.min_value = -10.0
 	power_slider.max_value = 10.0
@@ -2983,6 +3665,8 @@ func _setup_physics_section() -> void:
 	power_plus_btn.add_theme_font_size_override("font_size", 20)
 	ThemeManager.apply_nav_button_style(power_plus_btn, 8)
 	power_slider_row.add_child(power_plus_btn)
+
+	_apply_tooltip_to_controls([power_title, power_slider_lbl, power_minus_btn, power_slider, power_plus_btn], _get_setting_tooltip("power_calibration_percent"))
 
 	var power_grid = _create_range_grid([power_slider_row], 2)
 	power_slider_container.add_child(power_grid)
@@ -3015,14 +3699,8 @@ func _setup_physics_section() -> void:
 	foam_title.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
 	ball_vbox.add_child(foam_title)
 
-	var foam_desc = Label.new()
-	foam_desc.text = "Compensates for the reduced launch velocity of foam practice balls by scaling ball speed from the launch monitor before calculating flight and stats."
-	foam_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	foam_desc.add_theme_font_size_override("font_size", 15)
-	foam_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	ball_vbox.add_child(foam_desc)
-
 	var foam_toggle_row = _create_toggle_setting_row("Enable Foam Ball Boost", "foam_ball_boost_enabled")
+	_apply_tooltip_to_controls([foam_title], _get_setting_tooltip("foam_ball_boost_enabled"))
 	ball_vbox.add_child(_create_toggle_grid([foam_toggle_row], 3))
 
 	var foam_slider_container = VBoxContainer.new()
@@ -3054,6 +3732,7 @@ func _setup_physics_section() -> void:
 	foam_slider_row.add_child(minus_btn)
 
 	var slider = HSlider.new()
+	slider.focus_mode = Control.FOCUS_CLICK
 	slider.name = "HSlider"
 	slider.min_value = 0.0
 	slider.max_value = 100.0
@@ -3069,6 +3748,8 @@ func _setup_physics_section() -> void:
 	plus_btn.add_theme_font_size_override("font_size", 20)
 	ThemeManager.apply_nav_button_style(plus_btn, 8)
 	foam_slider_row.add_child(plus_btn)
+
+	_apply_tooltip_to_controls([foam_slider_lbl, minus_btn, slider, plus_btn], _get_setting_tooltip("foam_ball_boost_percent"))
 
 	var foam_grid = _create_range_grid([foam_slider_row], 2)
 	foam_slider_container.add_child(foam_grid)
@@ -3169,7 +3850,8 @@ func _setup_keybindings_section() -> void:
 
 	var header_top_hbox := HBoxContainer.new()
 	var header_title := Label.new()
-	header_title.text = "🎮 Controls & Keybindings"
+	header_title.text = "Controls & Keybindings"
+	ThemeManager.apply_display_font(header_title, 22, "bold")
 	header_title.add_theme_font_size_override("font_size", 20)
 	header_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
 	header_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3187,7 +3869,7 @@ func _setup_keybindings_section() -> void:
 	header_top_hbox.add_child(reset_key_btn)
 
 	var reset_joy_btn := Button.new()
-	reset_joy_btn.text = "🎮 Reset Controller"
+	reset_joy_btn.text = "Reset Controller"
 	reset_joy_btn.custom_minimum_size = Vector2(150, 42)
 	ThemeManager.apply_secondary_button_style(reset_joy_btn, 8)
 	reset_joy_btn.pressed.connect(func():
@@ -3288,10 +3970,10 @@ func _update_controller_status_label(_connected: bool = false, _name: String = "
 	var km = get_node("/root/KeybindingManager")
 	if km.is_controller_connected():
 		var c_name = km.get_connected_controller_name()
-		_controller_status_label.text = "🎮 Controller Connected: %s (Ready)" % c_name
-		_controller_status_label.add_theme_color_override("font_color", Color(0.3, 0.9, 0.4))
+		_controller_status_label.text = "Controller Connected: %s (Ready)" % c_name
+		_controller_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 	else:
-		_controller_status_label.text = "🎮 No controller detected (Connect an Xbox, PlayStation, or Bluetooth gamepad)"
+		_controller_status_label.text = "No controller detected (Connect an Xbox, PlayStation, or Bluetooth gamepad)"
 		_controller_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 
 
@@ -3322,6 +4004,7 @@ func _create_keybinding_row(action_name: String, action_label: String) -> HBoxCo
 	key_btn.pressed.connect(func():
 		_open_rebind_modal(action_name, action_label, false)
 	)
+	key_btn.tooltip_text = "Click to rebind the keyboard shortcut for %s." % action_label
 	hbox.add_child(key_btn)
 	_key_buttons_by_action[action_name] = key_btn
 
@@ -3329,15 +4012,18 @@ func _create_keybinding_row(action_name: String, action_label: String) -> HBoxCo
 	var joy_btn := Button.new()
 	joy_btn.name = "JoyBtn_" + action_name
 	var current_joy_str = km.get_action_joy_button_name(action_name) if km != null else ""
-	joy_btn.text = "🎮 " + current_joy_str
+	joy_btn.text = current_joy_str
 	joy_btn.custom_minimum_size = Vector2(175, 44)
 	joy_btn.add_theme_font_size_override("font_size", 15)
 	ThemeManager.apply_secondary_button_style(joy_btn, 8)
 	joy_btn.pressed.connect(func():
 		_open_rebind_modal(action_name, action_label, true)
 	)
+	joy_btn.tooltip_text = "Click to rebind the controller button for %s." % action_label
 	hbox.add_child(joy_btn)
 	_joy_buttons_by_action[action_name] = joy_btn
+
+	_apply_tooltip_to_controls([name_lbl], "Keyboard and controller binding for %s." % action_label)
 
 	return hbox
 
@@ -3355,7 +4041,7 @@ func _refresh_keybinding_buttons() -> void:
 		var btn = _joy_buttons_by_action[act_name] as Button
 		if btn != null and is_instance_valid(btn):
 			var j_name = km.get_action_joy_button_name(act_name)
-			btn.text = "🎮 " + j_name
+			btn.text = j_name
 	_update_controller_status_label()
 
 
@@ -3385,7 +4071,7 @@ func _open_rebind_modal(action_name: String, action_label: String, is_joy: bool)
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 
 	var title_lbl := Label.new()
-	title_lbl.text = "🎮 Rebind Controller Button" if is_joy else "⌨ Rebind Keyboard Key"
+	title_lbl.text = "Rebind Controller Button" if is_joy else "Rebind Keyboard Key"
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.add_theme_font_size_override("font_size", 24)
 	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
@@ -3571,7 +4257,7 @@ func _open_rebind_conflict_dialog(action_name: String, action_label: String, new
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 
 	var title_lbl := Label.new()
-	title_lbl.text = "⚠️ Binding Conflict"
+	title_lbl.text = "Binding Conflict"
 	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	title_lbl.add_theme_font_size_override("font_size", 22)
 	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WARNING)
@@ -3599,7 +4285,7 @@ func _open_rebind_conflict_dialog(action_name: String, action_label: String, new
 
 	var confirm_btn := Button.new()
 	confirm_btn.name = "ConfirmReassignButton"
-	confirm_btn.text = "✓ Reassign"
+	confirm_btn.text = "Reassign"
 	confirm_btn.custom_minimum_size = Vector2(140, 44)
 	ThemeManager.apply_primary_button_style(confirm_btn, 8)
 	confirm_btn.pressed.connect(func():
@@ -3623,7 +4309,7 @@ func _open_rebind_conflict_dialog(action_name: String, action_label: String, new
 
 	var cancel_btn := Button.new()
 	cancel_btn.name = "CancelReassignButton"
-	cancel_btn.text = "✕ Cancel"
+	cancel_btn.text = "Cancel"
 	cancel_btn.custom_minimum_size = Vector2(130, 44)
 	ThemeManager.apply_secondary_button_style(cancel_btn, 8)
 	cancel_btn.pressed.connect(func():
@@ -3666,7 +4352,7 @@ func _setup_developer_debugging_section() -> void:
 		scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 		tab_container.add_child(scroll)
 		var t_idx = scroll.get_index()
-		tab_container.set_tab_title(t_idx, "🛠 Developer")
+		tab_container.set_tab_title(t_idx, "Developer")
 
 	for c in scroll.get_children():
 		c.queue_free()
@@ -3696,7 +4382,8 @@ func _setup_developer_debugging_section() -> void:
 	header_vbox.add_theme_constant_override("separation", 8)
 
 	var header_title := Label.new()
-	header_title.text = "🛠 Developer Debugging"
+	header_title.text = "Developer Debugging"
+	ThemeManager.apply_display_font(header_title, 22, "bold")
 	header_title.add_theme_font_size_override("font_size", 20)
 	header_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
 	header_vbox.add_child(header_title)
@@ -3727,13 +4414,6 @@ func _setup_developer_debugging_section() -> void:
 	var cone_toggle_row = _create_toggle_setting_row("Show Suspense Vision Cone", "debug_show_suspense_cone")
 	viz_vbox.add_child(cone_toggle_row)
 
-	var cone_hint := Label.new()
-	cone_hint.text = "Displays a real-time 3D cone of vision projecting from the ball in the world. Green/Cyan indicates the hole is within the suspense vision cone; Red/Orange indicates the hole is outside the cone."
-	cone_hint.add_theme_font_size_override("font_size", 14)
-	cone_hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	cone_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	viz_vbox.add_child(cone_hint)
-
 	var hit_dist_sep := HSeparator.new()
 	hit_dist_sep.modulate.a = 0.3
 	viz_vbox.add_child(hit_dist_sep)
@@ -3741,13 +4421,6 @@ func _setup_developer_debugging_section() -> void:
 	# Toggle row for hit distance button & keybind
 	var hit_dist_toggle_row = _create_toggle_setting_row("Show Hit Distance Menu", "debug_show_hit_distance")
 	viz_vbox.add_child(hit_dist_toggle_row)
-
-	var hit_dist_hint := Label.new()
-	hit_dist_hint.text = "Enables the 'Hit Distance' button in helper menus and activates its shortcut keybind for testing and manual shot simulation."
-	hit_dist_hint.add_theme_font_size_override("font_size", 14)
-	hit_dist_hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	hit_dist_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	viz_vbox.add_child(hit_dist_hint)
 
 	viz_card.add_child(viz_vbox)
 	root.add_child(viz_card)
@@ -3767,13 +4440,6 @@ func _setup_developer_debugging_section() -> void:
 	var log_toggle_row = _create_toggle_setting_row("Enable Debug Logging", "debug_logging_enabled")
 	log_vbox.add_child(log_toggle_row)
 
-	var log_hint := Label.new()
-	log_hint.text = "When enabled, captures application version, hardware & OS analysis, file integrity checks, Bluetooth launch monitor telemetry, shot metrics, and engine errors to a diagnostic log file."
-	log_hint.add_theme_font_size_override("font_size", 14)
-	log_hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	log_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	log_vbox.add_child(log_hint)
-
 	var log_sep := HSeparator.new()
 	log_vbox.add_child(log_sep)
 
@@ -3787,6 +4453,8 @@ func _setup_developer_debugging_section() -> void:
 	path_row.add_theme_constant_override("separation", 8)
 
 	var path_input := LineEdit.new()
+	path_input.focus_mode = Control.FOCUS_CLICK
+	_apply_tooltip_to_controls([path_header, path_input], _get_setting_tooltip("debug_log_path"))
 	var current_path := ""
 	if GlobalSettings.range_settings.settings.has("debug_log_path"):
 		current_path = str(GlobalSettings.range_settings.debug_log_path.value)
@@ -3821,27 +4489,27 @@ func _setup_developer_debugging_section() -> void:
 	actions_row.add_theme_constant_override("separation", 8)
 
 	var copy_path_btn := Button.new()
-	copy_path_btn.text = "📋 Copy Path"
+	copy_path_btn.text = "Copy Path"
 	copy_path_btn.custom_minimum_size = Vector2(120, 38)
 	ThemeManager.apply_secondary_button_style(copy_path_btn, 8)
 	actions_row.add_child(copy_path_btn)
 
 	var copy_log_content_btn := Button.new()
-	copy_log_content_btn.text = "📋 Copy Full Log"
+	copy_log_content_btn.text = "Copy Full Log"
 	copy_log_content_btn.tooltip_text = "Copies full diagnostics and engine logs directly to your clipboard"
 	copy_log_content_btn.custom_minimum_size = Vector2(150, 38)
 	ThemeManager.apply_secondary_button_style(copy_log_content_btn, 8)
 	actions_row.add_child(copy_log_content_btn)
 
 	var open_folder_btn := Button.new()
-	open_folder_btn.text = "📁 Open Folder"
+	open_folder_btn.text = "Open Folder"
 	open_folder_btn.custom_minimum_size = Vector2(130, 38)
 	ThemeManager.apply_secondary_button_style(open_folder_btn, 8)
 	if not is_mobile_platform:
 		actions_row.add_child(open_folder_btn)
 
 	var flush_btn := Button.new()
-	flush_btn.text = "⚡ Write Diagnostics Now"
+	flush_btn.text = "Write Diagnostics Now"
 	flush_btn.tooltip_text = "Immediately write environment diagnostics and file integrity scan into the log file"
 	flush_btn.custom_minimum_size = Vector2(190, 38)
 	ThemeManager.apply_secondary_button_style(flush_btn, 8)
@@ -3912,11 +4580,11 @@ func _setup_developer_debugging_section() -> void:
 		if target.is_empty():
 			target = "user://debug.log"
 		DisplayServer.clipboard_set(ProjectSettings.globalize_path(target))
-		copy_path_btn.text = "✓ Copied!"
+		copy_path_btn.text = "Copied!"
 		var t := get_tree().create_timer(1.5)
 		t.timeout.connect(func():
 			if is_instance_valid(copy_path_btn):
-				copy_path_btn.text = "📋 Copy Path"
+				copy_path_btn.text = "Copy Path"
 		)
 	)
 
@@ -3928,11 +4596,11 @@ func _setup_developer_debugging_section() -> void:
 		if log_text.strip_edges().is_empty():
 			log_text = "[No logs recorded yet]"
 		DisplayServer.clipboard_set(log_text)
-		copy_log_content_btn.text = "✓ Copied Log!"
+		copy_log_content_btn.text = "Copied Log!"
 		var t := get_tree().create_timer(1.5)
 		t.timeout.connect(func():
 			if is_instance_valid(copy_log_content_btn):
-				copy_log_content_btn.text = "📋 Copy Full Log"
+				copy_log_content_btn.text = "Copy Full Log"
 		)
 	)
 
@@ -3954,11 +4622,11 @@ func _setup_developer_debugging_section() -> void:
 			dl.refresh_logger()
 			dl.log_info("Manual diagnostics report requested from settings UI.")
 			update_status.call()
-			flush_btn.text = "✓ Written!"
+			flush_btn.text = "Written!"
 			var t := get_tree().create_timer(1.5)
 			t.timeout.connect(func():
 				if is_instance_valid(flush_btn):
-					flush_btn.text = "⚡ Write Diagnostics Now"
+					flush_btn.text = "Write Diagnostics Now"
 			)
 	)
 
@@ -4021,13 +4689,6 @@ func _setup_developer_debugging_section() -> void:
 	var bypass_row := _create_osm_bypass_setting_row()
 	osm_vbox.add_child(bypass_row)
 
-	var bypass_hint := Label.new()
-	bypass_hint.text = "Bypasses the 1 course per day rate limit for direct OpenStreetMap downloads. Requires entering developer verification passcode to unlock."
-	bypass_hint.add_theme_font_size_override("font_size", 14)
-	bypass_hint.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	bypass_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	osm_vbox.add_child(bypass_hint)
-
 	osm_card.add_child(osm_vbox)
 	root.add_child(osm_card)
 
@@ -4051,6 +4712,8 @@ func _create_osm_bypass_setting_row() -> Control:
 	var toggle_btn := CheckButton.new()
 	toggle_btn.focus_mode = Control.FOCUS_ALL
 	row.add_child(toggle_btn)
+
+	_apply_tooltip_to_controls([label, status_lbl, toggle_btn], _get_setting_tooltip("osm_bypass"))
 
 	var is_bypassed := false
 	if GlobalSettings.range_settings.settings.has("debug_bypass_osm_limit"):

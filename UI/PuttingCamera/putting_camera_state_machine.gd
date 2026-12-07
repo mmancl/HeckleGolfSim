@@ -33,8 +33,11 @@ var _established_ball_pos: Vector2 = Vector2(0.5, 0.70)
 ## Tracking state variables (timestamp and trajectory based)
 var _tracking_start_frame: int = 0
 var _tracking_frame_count: int = 0
+var _last_seen_tracking_frame: int = 0
 var _tracking_start_time_msec: int = 0
 var _last_seen_time_msec: int = 0
+var _last_ready_time_msec: int = -1
+var _ready_outside_frames: int = 0
 var _tracking_start_position: Vector2 = Vector2.ZERO
 var _last_seen_pos: Vector2 = Vector2.ZERO
 var _trajectory: Array[Dictionary] = []
@@ -92,6 +95,17 @@ var mishit_filter_enabled: bool:
 var _local_min_putt_speed_mph: float = 1.5
 var _local_max_putt_speed_mph: float = 20.0
 var _local_mishit_filter_enabled: bool = true
+var _local_speed_calibration_multiplier: float = 1.0
+
+var speed_calibration_multiplier: float:
+	get:
+		if is_inside_tree() and has_node("/root/GlobalSettings"):
+			var gs = get_node("/root/GlobalSettings")
+			if gs.range_settings != null and gs.range_settings.settings.has("putting_speed_calibration"):
+				return float(gs.range_settings.putting_speed_calibration.value)
+		return _local_speed_calibration_multiplier
+	set(val):
+		_local_speed_calibration_multiplier = clampf(val, 0.4, 2.0)
 
 
 var _audio_player: AudioStreamPlayer = null
@@ -153,6 +167,8 @@ func process_frame(image: Image, source_time_usec: int = -1) -> void:
 
 	_total_frames_processed += 1
 	last_frame_size = Vector2(image.get_width(), image.get_height())
+	if overlay.has_method("set_video_size"):
+		overlay.set_video_size(last_frame_size)
 
 	var circle_center = overlay.circle_center
 	var circle_radius = overlay.circle_radius_norm
@@ -211,29 +227,33 @@ func _handle_ready(result: Dictionary, frame_time_msec: int = -1) -> void:
 	if found:
 		overlay.set_ball_position(center)
 
+		# Measure forward displacement BEFORE updating any resting anchor so putts inside
+		# the circle are detected immediately on the first moving frame.
+		var dy: float = center.y - _established_ball_pos.y
+		if dy <= -0.015:
+			_start_tracking(center, frame_time_msec)
+			return
+
 		# Check if the ball is still in the circle
 		if detector.is_ball_in_circle(center, overlay.circle_center, overlay.circle_radius_norm):
+			_ready_outside_frames = 0
 			overlay.set_ball_in_circle(true)
-			_established_ball_pos = center
-
-			# Has it moved significantly forward?
-			var dy = center.y - _established_ball_pos.y
-			if dy <= -0.012:
-				_start_tracking(center, frame_time_msec)
-				return
+			# Only absorb tiny sub-pixel noise while stationary; never chase real movement
+			if center.distance_to(_established_ball_pos) < 0.008:
+				_established_ball_pos = _established_ball_pos.lerp(center, 0.05)
+			if frame_time_msec > 0:
+				_last_ready_time_msec = frame_time_msec
 		else:
-			# Ball is outside circle: check if it moved FORWARD (putt launched!)
-			if center.y < _established_ball_pos.y - 0.012:
-				_start_tracking(center, frame_time_msec)
-				return
-			else:
-				# Ball moved outside circle backwards or sideways without forward progress
+			# Ball appeared outside circle without forward progress (e.g. putter head shadow/merge).
+			# Require 3 consecutive frames before resetting to IDLE so brief putter contact doesn't drop READY.
+			_ready_outside_frames += 1
+			if _ready_outside_frames >= 3:
 				overlay.set_ball_in_circle(false)
 				_transition_to(State.IDLE)
 				return
 	else:
 		# Ball disappeared from circle!
-		# Could be a fast-exit putt (exited circle in 1 frame) or ball picked up.
+		# Could be a fast-exit putt (exited circle in 1 frame) or momentary putter occlusion.
 		# Start tracking from established ball position to search the forward corridor!
 		_start_tracking(_established_ball_pos, frame_time_msec)
 
@@ -241,6 +261,7 @@ func _handle_ready(result: Dictionary, frame_time_msec: int = -1) -> void:
 func _start_tracking(first_seen_pos: Vector2, frame_time_msec: int = -1) -> void:
 	_tracking_start_frame = _total_frames_processed
 	_tracking_frame_count = 0
+	_last_seen_tracking_frame = 0
 	var now_msec: int = frame_time_msec if frame_time_msec > 0 else Time.get_ticks_msec()
 	_tracking_start_time_msec = now_msec
 	_last_seen_time_msec = now_msec
@@ -249,17 +270,19 @@ func _start_tracking(first_seen_pos: Vector2, frame_time_msec: int = -1) -> void
 
 	var frame_interval_msec: int = int(1000.0 / maxf(active_fps, 10.0))
 	if first_seen_pos != _established_ball_pos:
-		# Sub-frame departure extrapolation:
-		var forward_dist = _established_ball_pos.y - first_seen_pos.y
-		var dep_dt = frame_interval_msec
-		if forward_dist > 0.012:
-			var frac = clampf((forward_dist - 0.012) / maxf(forward_dist, 0.001), 0.25, 0.95)
-			dep_dt = int(float(frame_interval_msec) * frac)
+		# Use actual measured interval since the last stationary READY frame when valid,
+		# falling back to nominal frame interval (avoids distorting slow putt speeds).
+		var dep_dt: int = frame_interval_msec
+		if _last_ready_time_msec > 0 and now_msec > _last_ready_time_msec:
+			var measured_dt: int = now_msec - _last_ready_time_msec
+			if measured_dt >= 5 and measured_dt <= 250:
+				dep_dt = measured_dt
 		_tracking_start_time_msec = _last_seen_time_msec - dep_dt
 		_trajectory = [
 			{ "pos": _established_ball_pos, "time": _tracking_start_time_msec },
 			{ "pos": first_seen_pos, "time": _last_seen_time_msec }
 		]
+		_last_seen_tracking_frame = 1
 	else:
 		_trajectory = [{ "pos": _established_ball_pos, "time": _tracking_start_time_msec }]
 
@@ -306,8 +329,15 @@ func _handle_tracking(result: Dictionary, frame_time_msec: int = -1) -> void:
 			_frames_since_ball_lost = 0
 			_last_seen_pos = center
 			_last_seen_time_msec = now_msec
+			_last_seen_tracking_frame = _tracking_frame_count
 			_trajectory.append({ "pos": center, "time": now_msec })
 			_lateral_offset_at_departure = detector.calculate_lateral_offset(center, overlay.circle_center.x)
+
+			# If tracking started due to a 1-frame putter occlusion while the ball stayed at rest in the circle,
+			# quietly resume READY without firing a false mishit error.
+			if _trajectory.size() >= 3 and _last_seen_pos.distance_to(_tracking_start_position) < 0.025 and result.get("at_rest", false):
+				_transition_to(State.READY)
+				return
 
 			# Early exit check: ball reached upper frame boundary (top 10% of frame)
 			if center.y <= 0.10:
@@ -336,7 +366,7 @@ func _handle_tracking(result: Dictionary, frame_time_msec: int = -1) -> void:
 		return
 
 	# Dynamic exit / lost timeout: allow more grace frames early on in case putter momentarily occludes ball
-	var lost_threshold = 5 if _tracking_frame_count < 8 else BALL_LOST_CONFIRM_FRAMES
+	var lost_threshold = 4 if _tracking_frame_count < 6 else BALL_LOST_CONFIRM_FRAMES
 	if _frames_since_ball_lost >= lost_threshold:
 		_calculate_and_dispatch_putt()
 		return
@@ -409,9 +439,11 @@ func _calculate_and_dispatch_putt() -> void:
 			return
 
 	# Frame-rate reconciled elapsed time:
-	# Protects against network/thread packet clustering where multiple frames arrive in rapid bursts.
+	# Use _last_seen_tracking_frame (excludes dead lost-confirm frames after ball exit)
+	# while still protecting against network/thread packet bursts.
 	var wall_elapsed_sec: float = float(_last_seen_time_msec - _tracking_start_time_msec) / 1000.0
-	var sensor_frame_count: int = max(_tracking_frame_count, _trajectory.size() - 1)
+	var effective_frame_count: int = _last_seen_tracking_frame if _last_seen_tracking_frame > 0 else _tracking_frame_count
+	var sensor_frame_count: int = max(effective_frame_count, _trajectory.size() - 1)
 	var expected_sensor_sec: float = float(sensor_frame_count) / maxf(active_fps, 15.0)
 
 	var elapsed_sec: float = maxf(wall_elapsed_sec, expected_sensor_sec * 0.85)
@@ -422,6 +454,18 @@ func _calculate_and_dispatch_putt() -> void:
 	var overall_norm_speed: float = distance_norm / elapsed_sec
 
 	if _trajectory.size() >= 3:
+		# For long/decelerating putts (> 8 points), measure initial launch window so carpet
+		# friction & upper-frame perspective foreshortening don't under-report launch speed.
+		var fit_count: int = _trajectory.size()
+		if fit_count > 8:
+			var t0_msec: int = int(_trajectory[0]["time"])
+			var cutoff: int = 0
+			for idx in range(_trajectory.size()):
+				cutoff = idx + 1
+				if idx >= 4 and (int(_trajectory[idx]["time"]) - t0_msec) >= 350:
+					break
+			fit_count = mini(cutoff, 8)
+
 		# Ordinary Least Squares (OLS) slope on (t_i, d_i)
 		var t_pts: Array[float] = []
 		var d_pts: Array[float] = []
@@ -431,7 +475,8 @@ func _calculate_and_dispatch_putt() -> void:
 		# Scale time if wall elapsed time is shorter than expected sensor time (anti-burst clustering)
 		var time_scale: float = elapsed_sec / maxf(wall_elapsed_sec, 0.01)
 
-		for pt in _trajectory:
+		for idx in range(fit_count):
+			var pt: Dictionary = _trajectory[idx]
 			var t_sec = (float(pt["time"]) / 1000.0 - t0_sec) * time_scale
 			var d = (pt["pos"] as Vector2).distance_to(p0)
 			t_pts.append(t_sec)
@@ -473,8 +518,8 @@ func _calculate_and_dispatch_putt() -> void:
 	else:
 		norm_speed = overall_norm_speed
 
-	# Speed mapping: norm_speed * speed_calibration_constant
-	var raw_speed_mph: float = norm_speed * speed_calibration_constant
+	# Speed mapping: norm_speed * speed_calibration_constant * user calibration multiplier
+	var raw_speed_mph: float = norm_speed * speed_calibration_constant * speed_calibration_multiplier
 
 	# AUTO-DETECT INVALID SPEEDS & MISHITS:
 	var min_speed = min_putt_speed_mph
@@ -568,10 +613,16 @@ func _transition_to(new_state: State) -> void:
 			overlay.set_ball_in_circle(false)
 			overlay.set_ball_position(Vector2.ZERO)
 			_frames_since_ball_lost = 0
+			_last_seen_tracking_frame = 0
+			_last_ready_time_msec = -1
+			_ready_outside_frames = 0
 			_trajectory.clear()
 		State.READY:
 			detector.is_tracking = false
 			_frames_since_ball_lost = 0
+			_last_seen_tracking_frame = 0
+			_ready_outside_frames = 0
+			_last_ready_time_msec = Time.get_ticks_msec()
 			if overlay != null:
 				_established_ball_pos = overlay.circle_center
 			if detector.ball_found:

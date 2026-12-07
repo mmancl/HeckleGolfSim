@@ -303,7 +303,10 @@ func _process(_delta: float) -> void:
 		reset_ball(true)
 
 func manual_hit_shot() -> void:
-	if ball == null:
+	if ball == null or ball.state != PhysicsEnums.BallState.REST:
+		return
+	var mp_check = get_node_or_null("/root/MultiplayerManager")
+	if mp_check != null and mp_check.has_method("is_active_player_computer") and mp_check.is_active_player_computer():
 		return
 	_last_starting_pos = ball.global_position
 	var parent_scene = get_parent()
@@ -414,6 +417,16 @@ func get_ball_state():
 
 
 func _on_tcp_client_hit_ball(data: Dictionary) -> void:
+	if ball == null:
+		return
+	var parent_check = get_parent()
+	if parent_check != null and parent_check.get("is_dynamic_course") == true and not bool(parent_check.get("practice_mode_active")) and (ball.state != PhysicsEnums.BallState.REST or bool(ball.get("is_replaying_remote_shot"))):
+		print("[player.gd] Ignored launch monitor shot while ball is already in motion or replaying during course play.")
+		return
+	var mp_check = get_node_or_null("/root/MultiplayerManager")
+	if mp_check != null and mp_check.has_method("is_active_player_computer") and mp_check.is_active_player_computer():
+		print("[player.gd] Ignored launch monitor shot while Computer player is up.")
+		return
 	RainPhysics.apply_rain_shot_reduction(data)
 	BallTypePhysics.apply_ball_type_to_shot_data(data, ball.get_ball_type() if ball != null and ball.has_method("get_ball_type") else "", ball.current_selected_club if ball != null else "")
 	FoamBallBoost.apply_boost(data, ball.current_selected_club if ball != null else "")
@@ -463,6 +476,8 @@ func _on_tcp_client_hit_ball(data: Dictionary) -> void:
 
 
 func _on_range_ui_hit_shot(data: Variant) -> void:
+	if ball == null or ball.state != PhysicsEnums.BallState.REST:
+		return
 	if data is Dictionary:
 		RainPhysics.apply_rain_shot_reduction(data)
 		BallTypePhysics.apply_ball_type_to_shot_data(data, ball.get_ball_type() if ball != null and ball.has_method("get_ball_type") else "", ball.current_selected_club if ball != null else "")
@@ -497,6 +512,53 @@ func _on_range_ui_hit_shot(data: Variant) -> void:
 	side_distance = 0.0
 	create_new_tracer()
 	ball.hit_from_data(data)
+	if current_tracer != null:
+		current_tracer.start_trail(ball.position)
+	track_points = true
+	trail_timer = 0.0
+	if has_node("/root/LaunchMonitorManager"):
+		get_node("/root/LaunchMonitorManager").call("notify_shot_started")
+
+
+func hit_computer_shot(data: Dictionary) -> void:
+	if ball == null or data.is_empty():
+		return
+	var shot_copy: Dictionary = data.duplicate(true)
+	RainPhysics.apply_rain_shot_reduction(shot_copy)
+	BallTypePhysics.apply_ball_type_to_shot_data(shot_copy, ball.get_ball_type() if ball.has_method("get_ball_type") else "", ball.current_selected_club)
+
+	var target_dist := 0.0
+	var parent_scene = get_parent()
+	if parent_scene != null and "aim_target_pos" in parent_scene:
+		target_dist = ball.global_position.distance_to(parent_scene.aim_target_pos)
+		_last_aim_target_pos = parent_scene.aim_target_pos
+	_last_aim_yaw_offset_deg = ball.aim_yaw_offset_deg
+
+	_last_starting_pos = ball.global_position
+	shot_data = shot_copy.duplicate()
+	shot_data["TargetDistance"] = target_dist
+	shot_data["shot_reduction"] = current_shot_reduction
+
+	var mp_mgr = get_node_or_null("/root/MultiplayerManager")
+	if mp_mgr != null and not mp_mgr.players.is_empty():
+		var active_player = mp_mgr.get_active_player()
+		active_player["last_shot_penalty"] = 0
+
+	if has_node("/root/AnnouncerEngine"):
+		get_node("/root/AnnouncerEngine").call("AnnounceLaunch", shot_data)
+
+	track_points = false
+	apex = 0.0
+	carry = 0.0
+	side_distance = 0.0
+	create_new_tracer()
+	print("[player.gd] Computer hitting shot: Speed=%.1f mph, VLA=%.1f, HLA=%.1f, Spin=%.0f" % [
+		float(shot_copy.get("BallSpeed", 0.0)),
+		float(shot_copy.get("VLA", 0.0)),
+		float(shot_copy.get("HLA", 0.0)),
+		float(shot_copy.get("TotalSpin", 0.0))
+	])
+	ball.hit_from_data(shot_copy)
 	if current_tracer != null:
 		current_tracer.start_trail(ball.position)
 	track_points = true

@@ -51,17 +51,23 @@ func _run_tests() -> void:
 		assert(cp_graphics_btn.text == "🎨 Graphics: High", "Button text should be '🎨 Graphics: High'")
 		assert(gs.get_graphics_quality() == "High", "GlobalSettings quality should be High")
 
-		# Cycle forward: High -> Low
+		# Cycle forward: High -> Ultra
+		cp.cycle_graphics_quality(false)
+		await process_frame
+		assert(cp_graphics_btn.text == "🎨 Graphics: Ultra", "Button text should cycle to '🎨 Graphics: Ultra'")
+		assert(gs.get_graphics_quality() == "Ultra", "GlobalSettings quality should be Ultra")
+
+		# Cycle forward: Ultra -> Low
 		cp.cycle_graphics_quality(false)
 		await process_frame
 		assert(cp_graphics_btn.text == "🎨 Graphics: Low", "Button text should wrap back to '🎨 Graphics: Low'")
 		assert(gs.get_graphics_quality() == "Low", "GlobalSettings quality should be Low")
 
-		# Cycle backwards: Low -> High
+		# Cycle backwards: Low -> Ultra
 		cp.cycle_graphics_quality(true)
 		await process_frame
-		assert(cp_graphics_btn.text == "🎨 Graphics: High", "Reverse cycle should go from Low to High")
-		assert(gs.get_graphics_quality() == "High", "GlobalSettings quality should be High")
+		assert(cp_graphics_btn.text == "🎨 Graphics: Ultra", "Reverse cycle should go from Low to Ultra")
+		assert(gs.get_graphics_quality() == "Ultra", "GlobalSettings quality should be Ultra")
 
 	print("  PASS: CoursePlay graphics toggle cycling and synchronization verified.")
 
@@ -86,15 +92,25 @@ func _run_tests() -> void:
 	# Setting quality via RangeUI
 	rui.set_graphics_quality("Medium")
 	await process_frame
-	assert(rui_graphics_btn.text == "🎨 Graphics: Medium", "RangeUI button text should be '🎨 Graphics: Medium'")
+	assert(rui_graphics_btn.text.ends_with("Graphics: Medium"), "RangeUI button text should end with 'Graphics: Medium'")
 	assert(gs.get_graphics_quality() == "Medium", "GlobalSettings quality should be Medium")
 
-	# Cycle forward via RangeUI
+	# Cycle forward via RangeUI: Medium -> High -> Ultra -> Low
 	if not MobilePerformance.is_mobile():
 		rui.cycle_graphics_quality(false)
 		await process_frame
-		assert(rui_graphics_btn.text == "🎨 Graphics: High", "RangeUI button text should cycle to High")
+		assert(rui_graphics_btn.text.ends_with("Graphics: High"), "RangeUI button text should cycle to High")
 		assert(gs.get_graphics_quality() == "High", "GlobalSettings quality should be High")
+
+		rui.cycle_graphics_quality(false)
+		await process_frame
+		assert(rui_graphics_btn.text.ends_with("Graphics: Ultra"), "RangeUI button text should cycle to Ultra")
+		assert(gs.get_graphics_quality() == "Ultra", "GlobalSettings quality should be Ultra")
+
+		rui.cycle_graphics_quality(false)
+		await process_frame
+		assert(rui_graphics_btn.text.ends_with("Graphics: Low"), "RangeUI button text should wrap to Low")
+		assert(gs.get_graphics_quality() == "Low", "GlobalSettings quality should be Low")
 
 	print("  PASS: RangeUI graphics toggle verified.")
 

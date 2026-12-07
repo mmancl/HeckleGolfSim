@@ -1,4 +1,4 @@
-[gd_scene load_steps=3 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://UI/Account/account_modal.gd" id="1_modal"]
 [ext_resource type="Script" path="res://UI/Account/budget_paused_banner.gd" id="2_banner"]
@@ -32,213 +32,268 @@ grow_vertical = 2
 [node name="ModalCard" type="PanelContainer" parent="CenterContainer"]
 custom_minimum_size = Vector2(560, 0)
 layout_mode = 2
+clip_contents = true
 
-[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalCard"]
+[node name="OuterVBox" type="VBoxContainer" parent="CenterContainer/ModalCard"]
 layout_mode = 2
-theme_override_constants/margin_left = 28
-theme_override_constants/margin_top = 24
-theme_override_constants/margin_right = 28
-theme_override_constants/margin_bottom = 24
+theme_override_constants/separation = 0
 
-[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer"]
+[node name="TopAccentBar" type="ColorRect" parent="CenterContainer/ModalCard/OuterVBox"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+color = Color(0.063, 0.725, 0.506, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalCard/OuterVBox"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
+theme_override_constants/margin_top = 20
+theme_override_constants/margin_right = 24
+theme_override_constants/margin_bottom = 20
+
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer"]
 layout_mode = 2
 theme_override_constants/separation = 14
 
-[node name="Header" type="HBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox"]
+[node name="Header" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="HeaderIconSlot" type="CenterContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/Header"]
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/Header"]
+[node name="TitleLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/Header"]
 layout_mode = 2
 size_flags_horizontal = 3
-theme_override_font_sizes/font_size = 20
-text = "Heckle Golf Simulator Cloud Account"
+theme_override_font_sizes/font_size = 24
+text = "GOLFER CLOUD & ACCOUNT"
 
-[node name="CloseXButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/Header"]
-custom_minimum_size = Vector2(36, 36)
+[node name="CloseXButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/Header"]
+custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
 focus_mode = 2
-text = "✕"
+tooltip_text = "Close"
+text = ""
 
-[node name="BudgetPausedBanner" type="PanelContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox"]
+[node name="BudgetPausedBanner" type="PanelContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox"]
 layout_mode = 2
 script = ExtResource("2_banner")
 
-[node name="SignedOutContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox"]
+[node name="SignedOutContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="GoogleButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
-custom_minimum_size = Vector2(0, 44)
+[node name="GoogleButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 focus_mode = 2
 theme_override_font_sizes/font_size = 15
 text = "Sign in with Google"
 
-[node name="GoogleDevicePanel" type="PanelContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
+[node name="GoogleDevicePanel" type="PanelContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
 visible = false
 layout_mode = 2
 
-[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel"]
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="InstructionLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
+[node name="InstructionLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
 layout_mode = 2
 text = "Complete Google Sign-In in the browser window that opened (Session Code):"
 autowrap_mode = 2
 
-[node name="CodeLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
+[node name="CodeLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.76, 0.22, 1)
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
 theme_override_font_sizes/font_size = 28
 text = "---- ----"
 horizontal_alignment = 1
 
-[node name="CopyOpenButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
-custom_minimum_size = Vector2(0, 40)
+[node name="CopyOpenButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
 text = "Re-open Google Sign-In in Browser"
 
-[node name="CancelButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
-custom_minimum_size = Vector2(0, 36)
+[node name="CancelButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
 text = "Cancel"
 
-[node name="StatusLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
+[node name="StatusLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/GoogleDevicePanel/VBox"]
 layout_mode = 2
 theme_override_font_sizes/font_size = 12
 text = "Waiting for approval in browser..."
 horizontal_alignment = 1
 
-[node name="Divider" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
+[node name="Divider" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.7, 0.76, 0.84, 1)
-text = "— OR USE EMAIL —"
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 12
+text = "OR CONTINUE WITH EMAIL"
 horizontal_alignment = 1
 
-[node name="TabContainer" type="HBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
+[node name="TabTrack" type="PanelContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
 layout_mode = 2
-theme_override_constants/separation = 8
 
-[node name="SignInTabButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/TabContainer"]
+[node name="TabContainer" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/TabTrack"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="SignInTabButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/TabTrack/TabContainer"]
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 2
 text = "Sign In"
 
-[node name="SignUpTabButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/TabContainer"]
+[node name="SignUpTabButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/TabTrack/TabContainer"]
+custom_minimum_size = Vector2(0, 42)
 layout_mode = 2
 size_flags_horizontal = 3
 focus_mode = 2
 text = "Create Account"
 
-[node name="FormContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
+[node name="FormContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
 layout_mode = 2
-theme_override_constants/separation = 8
+theme_override_constants/separation = 10
 
-[node name="EmailInput" type="LineEdit" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer"]
-custom_minimum_size = Vector2(0, 40)
+[node name="EmailInput" type="LineEdit" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer"]
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 focus_mode = 2
 placeholder_text = "Email Address"
 
-[node name="PasswordInput" type="LineEdit" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer"]
-custom_minimum_size = Vector2(0, 40)
+[node name="PasswordRow" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer"]
 layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="PasswordInput" type="LineEdit" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer/PasswordRow"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 3
 focus_mode = 2
 placeholder_text = "Password"
 secret = true
 
-[node name="DisplayNameContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer"]
+[node name="PasswordToggleButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer/PasswordRow"]
+custom_minimum_size = Vector2(48, 48)
+layout_mode = 2
+focus_mode = 2
+tooltip_text = "Show or hide password"
+text = ""
+
+[node name="DisplayNameContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer"]
 visible = false
 layout_mode = 2
 
-[node name="DisplayNameInput" type="LineEdit" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer/DisplayNameContainer"]
-custom_minimum_size = Vector2(0, 40)
+[node name="DisplayNameInput" type="LineEdit" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer/DisplayNameContainer"]
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 focus_mode = 2
 placeholder_text = "Display Name (Golfer Nickname)"
 
-[node name="SubmitButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer"]
-custom_minimum_size = Vector2(0, 42)
+[node name="SubmitButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer"]
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 focus_mode = 2
 text = "Sign In"
 
-[node name="ForgotPasswordButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer/FormContainer"]
+[node name="ForgotPasswordButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer/FormContainer"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
 text = "Forgot Password?"
 flat = true
 
-[node name="AuthStatusLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedOutContainer"]
+[node name="AuthStatusLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedOutContainer"]
 layout_mode = 2
 horizontal_alignment = 1
 autowrap_mode = 2
 
-[node name="SignedInContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox"]
+[node name="SignedInContainer" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox"]
 visible = false
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="ProfileCard" type="PanelContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer"]
+[node name="ProfileCard" type="PanelContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer"]
 layout_mode = 2
 
-[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer/ProfileCard"]
+[node name="ProfileHBox" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard"]
 layout_mode = 2
-theme_override_constants/separation = 4
+theme_override_constants/separation = 14
 
-[node name="DisplayNameLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer/ProfileCard/VBox"]
+[node name="AvatarBadge" type="PanelContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox"]
+custom_minimum_size = Vector2(52, 52)
 layout_mode = 2
-theme_override_colors/font_color = Color(0.95, 0.76, 0.22, 1)
-theme_override_font_sizes/font_size = 18
+size_flags_vertical = 4
+
+[node name="VBox" type="VBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 3
+
+[node name="NameRow" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="DisplayNameLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox/VBox/NameRow"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 20
 text = "Golfer"
 
-[node name="EmailLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer/ProfileCard/VBox"]
+[node name="SyncPillSlot" type="CenterContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox/VBox/NameRow"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
+
+[node name="EmailLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox/VBox"]
+layout_mode = 2
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
 text = "user@example.com"
 
-[node name="ProviderLabel" type="Label" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer/ProfileCard/VBox"]
+[node name="ProviderLabel" type="Label" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer/ProfileCard/ProfileHBox/VBox"]
 layout_mode = 2
-theme_override_colors/font_color = Color(0.7, 0.76, 0.84, 1)
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
 theme_override_font_sizes/font_size = 12
 text = "Provider: password"
 
-[node name="ResendVerificationButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer"]
+[node name="ResendVerificationButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer"]
 visible = false
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
 text = "Resend Verification Email"
 
-[node name="LeaderboardOptInToggle" type="CheckButton" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer"]
+[node name="LeaderboardOptInToggle" type="CheckButton" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
 button_pressed = true
 text = "Show my stats on public leaderboards"
 
-[node name="SignOutButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer"]
-custom_minimum_size = Vector2(0, 38)
+[node name="SignOutButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer"]
+custom_minimum_size = Vector2(0, 46)
 layout_mode = 2
 focus_mode = 2
 text = "Sign Out"
 
-[node name="DeleteAccountButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/SignedInContainer"]
-custom_minimum_size = Vector2(0, 36)
+[node name="DeleteAccountButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/SignedInContainer"]
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 focus_mode = 2
-theme_override_colors/font_color = Color(1, 0.35, 0.35, 1)
+theme_override_colors/font_color = Color(0.937, 0.267, 0.267, 1)
 text = "Delete Account & Cloud Data"
 flat = true
 
-[node name="Footer" type="HBoxContainer" parent="CenterContainer/ModalCard/MarginContainer/VBox"]
+[node name="Footer" type="HBoxContainer" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox"]
 layout_mode = 2
 alignment = 2
 
-[node name="CloseButton" type="Button" parent="CenterContainer/ModalCard/MarginContainer/VBox/Footer"]
-custom_minimum_size = Vector2(100, 38)
+[node name="CloseButton" type="Button" parent="CenterContainer/ModalCard/OuterVBox/MarginContainer/VBox/Footer"]
+custom_minimum_size = Vector2(120, 44)
 layout_mode = 2
 focus_mode = 2
 text = "Close"

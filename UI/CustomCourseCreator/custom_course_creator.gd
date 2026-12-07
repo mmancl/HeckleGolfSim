@@ -2,6 +2,11 @@ extends Control
 
 signal course_created(course_dict: Dictionary)
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
+
 @onready var course_opt: OptionButton = %CourseOptionButton
 @onready var hole_opt: OptionButton = %HoleOptionButton
 @onready var add_hole_btn: Button = %AddHoleButton
@@ -47,17 +52,43 @@ func _ready() -> void:
 
 	var main_panel = get_node_or_null("MainPanel")
 	if main_panel != null:
-		ThemeManager.apply_modal_style(main_panel, 12)
+		ThemeManager.apply_broadcast_card_style(main_panel, ThemeManager.COLOR_ACCENT_EMERALD, true, 14, 20)
+		_UIMotion.fade_slide_in(main_panel, 12.0, 0.16)
 
-	ThemeManager.apply_primary_button_style(done_btn, 6)
-	ThemeManager.apply_nav_button_style(cancel_btn, 6)
-	ThemeManager.apply_secondary_button_style(add_hole_btn, 6)
-	ThemeManager.apply_danger_button_style(remove_hole_btn, 6)
-	ThemeManager.apply_danger_button_style(clear_holes_btn, 6)
-	ThemeManager.apply_secondary_button_style(mode_toggle_btn, 6)
-	ThemeManager.apply_option_button_style(course_opt, 18, Vector2(220, 48))
-	ThemeManager.apply_option_button_style(hole_opt, 18, Vector2(180, 48))
-	ThemeManager.apply_input_style(title_input)
+	var title_lbl = get_node_or_null("MainPanel/VBoxContainer/HeaderHBox/TitleLabel") as Label
+	if title_lbl != null:
+		title_lbl.text = "CUSTOM COURSE BUILDER"
+		ThemeManager.apply_display_font(title_lbl, 30, "bold")
+		title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
+	var preview_panel = get_node_or_null("MainPanel/VBoxContainer/ContentHBox/RightVBox/PreviewPanel") as PanelContainer
+	if preview_panel != null:
+		ThemeManager.apply_card_panel_style(preview_panel, false, 10, 0, 0, 0, 0)
+
+	if aerial_label != null:
+		ThemeManager.apply_mono_font(aerial_label, 15, "bold")
+		aerial_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_EMERALD)
+
+	ThemeManager.apply_primary_button_style(done_btn, 8)
+	_UIIcons.apply_button_icon(done_btn, "check", 16, Color("#F8FAFC"))
+	ThemeManager.apply_nav_button_style(cancel_btn, 8)
+	_UIIcons.apply_button_icon(cancel_btn, "arrow_left", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	ThemeManager.apply_secondary_button_style(add_hole_btn, 8)
+	_UIIcons.apply_button_icon(add_hole_btn, "plus", 16, ThemeManager.COLOR_ACCENT_EMERALD)
+	ThemeManager.apply_danger_button_style(remove_hole_btn, 8)
+	_UIIcons.apply_button_icon(remove_hole_btn, "trash", 16, Color("#F8FAFC"))
+	ThemeManager.apply_danger_button_style(clear_holes_btn, 8)
+	_UIIcons.apply_button_icon(clear_holes_btn, "close", 16, Color("#F8FAFC"))
+	ThemeManager.apply_secondary_button_style(mode_toggle_btn, 8)
+	_UIIcons.apply_button_icon(mode_toggle_btn, "rangefinder", 16, ThemeManager.COLOR_ACCENT_CYAN)
+	ThemeManager.apply_option_button_style(course_opt, 16, Vector2(220, 46))
+	ThemeManager.apply_option_button_style(hole_opt, 16, Vector2(180, 46))
+	ThemeManager.apply_input_style(title_input, 8)
+	title_input.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventJoypadButton and ev.pressed and ev.button_index == JOY_BUTTON_A:
+			if has_node("/root/VirtualKeyboardManager"):
+				get_node("/root/VirtualKeyboardManager").open_for(title_input, false)
+	)
 	ThemeManager.apply_item_list_style(hole_list)
 
 	done_btn.pressed.connect(_on_done_pressed)
@@ -101,6 +132,19 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _on_cancel_pressed() -> void:
+	if not selected_holes.is_empty():
+		_UIModalFrame.confirm(
+			self,
+			"DISCARD CUSTOM COURSE",
+			"You have %d hole(s) added to this custom course. Discard and return?" % selected_holes.size(),
+			"Discard",
+			true,
+			func():
+				_cleanup_3d_course()
+				queue_free(),
+			"Keep Editing"
+		)
+		return
 	_cleanup_3d_course()
 	queue_free()
 
@@ -466,9 +510,19 @@ func _on_remove_hole_pressed() -> void:
 
 
 func _on_clear_holes_pressed() -> void:
-	selected_holes.clear()
-	_refresh_hole_list()
-	_update_done_button()
+	if selected_holes.is_empty():
+		return
+	_UIModalFrame.confirm(
+		self,
+		"CLEAR ALL HOLES",
+		"Remove all %d added hole(s) from this custom course?" % selected_holes.size(),
+		"Clear All",
+		true,
+		func():
+			selected_holes.clear()
+			_refresh_hole_list()
+			_update_done_button()
+	)
 
 
 func _refresh_hole_list() -> void:

@@ -66,7 +66,7 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-color = Color(0.03, 0.05, 0.08, 0.85)
+color = Color(0.02, 0.032, 0.055, 0.82)
 
 [node name="CenterContainer" type="CenterContainer" parent="."]
 layout_mode = 1
@@ -79,76 +79,99 @@ grow_vertical = 2
 [node name="ModalPanel" type="PanelContainer" parent="CenterContainer"]
 custom_minimum_size = Vector2(880, 700)
 layout_mode = 2
+clip_contents = true
 theme_override_styles/panel = SubResource("StyleBoxFlat_modal_bg")
 
-[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel"]
+[node name="OuterVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel"]
 layout_mode = 2
-theme_override_constants/margin_left = 22
+theme_override_constants/separation = 0
+
+[node name="TopAccentBar" type="ColorRect" parent="CenterContainer/ModalPanel/OuterVBox"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+color = Color(0.961, 0.62, 0.043, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="CenterContainer/ModalPanel/OuterVBox"]
+layout_mode = 2
+size_flags_vertical = 3
+theme_override_constants/margin_left = 24
 theme_override_constants/margin_top = 18
-theme_override_constants/margin_right = 22
+theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 18
 
-[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer"]
 layout_mode = 2
 theme_override_constants/separation = 14
 
-[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="HeaderHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="TitleVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="HeaderIconSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(28, 28)
+layout_mode = 2
+
+[node name="TitleVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 2
 
-[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+[node name="TitleLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.96, 0.98, 1, 1)
-theme_override_font_sizes/font_size = 26
-text = "About, Credits & Legal Disclaimers"
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "ABOUT, CREDITS & DISCLAIMERS"
 
-[node name="SubtitleLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+[node name="SubtitleLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox/TitleVBox"]
+unique_name_in_owner = true
 layout_mode = 2
-theme_override_colors/font_color = Color(0.65, 0.72, 0.82, 1)
-theme_override_font_sizes/font_size = 14
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 13
 text = "Heckle Golf Simulator • Open Source Community Project"
 
-[node name="CloseHeaderButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/HeaderHBox"]
+[node name="VersionPillSlot" type="CenterContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+unique_name_in_owner = true
+layout_mode = 2
+
+[node name="CloseHeaderButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
-size_flags_vertical = 0
-theme_override_font_sizes/font_size = 18
-text = "✕"
+size_flags_vertical = 4
+tooltip_text = "Close"
+text = ""
 
-[node name="HeaderSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="HeaderSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 
-[node name="ScrollContainer" type="ScrollContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="ScrollContainer" type="ScrollContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
+follow_focus = true
 
-[node name="ScrollVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer"]
+[node name="ScrollVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer"]
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_constants/separation = 14
 
-[node name="AboutCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="AboutCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="AboutVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard"]
+[node name="AboutVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="AboutTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
+[node name="AboutTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.55, 1)
 theme_override_font_sizes/font_size = 18
-text = "⛳ The Story & Personal Project"
+text = "The Story & Personal Project"
 
-[node name="AboutText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
+[node name="AboutText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -164,39 +187,39 @@ text = "Heckle Golf Simulator is an open-source personal project born out of two
 Any feedback, bug reports, feature suggestions, or community contributions are awesome and warmly welcomed."
 fit_content = true
 
-[node name="AboutBtnHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
+[node name="AboutBtnHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="RepoButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox/AboutBtnHBox"]
+[node name="RepoButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox/AboutBtnHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(260, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "⭐ View HeckleGolfSim on GitHub"
+text = "View HeckleGolfSim on GitHub"
 
-[node name="DiscordModalButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox/AboutBtnHBox"]
+[node name="DiscordModalButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AboutCard/AboutVBox/AboutBtnHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(240, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "💬 Join Discord Community"
+text = "Join Discord Community"
 
-[node name="ForkCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="ForkCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="ForkVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard"]
+[node name="ForkVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="ForkTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
+[node name="ForkTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.75, 0.95, 1)
 theme_override_font_sizes/font_size = 18
-text = "🔬 Base Fork & Open-Source Lineage"
+text = "Base Fork & Open-Source Lineage"
 
-[node name="ForkText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
+[node name="ForkText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -206,31 +229,31 @@ text = "This simulator was forked and evolved from [b]OpenShotGolf[/b] (by [b]jh
 Physics modeling incorporates the [b]OpenFairway[/b] realistic Reynolds-number golf ball aerodynamics and rollout physics engine by Jesse Inman and Jakobi."
 fit_content = true
 
-[node name="ForkBtnHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
+[node name="ForkBtnHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox"]
 layout_mode = 2
 
-[node name="BaseRepoButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox/ForkBtnHBox"]
+[node name="BaseRepoButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ForkCard/ForkVBox/ForkBtnHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(260, 44)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
-text = "🔗 View Base Repo (OpenShotGolf)"
+text = "View Base Repo (OpenShotGolf)"
 
-[node name="AttributionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="AttributionsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="AttrVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard"]
+[node name="AttrVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="AttrTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard/AttrVBox"]
+[node name="AttrTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard/AttrVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.98, 0.88, 0.55, 1)
 theme_override_font_sizes/font_size = 18
-text = "📜 Built With, Addons & Asset Attributions"
+text = "Built With, Addons & Asset Attributions"
 
-[node name="AttrText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard/AttrVBox"]
+[node name="AttrText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/AttributionsCard/AttrVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -248,26 +271,27 @@ text = "Heckle Golf Simulator is built using outstanding open-source technologie
 • [b]Phantom Camera[/b] ([url=https://github.com/ramok/phantom-camera]github.com/ramok/phantom-camera[/url]) - Dynamic camera controls by Marcus Skov (MIT License).
 • [b]Garmin Approach R10 BLE Protocol Adapter[/b] ([url=https://github.com/mholow/gsp-r10-adapter]github.com/mholow/gsp-r10-adapter[/url]) - Direct Bluetooth Low Energy GATT communication sequence, COBS frame encoding/decoding, and protobuf messaging specs based on the open-source adapter by Mark Holowka / mholow (MIT License).
 • [b]PBR Textures & 3D Foliage[/b] - Materials sourced from [url=https://ambientcg.com/]ambientCG.com[/url] and Shapespark low-poly plants, dedicated to the public domain under [url=https://creativecommons.org/publicdomain/zero/1.0/]Creative Commons CC0 1.0 Universal[/url].
+• [b]Typography[/b] - Display headings in [b]Barlow Condensed[/b], UI copy in [b]Plus Jakarta Sans[/b], and telemetry readouts in [b]JetBrains Mono[/b] (SIL Open Font License 1.1).
 • [b]Music & Soundtracks[/b] - Minigame music: Music from #Uppbeat (free for Creators!):
   — [i]8beatz[/i] (by 21 On The Block): [url=https://uppbeat.io/t/21-on-the-block/8beatz]https://uppbeat.io/t/21-on-the-block/8beatz[/url]
   — [i]Boogie[/i] (by Pecan Pie): [url=https://uppbeat.io/t/pecan-pie/boogie]https://uppbeat.io/t/pecan-pie/boogie[/url]"
 fit_content = true
 
-[node name="HardwareCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="HardwareCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="HardwareVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard"]
+[node name="HardwareVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="HardwareTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard/HardwareVBox"]
+[node name="HardwareTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard/HardwareVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1.0, 0.65, 0.65, 1)
 theme_override_font_sizes/font_size = 18
-text = "📡 Hardware Compatibility & Trademark Disclaimers"
+text = "Hardware Compatibility & Trademark Disclaimers"
 
-[node name="HardwareText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard/HardwareVBox"]
+[node name="HardwareText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/HardwareCard/HardwareVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -279,21 +303,21 @@ text = "• [b]Non-Affiliation Disclaimer[/b]: Heckle Golf Simulator is an indep
 • [b]Clean-Room Interoperability[/b]: Device connectivity in Heckle Golf Simulator utilizes open wireless Bluetooth Low Energy (BLE) GATT protocols and local TCP/IP socket network streams. [b]No proprietary software, binary drivers, decompiled copyrighted source code, firmware, or official manufacturer SDKs are packaged, copied, or distributed with this repository.[/b]"
 fit_content = true
 
-[node name="CourseDataCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="CourseDataCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="CourseDataVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard"]
+[node name="CourseDataVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="CourseDataTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard/CourseDataVBox"]
+[node name="CourseDataTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard/CourseDataVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.35, 0.85, 0.85, 1)
 theme_override_font_sizes/font_size = 18
-text = "🗺️ Course Geometry & OpenStreetMap Data"
+text = "Course Geometry & OpenStreetMap Data"
 
-[node name="CourseDataText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard/CourseDataVBox"]
+[node name="CourseDataText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CourseDataCard/CourseDataVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -305,21 +329,21 @@ text = "• [b]OpenStreetMap (ODbL)[/b]: Real-world course layouts, hole geometr
 • [b]Course Names & Geographic Realism[/b]: Real-world golf course routings, tee boxes, and yardages represent factual geographic information. Names of golf clubs, resorts, and courses are queried directly from open geographic databases and used purely as factual geographic location references. Heckle Golf Simulator has no affiliation with or endorsement from any golf club, resort, course designer, or governing body (such as the USGA, The R&A, or the PGA TOUR)."
 fit_content = true
 
-[node name="CommentaryCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="CommentaryCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="CommentaryVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard"]
+[node name="CommentaryVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="CommentaryTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard/CommentaryVBox"]
+[node name="CommentaryTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard/CommentaryVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.55, 0.95, 1)
 theme_override_font_sizes/font_size = 18
-text = "🎙️ Announcer Commentary & Homage"
+text = "Announcer Commentary & Homage"
 
-[node name="CommentaryText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard/CommentaryVBox"]
+[node name="CommentaryText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/CommentaryCard/CommentaryVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -329,21 +353,21 @@ text = "• [b]Original Audio & Content[/b]: All voice lines, announcer jokes, h
 • [b]Homage & Fair Expression[/b]: References to classic PlayStation 2 era golf video games represent an artistic homage and comedic inspiration to the arcade sports genre. This project does not use or redistribute any proprietary audio samples, sound effects, voice recordings, or trademarked characters belonging to Sony Interactive Entertainment, Electronic Arts, or any commercial game publisher."
 fit_content = true
 
-[node name="SafetyCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="SafetyCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="SafetyVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard"]
+[node name="SafetyVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="SafetyTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard/SafetyVBox"]
+[node name="SafetyTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard/SafetyVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1.0, 0.78, 0.45, 1)
 theme_override_font_sizes/font_size = 18
-text = "⚠️ Physical Safety & Disclaimer of Warranties"
+text = "Physical Safety & Disclaimer of Warranties"
 
-[node name="SafetyText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard/SafetyVBox"]
+[node name="SafetyText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/SafetyCard/SafetyVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 13
@@ -354,21 +378,21 @@ text = "• [b]Physical Simulator Safety Warning[/b]: Golf simulation involves s
 THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, TITLE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT, OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE."
 fit_content = true
 
-[node name="PrivacyCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="PrivacyCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="PrivacyVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard"]
+[node name="PrivacyVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="PrivacyTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard/PrivacyVBox"]
+[node name="PrivacyTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard/PrivacyVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.7, 1)
 theme_override_font_sizes/font_size = 18
-text = "🔒 Privacy & Local Data Storage"
+text = "Privacy & Local Data Storage"
 
-[node name="PrivacyText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard/PrivacyVBox"]
+[node name="PrivacyText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard/PrivacyVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -380,21 +404,21 @@ text = "• [b]100% Local Device Storage[/b]: Heckle Golf Simulator values playe
 • [b]User-Controlled Email Export[/b]: When you choose to export scorecards or shot stats via email, the application prepares a local file and opens your operating system's default email client. No emails are sent automatically in the background, and you retain full control over whether to send the draft and who receives it."
 fit_content = true
 
-[node name="ContactCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="ContactCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="ContactVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard"]
+[node name="ContactVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard"]
 layout_mode = 2
 theme_override_constants/separation = 10
 
-[node name="ContactTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard/ContactVBox"]
+[node name="ContactTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard/ContactVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.65, 0.8, 0.95, 1)
 theme_override_font_sizes/font_size = 18
-text = "⚖️ Intellectual Property Inquiries & Contact"
+text = "Intellectual Property Inquiries & Contact"
 
-[node name="ContactText" type="RichTextLabel" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard/ContactVBox"]
+[node name="ContactText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/ContactCard/ContactVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
@@ -404,80 +428,80 @@ text = "Heckle Golf Simulator is dedicated to respecting all intellectual proper
 If you are a trademark or copyright holder with questions, licensing feedback, or notices regarding any material in this repository, please reach out directly through our [url=https://github.com/mmancl/HeckleGolfSim/issues]GitHub Issues page[/url] so that we can promptly review and address your request in good faith."
 fit_content = true
 
-[node name="DonationsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
+[node name="DonationsCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
 visible = false
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_card_section")
 
-[node name="DonateVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard"]
+[node name="DonateVBox" type="VBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard"]
 layout_mode = 2
 theme_override_constants/separation = 12
 
-[node name="DonateTitle" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
+[node name="DonateTitle" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(1.0, 0.65, 0.65, 1)
 theme_override_font_sizes/font_size = 18
-text = "☕ Support the Developer"
+text = "Support the Developer"
 
-[node name="DonateText" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
+[node name="DonateText" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.88, 0.92, 1)
 theme_override_font_sizes/font_size = 14
 text = "Enjoying the simulator? Support continuous improvements and new course tools! (Google Play Store in-app billing is being configured for an upcoming update)."
 autowrap_mode = 3
 
-[node name="DonationGrid" type="GridContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
+[node name="DonationGrid" type="GridContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
 layout_mode = 2
 theme_override_constants/h_separation = 12
 theme_override_constants/v_separation = 10
 columns = 2
 
-[node name="Donate1Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
+[node name="Donate1Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "☕ Buy Coffee ($1)"
+text = "Buy Coffee ($1)"
 
-[node name="Donate5Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
+[node name="Donate5Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "🪵 Buy Some Tees ($5)"
+text = "Buy Some Tees ($5)"
 
-[node name="Donate10Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
+[node name="Donate10Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "⚪ Buy Some Balls ($10)"
+text = "Buy Some Balls ($10)"
 
-[node name="Donate50Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
+[node name="Donate50Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "🏌️ Buy Round of Golf ($50)"
+text = "Buy Round of Golf ($50)"
 
-[node name="Donate100Button" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
+[node name="Donate100Button" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationGrid"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
 theme_override_font_sizes/font_size = 14
-text = "🏆 Buy a Club ($100)"
+text = "Buy a Club ($100)"
 
-[node name="DonationFeedbackPanel" type="PanelContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
+[node name="DonationFeedbackPanel" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_feedback")
 
-[node name="DonationFeedbackLabel" type="Label" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationFeedbackPanel"]
+[node name="DonationFeedbackLabel" type="Label" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/DonationsCard/DonateVBox/DonationFeedbackPanel"]
 unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 1, 0.9, 1)
@@ -485,14 +509,14 @@ theme_override_font_sizes/font_size = 14
 text = "Thank you for your support!"
 autowrap_mode = 3
 
-[node name="FooterSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="FooterSeparator" type="HSeparator" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 
-[node name="FooterHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer"]
+[node name="FooterHBox" type="HBoxContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
 alignment = 1
 
-[node name="CloseFooterButton" type="Button" parent="CenterContainer/ModalPanel/MarginContainer/VBoxContainer/FooterHBox"]
+[node name="CloseFooterButton" type="Button" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/FooterHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(180, 48)
 layout_mode = 2

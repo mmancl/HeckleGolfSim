@@ -9,6 +9,8 @@ extends Control
 const LeaderboardService = preload("res://Utils/Cloud/leaderboard_service.gd")
 const BudgetPausedBanner = preload("res://UI/Account/budget_paused_banner.gd")
 const TouchScrollHelper = preload("res://Utils/touch_scroll_helper.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
 
 @onready var _back_button: Button = $VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/BackButton
 @onready var _refresh_button: Button = $VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/RightHBox/RefreshButton
@@ -63,37 +65,33 @@ func _ready() -> void:
 
 
 func _setup_header_styles() -> void:
+	var title_lbl := get_node_or_null("VBoxContainer/HeaderBar/MarginContainer/HBoxContainer/TitleLabel") as Label
+	if title_lbl != null:
+		ThemeManager.apply_display_font(title_lbl, 30, "bold")
+		title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
 	if _back_button != null:
-		ThemeManager.apply_nav_button_style(_back_button, 6)
+		ThemeManager.apply_nav_button_style(_back_button, 999)
+		_UIIcons.apply_button_icon(_back_button, "arrow_left", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	if _refresh_button != null:
-		ThemeManager.apply_nav_button_style(_refresh_button, 6)
+		ThemeManager.apply_nav_button_style(_refresh_button, 8)
+		_UIIcons.apply_button_icon(_refresh_button, "refresh", 16, ThemeManager.COLOR_ACCENT_EMERALD)
 	if _account_button != null:
-		ThemeManager.apply_primary_button_style(_account_button, 6)
+		ThemeManager.apply_primary_button_style(_account_button, 8)
+		_UIIcons.apply_button_icon(_account_button, "cloud_sync", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 
 	if _offline_banner != null:
 		_offline_banner.visible = false
-		var off_style := StyleBoxFlat.new()
-		off_style.bg_color = Color(0.12, 0.16, 0.22, 0.95)
-		off_style.border_color = Color(0.35, 0.82, 1.0, 0.6)
-		off_style.set_border_width_all(1)
-		off_style.set_corner_radius_all(6)
-		off_style.content_margin_left = 16.0
-		off_style.content_margin_top = 8.0
-		off_style.content_margin_right = 16.0
-		off_style.content_margin_bottom = 8.0
-		_offline_banner.add_theme_stylebox_override("panel", off_style)
+		ThemeManager.apply_broadcast_card_style(_offline_banner, ThemeManager.COLOR_ACCENT_CYAN, false, 8, 10)
 
 	if _pb_strip != null:
-		var pb_style := StyleBoxFlat.new()
-		pb_style.bg_color = Color(0.06, 0.10, 0.16, 0.95)
-		pb_style.border_color = Color(0.24, 0.44, 0.65, 0.5)
-		pb_style.set_border_width_all(1)
-		pb_style.set_corner_radius_all(8)
-		pb_style.content_margin_left = 18.0
-		pb_style.content_margin_top = 10.0
-		pb_style.content_margin_right = 18.0
-		pb_style.content_margin_bottom = 10.0
-		_pb_strip.add_theme_stylebox_override("panel", pb_style)
+		ThemeManager.apply_broadcast_card_style(_pb_strip, ThemeManager.COLOR_ACCENT_EMERALD, false, 10, 12)
+	if _pb_stat_label != null:
+		ThemeManager.apply_mono_font(_pb_stat_label, 18, "bold")
+	if _pb_player_label != null:
+		ThemeManager.apply_ui_font(_pb_player_label, 14, "semibold")
+	if _pb_sync_label != null:
+		ThemeManager.apply_ui_font(_pb_sync_label, 13, "medium")
 
 
 func _setup_table_scroll() -> void:
@@ -223,36 +221,7 @@ func _update_timeframe_styles() -> void:
 	for i in range(_timeframe_buttons.size()):
 		var btn := _timeframe_buttons[i]
 		var is_active := (i == _active_timeframe_index)
-
-		var style := StyleBoxFlat.new()
-		style.set_corner_radius_all(8)
-		style.content_margin_left = 16.0
-		style.content_margin_right = 16.0
-		style.content_margin_top = 6.0
-		style.content_margin_bottom = 6.0
-
-		if is_active:
-			style.bg_color = Color(0.10, 0.50, 0.32, 0.95)
-			style.border_color = Color(0.28, 0.88, 0.52, 1.0)
-			style.set_border_width_all(2)
-			btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-		else:
-			style.bg_color = Color(0.08, 0.12, 0.18, 0.75)
-			style.border_color = Color(0.24, 0.40, 0.55, 0.4)
-			style.set_border_width_all(1)
-			btn.add_theme_color_override("font_color", Color(0.80, 0.85, 0.90, 0.85))
-
-		var hover_style := style.duplicate() as StyleBoxFlat
-		hover_style.border_color = Color(0.28, 0.88, 0.52, 0.85)
-
-		var focus_style := style.duplicate() as StyleBoxFlat
-		focus_style.border_color = Color(0.95, 0.82, 0.25, 1.0)
-		focus_style.set_border_width_all(2)
-
-		btn.add_theme_stylebox_override("normal", style)
-		btn.add_theme_stylebox_override("hover", hover_style)
-		btn.add_theme_stylebox_override("pressed", style)
-		btn.add_theme_stylebox_override("focus", focus_style)
+		ThemeManager.apply_pill_tab_style(btn, is_active, ThemeManager.COLOR_ACCENT_EMERALD)
 
 
 func _update_period_hint_label() -> void:
@@ -318,36 +287,7 @@ func _update_tab_styles() -> void:
 	for i in range(_tab_buttons.size()):
 		var btn := _tab_buttons[i]
 		var is_active := (i == _active_tab_index)
-
-		var style := StyleBoxFlat.new()
-		style.set_corner_radius_all(20)
-		style.content_margin_left = 18.0
-		style.content_margin_right = 18.0
-		style.content_margin_top = 8.0
-		style.content_margin_bottom = 8.0
-
-		if is_active:
-			style.bg_color = Color(0.12, 0.45, 0.70, 0.95)
-			style.border_color = Color(0.40, 0.85, 1.0, 1.0)
-			style.set_border_width_all(2)
-			btn.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-		else:
-			style.bg_color = Color(0.08, 0.12, 0.18, 0.75)
-			style.border_color = Color(0.24, 0.40, 0.55, 0.4)
-			style.set_border_width_all(1)
-			btn.add_theme_color_override("font_color", Color(0.80, 0.85, 0.90, 0.85))
-
-		var hover_style := style.duplicate() as StyleBoxFlat
-		hover_style.border_color = Color(0.40, 0.85, 1.0, 0.85)
-
-		var focus_style := style.duplicate() as StyleBoxFlat
-		focus_style.border_color = Color(0.95, 0.82, 0.25, 1.0)
-		focus_style.set_border_width_all(2)
-
-		btn.add_theme_stylebox_override("normal", style)
-		btn.add_theme_stylebox_override("hover", hover_style)
-		btn.add_theme_stylebox_override("pressed", style)
-		btn.add_theme_stylebox_override("focus", focus_style)
+		ThemeManager.apply_pill_tab_style(btn, is_active, ThemeManager.COLOR_ACCENT_CYAN)
 
 
 func _load_current_category(force_refresh: bool = false) -> void:
@@ -440,7 +380,59 @@ func _render_leaderboard_rows(entries: Array, _from_cache: bool) -> void:
 	if auth != null and auth.has_method("get_uid"):
 		current_uid = auth.get_uid()
 
-	for rank_idx in range(entries.size()):
+	# Championship Top-3 Podium Hero Strip
+	var podium_count := mini(3, entries.size())
+	if podium_count > 0:
+		var podium_pad := MarginContainer.new()
+		podium_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		podium_pad.add_theme_constant_override("margin_left", 8)
+		podium_pad.add_theme_constant_override("margin_right", 8)
+		podium_pad.add_theme_constant_override("margin_top", 6)
+		podium_pad.add_theme_constant_override("margin_bottom", 4)
+		_rows_container.add_child(podium_pad)
+
+		var podium_hbox := HBoxContainer.new()
+		podium_hbox.name = "PodiumHeroStrip"
+		podium_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		podium_hbox.add_theme_constant_override("separation", 14)
+		podium_pad.add_child(podium_hbox)
+
+		for rank_idx in range(podium_count):
+			var entry: Dictionary = entries[rank_idx]
+			var rank_num := rank_idx + 1
+			var entry_uid: String = entry.get("uid", "")
+			var is_you := (not current_uid.is_empty() and entry_uid == current_uid)
+			var podium_btn := _create_podium_card(rank_num, entry, cat_def, is_you)
+			podium_hbox.add_child(podium_btn)
+			_row_buttons.append(podium_btn)
+
+	# Remaining Ranks Zebra Table (#4+)
+	if entries.size() > 3:
+		var table_hdr := PanelContainer.new()
+		ThemeManager.apply_table_header_style(table_hdr)
+		var th_hbox := HBoxContainer.new()
+		th_hbox.add_theme_constant_override("separation", 14)
+		table_hdr.add_child(th_hbox)
+		var h_rank := Label.new()
+		h_rank.text = "RANK"
+		h_rank.custom_minimum_size = Vector2(72, 0)
+		ThemeManager.apply_ui_font(h_rank, 11, "bold")
+		h_rank.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		th_hbox.add_child(h_rank)
+		var h_name := Label.new()
+		h_name.text = "GOLFER"
+		h_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_ui_font(h_name, 11, "bold")
+		h_name.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		th_hbox.add_child(h_name)
+		var h_val := Label.new()
+		h_val.text = str(cat_def.get("title", "SCORE")).to_upper()
+		ThemeManager.apply_ui_font(h_val, 11, "bold")
+		h_val.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		th_hbox.add_child(h_val)
+		_rows_container.add_child(table_hdr)
+
+	for rank_idx in range(3, entries.size()):
 		var entry: Dictionary = entries[rank_idx]
 		var rank_num := rank_idx + 1
 		var entry_uid: String = entry.get("uid", "")
@@ -451,14 +443,116 @@ func _render_leaderboard_rows(entries: Array, _from_cache: bool) -> void:
 		_row_buttons.append(row_btn)
 
 
+func _create_podium_card(rank: int, entry: Dictionary, cat_def: Dictionary, is_you: bool) -> Button:
+	var btn := Button.new()
+	btn.name = "Row_%d" % rank
+	btn.custom_minimum_size = Vector2(0, 142 if rank == 1 else 130)
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.size_flags_vertical = Control.SIZE_SHRINK_END
+	btn.focus_mode = Control.FOCUS_ALL
+
+	var rim_color := ThemeManager.COLOR_ACCENT_GOLD_BRIGHT
+	var icon_id := "crown"
+	if rank == 2:
+		rim_color = Color("#94A3B8")
+		icon_id = "medal_star"
+	elif rank == 3:
+		rim_color = Color("#CD7F32")
+		icon_id = "medal_star"
+
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.06, 0.14, 0.18, 0.96) if is_you else Color(0.065, 0.105, 0.165, 0.94)
+	style.border_color = ThemeManager.COLOR_ACCENT_EMERALD if is_you else rim_color
+	style.set_border_width_all(2)
+	style.border_width_top = 4
+	style.set_corner_radius_all(12)
+	style.content_margin_left = 18.0
+	style.content_margin_right = 18.0
+	style.content_margin_top = 14.0
+	style.content_margin_bottom = 14.0
+	style.shadow_color = Color(0, 0, 0, 0.45)
+	style.shadow_size = 10
+
+	var hover_style := style.duplicate() as StyleBoxFlat
+	hover_style.bg_color = style.bg_color.lightened(0.08)
+
+	var focus_style := style.duplicate() as StyleBoxFlat
+	focus_style.border_color = ThemeManager.COLOR_BORDER_FOCUS
+	focus_style.set_border_width_all(2)
+
+	btn.add_theme_stylebox_override("normal", style)
+	btn.add_theme_stylebox_override("hover", hover_style)
+	btn.add_theme_stylebox_override("pressed", style)
+	btn.add_theme_stylebox_override("focus", focus_style)
+
+	var vbox := VBoxContainer.new()
+	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	vbox.offset_left = 18
+	vbox.offset_right = -18
+	vbox.offset_top = 14
+	vbox.offset_bottom = -14
+	vbox.add_theme_constant_override("separation", 8)
+	btn.add_child(vbox)
+
+	# Top row: Rank + Crown/Medal SVG + Badges
+	var top_hbox := HBoxContainer.new()
+	top_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_hbox.add_theme_constant_override("separation", 8)
+	vbox.add_child(top_hbox)
+
+	top_hbox.add_child(_UIIcons.create_icon_rect(icon_id, 22 if rank == 1 else 18, rim_color))
+
+	var rank_lbl := Label.new()
+	rank_lbl.text = "#%d" % rank
+	ThemeManager.apply_display_font(rank_lbl, 22 if rank == 1 else 19, "extrabold")
+	rank_lbl.add_theme_color_override("font_color", rim_color)
+	rank_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_hbox.add_child(rank_lbl)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sp.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_hbox.add_child(sp)
+
+	if is_you:
+		top_hbox.add_child(_create_badge("YOU", Color(0.06, 0.35, 0.24, 0.94), ThemeManager.COLOR_ACCENT_EMERALD))
+
+	var skill_level: String = entry.get("skill_level", "")
+	if not skill_level.is_empty():
+		var skill_title := _format_skill_badge(skill_level)
+		if not skill_title.is_empty():
+			top_hbox.add_child(_create_badge(skill_title, Color(0.09, 0.13, 0.19, 0.9), ThemeManager.COLOR_BORDER_STRONG))
+
+	# Middle row: Golfer name
+	var name_lbl := Label.new()
+	name_lbl.text = str(entry.get("display_name", "Golfer"))
+	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_display_font(name_lbl, 24 if rank == 1 else 21, "bold")
+	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(name_lbl)
+
+	# Bottom row: Huge Telemetry Value
+	var val_lbl := Label.new()
+	val_lbl.text = LeaderboardService.format_metric_value(cat_def, entry)
+	ThemeManager.apply_mono_font(val_lbl, 28 if rank == 1 else 24, "bold")
+	val_lbl.add_theme_color_override("font_color", rim_color if not is_you else ThemeManager.COLOR_TEXT_SUCCESS)
+	val_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(val_lbl)
+
+	_UIMotion.bind_card_hover(btn, 1.018)
+	return btn
+
+
 func _create_row_button(rank: int, entry: Dictionary, cat_def: Dictionary, is_you: bool) -> Button:
 	var btn := Button.new()
 	btn.name = "Row_%d" % rank
-	btn.custom_minimum_size = Vector2(0, 56)
+	btn.custom_minimum_size = Vector2(0, 54)
 	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	btn.focus_mode = Control.FOCUS_ALL
 
-	# Styling
+	# Crisp Zebra-striped Broadcast Styling
 	var style := StyleBoxFlat.new()
 	style.set_corner_radius_all(8)
 	style.content_margin_left = 16.0
@@ -467,19 +561,21 @@ func _create_row_button(rank: int, entry: Dictionary, cat_def: Dictionary, is_yo
 	style.content_margin_bottom = 8.0
 
 	if is_you:
-		style.bg_color = Color(0.12, 0.28, 0.40, 0.95)
-		style.border_color = Color(0.35, 0.85, 1.0, 0.95)
+		style.bg_color = Color(0.06, 0.22, 0.18, 0.92)
+		style.border_color = ThemeManager.COLOR_ACCENT_EMERALD
 		style.set_border_width_all(2)
+		style.border_width_left = 4
 	else:
-		style.bg_color = Color(0.06, 0.09, 0.14, 0.85) if (rank % 2 == 1) else Color(0.08, 0.12, 0.18, 0.85)
-		style.border_color = Color(0.20, 0.32, 0.45, 0.3)
+		style.bg_color = Color(0.055, 0.086, 0.133, 0.88) if (rank % 2 == 1) else Color(0.075, 0.115, 0.175, 0.88)
+		style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 		style.set_border_width_all(1)
 
 	var hover_style := style.duplicate() as StyleBoxFlat
-	hover_style.border_color = Color(0.40, 0.82, 1.0, 0.85)
+	hover_style.bg_color = Color(0.10, 0.16, 0.24, 0.96)
+	hover_style.border_color = ThemeManager.COLOR_ACCENT_CYAN
 
 	var focus_style := style.duplicate() as StyleBoxFlat
-	focus_style.border_color = Color(0.95, 0.82, 0.25, 1.0)
+	focus_style.border_color = ThemeManager.COLOR_BORDER_FOCUS
 	focus_style.set_border_width_all(2)
 
 	btn.add_theme_stylebox_override("normal", style)
@@ -491,25 +587,19 @@ func _create_row_button(rank: int, entry: Dictionary, cat_def: Dictionary, is_yo
 	var hbox := HBoxContainer.new()
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	hbox.offset_left = 16
+	hbox.offset_right = -16
+	hbox.offset_top = 8
+	hbox.offset_bottom = -8
 	hbox.add_theme_constant_override("separation", 14)
 	btn.add_child(hbox)
 
 	# 1. Rank Label
 	var rank_lbl := Label.new()
-	rank_lbl.custom_minimum_size = Vector2(70, 0)
-	var rank_text := "#%d" % rank
-	if rank == 1:
-		rank_text = "#1 🥇"
-	elif rank == 2:
-		rank_text = "#2 🥈"
-	elif rank == 3:
-		rank_text = "#3 🥉"
-	rank_lbl.text = rank_text
-	rank_lbl.add_theme_font_size_override("font_size", 16)
-	if rank <= 3:
-		rank_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35, 1.0))
-	else:
-		rank_lbl.add_theme_color_override("font_color", Color(0.75, 0.80, 0.88, 1.0))
+	rank_lbl.custom_minimum_size = Vector2(72, 0)
+	rank_lbl.text = "#%d" % rank
+	ThemeManager.apply_mono_font(rank_lbl, 16, "bold")
+	rank_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	hbox.add_child(rank_lbl)
 
 	# 2. Player Display Name + Badges
@@ -521,33 +611,28 @@ func _create_row_button(rank: int, entry: Dictionary, cat_def: Dictionary, is_yo
 
 	var name_lbl := Label.new()
 	name_lbl.text = str(entry.get("display_name", "Golfer"))
-	name_lbl.add_theme_font_size_override("font_size", 16)
-	name_lbl.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
+	ThemeManager.apply_ui_font(name_lbl, 16, "semibold")
+	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	player_box.add_child(name_lbl)
 
 	if is_you:
-		var you_badge := _create_badge("YOU", Color(0.15, 0.45, 0.75, 0.95), Color(0.40, 0.85, 1.0, 1.0))
+		var you_badge := _create_badge("YOU", Color(0.06, 0.35, 0.24, 0.94), ThemeManager.COLOR_ACCENT_EMERALD)
 		player_box.add_child(you_badge)
 
 	var skill_level: String = entry.get("skill_level", "")
 	if not skill_level.is_empty():
 		var skill_title := _format_skill_badge(skill_level)
 		if not skill_title.is_empty():
-			var skill_badge := _create_badge(skill_title, Color(0.12, 0.16, 0.22, 0.8), Color(0.35, 0.50, 0.65, 0.8))
+			var skill_badge := _create_badge(skill_title, Color(0.09, 0.13, 0.19, 0.88), ThemeManager.COLOR_BORDER_STRONG)
 			player_box.add_child(skill_badge)
 
-	# 3. Stat Value
-	var stat_val_box := VBoxContainer.new()
-	stat_val_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	stat_val_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	hbox.add_child(stat_val_box)
-
+	# 3. Stat Value (Mono right-aligned)
 	var val_lbl := Label.new()
 	val_lbl.text = LeaderboardService.format_metric_value(cat_def, entry)
-	val_lbl.add_theme_font_size_override("font_size", 17)
-	val_lbl.add_theme_color_override("font_color", Color(0.40, 0.88, 1.0, 1.0) if is_you else Color(0.95, 0.95, 0.95, 1.0))
+	ThemeManager.apply_mono_font(val_lbl, 17, "bold")
+	val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS if is_you else ThemeManager.COLOR_TEXT_PRIMARY)
 	val_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	stat_val_box.add_child(val_lbl)
+	hbox.add_child(val_lbl)
 
 	return btn
 
@@ -559,7 +644,7 @@ func _create_badge(txt: String, bg_col: Color, border_col: Color) -> PanelContai
 	style.bg_color = bg_col
 	style.border_color = border_col
 	style.set_border_width_all(1)
-	style.set_corner_radius_all(4)
+	style.set_corner_radius_all(999)
 	style.content_margin_left = 8.0
 	style.content_margin_right = 8.0
 	style.content_margin_top = 2.0
@@ -568,7 +653,7 @@ func _create_badge(txt: String, bg_col: Color, border_col: Color) -> PanelContai
 
 	var lbl := Label.new()
 	lbl.text = txt
-	lbl.add_theme_font_size_override("font_size", 11)
+	ThemeManager.apply_ui_font(lbl, 11, "bold")
 	lbl.add_theme_color_override("font_color", border_col)
 	badge.add_child(lbl)
 	return badge
@@ -615,11 +700,11 @@ func _update_personal_best_strip() -> void:
 		var auth := _get_cloud_auth()
 		var signed_in: bool = (auth != null and auth.has_method("is_signed_in") and auth.is_signed_in())
 		if signed_in:
-			_pb_sync_label.text = "✓ Synced to Leaderboard"
-			_pb_sync_label.add_theme_color_override("font_color", Color(0.35, 0.85, 0.45, 1.0))
+			_pb_sync_label.text = "Synced to Leaderboard"
+			_pb_sync_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 		else:
 			_pb_sync_label.text = "Sign in on the Players page or tap Account above to post your stats to global leaderboards"
-			_pb_sync_label.add_theme_color_override("font_color", Color(0.85, 0.75, 0.40, 0.9))
+			_pb_sync_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 
 
 func _get_local_primary_player() -> Dictionary:

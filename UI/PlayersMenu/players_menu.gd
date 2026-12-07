@@ -9,6 +9,11 @@ const AccountModalScene = preload("res://UI/Account/account_modal.tscn")
 const LinkServiceClass = preload("res://Utils/Cloud/link_service.gd")
 const LinkGuestModalClass = preload("res://UI/PlayersMenu/link_guest_modal.gd")
 const ApprovalsModalClass = preload("res://UI/PlayersMenu/approvals_modal.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
+const _UIShellHeader = preload("res://UI/Components/ui_shell_header.gd")
+const _UIToast = preload("res://UI/Components/ui_toast.gd")
 
 const CLUB_CATEGORIES = [
 	{
@@ -67,14 +72,10 @@ const STANDARD_14_BAG: Array[String] = [
 @onready var new_player_input = LineEdit.new()
 @onready var new_player_email_input = LineEdit.new()
 
-@onready var delete_confirm_dialog = ConfirmationDialog.new()
-@onready var clear_confirm_dialog = ConfirmationDialog.new()
-@onready var clear_club_confirm_dialog = ConfirmationDialog.new()
-@onready var alert_dialog = AcceptDialog.new()
-
 @onready var avatar_picker_dialog = ConfirmationDialog.new()
 @onready var edit_profile_dialog = ConfirmationDialog.new()
 @onready var create_profile_dialog = ConfirmationDialog.new()
+var _modal_scrim: ColorRect = null
 
 var selected_player_name: String = ""
 var pending_club_to_clear: String = ""
@@ -94,6 +95,7 @@ var avatar_picker_buttons: Array = []
 var new_player_ball_opt: OptionButton = OptionButton.new()
 var new_player_ball_type_opt: OptionButton = OptionButton.new()
 var new_player_ball_preview_container: Control = null
+var create_profile_scroll: ScrollContainer = null
 var create_profile_content: VBoxContainer = VBoxContainer.new()
 var create_profile_avatar_preview_container: Control = null
 var create_profile_ball_preview_container: Control = null
@@ -109,6 +111,7 @@ var edit_profile_skill_opt: OptionButton = null
 var edit_profile_handedness_opt: OptionButton = null
 var edit_profile_ball_opt: OptionButton = null
 var edit_profile_ball_type_opt: OptionButton = null
+var edit_profile_scroll: ScrollContainer = null
 var edit_profile_content: VBoxContainer = VBoxContainer.new()
 var edit_profile_avatar_preview_container: Control = null
 var edit_profile_ball_preview_container: Control = null
@@ -121,7 +124,6 @@ var cloud_account_btn: Button = null
 var cloud_approvals_btn: Button = null
 var cloud_sync_now_btn: Button = null
 var cloud_sign_in_btn: Button = null
-var primary_confirm_dialog: ConfirmationDialog = ConfirmationDialog.new()
 var register_btn: Button = null
 
 func _ball_graphic_id_to_name(graphic_id: String) -> String:
@@ -287,130 +289,251 @@ func _skill_key_to_display(skill_key: String) -> String:
 		"high_handicap", "beginner": return "High Handicap (20+ HCP)"
 		_: return "Mid Handicap (10–19 HCP)"
 
+func _show_alert_modal(title_text: String, message_text: String, is_warning: bool = true) -> void:
+	var modal := _UIModalFrame.new()
+	var accent := ThemeManager.COLOR_ACCENT_GOLD if is_warning else ThemeManager.COLOR_ACCENT_CYAN
+	modal.configure(title_text, "warning" if is_warning else "info", 480.0, accent)
+	var lbl := Label.new()
+	lbl.text = message_text
+	lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ThemeManager.apply_ui_font(lbl, 15, "regular")
+	lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	modal.body_container.add_child(lbl)
+	var ok_btn := modal.add_footer_button("OK", "primary", func(): modal.close(), 120.0)
+	add_child(modal)
+	modal.open(ok_btn)
+
+
+func _update_modal_scrim() -> void:
+	if _modal_scrim == null or not is_instance_valid(_modal_scrim):
+		return
+	var any_vis := false
+	for dlg in [avatar_picker_dialog, edit_profile_dialog, create_profile_dialog]:
+		if dlg != null and is_instance_valid(dlg) and dlg.visible:
+			any_vis = true
+			break
+	_modal_scrim.visible = any_vis
+
+
+func _style_profile_window_dialog(dialog: ConfirmationDialog) -> void:
+	if dialog == null:
+		return
+	dialog.borderless = true
+	dialog.transparent = true
+	dialog.transparent_bg = true
+	ThemeManager.apply_dialog_style(dialog, Vector2(150, 48), 16)
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.055, 0.086, 0.133, 0.98)
+	panel_sb.border_color = Color(0.58, 0.64, 0.72, 0.32)
+	panel_sb.set_border_width_all(1)
+	panel_sb.border_width_top = 4
+	panel_sb.set_corner_radius_all(14)
+	panel_sb.content_margin_left = 20
+	panel_sb.content_margin_right = 20
+	panel_sb.content_margin_top = 18
+	panel_sb.content_margin_bottom = 18
+	panel_sb.shadow_color = Color(0, 0, 0, 0.7)
+	panel_sb.shadow_size = 24
+	dialog.add_theme_stylebox_override("panel", panel_sb)
+	dialog.visibility_changed.connect(_update_modal_scrim)
+
+
+func _style_tab_container(tabs: TabContainer) -> void:
+	if tabs == null:
+		return
+	ThemeManager.apply_ui_font(tabs, 15, "semibold")
+	tabs.add_theme_color_override("font_selected_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	tabs.add_theme_color_override("font_unselected_color", ThemeManager.COLOR_TEXT_MUTED)
+	tabs.add_theme_color_override("font_hovered_color", ThemeManager.COLOR_TEXT_PRIMARY)
+
+	var panel_sb := StyleBoxFlat.new()
+	panel_sb.bg_color = Color(0.039, 0.063, 0.098, 0.85)
+	panel_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	panel_sb.set_border_width_all(1)
+	panel_sb.set_corner_radius_all(10)
+	panel_sb.content_margin_left = 14
+	panel_sb.content_margin_right = 14
+	panel_sb.content_margin_top = 14
+	panel_sb.content_margin_bottom = 14
+	tabs.add_theme_stylebox_override("panel", panel_sb)
+
+	var tabbar_bg := StyleBoxFlat.new()
+	tabbar_bg.bg_color = Color(0.03, 0.05, 0.08, 0.9)
+	tabbar_bg.set_corner_radius_all(8)
+	tabs.add_theme_stylebox_override("tabbar_background", tabbar_bg)
+
+	var tab_sel := StyleBoxFlat.new()
+	tab_sel.bg_color = Color(0.09, 0.16, 0.24, 0.98)
+	tab_sel.border_color = ThemeManager.COLOR_ACCENT_EMERALD
+	tab_sel.border_width_bottom = 3
+	tab_sel.border_width_left = 1
+	tab_sel.border_width_right = 1
+	tab_sel.border_width_top = 1
+	tab_sel.corner_radius_top_left = 8
+	tab_sel.corner_radius_top_right = 8
+	tab_sel.content_margin_left = 14
+	tab_sel.content_margin_right = 14
+	tab_sel.content_margin_top = 8
+	tab_sel.content_margin_bottom = 8
+	tabs.add_theme_stylebox_override("tab_selected", tab_sel)
+
+	var tab_unsel := StyleBoxFlat.new()
+	tab_unsel.bg_color = Color(0.05, 0.08, 0.13, 0.72)
+	tab_unsel.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	tab_unsel.set_border_width_all(1)
+	tab_unsel.corner_radius_top_left = 8
+	tab_unsel.corner_radius_top_right = 8
+	tab_unsel.content_margin_left = 14
+	tab_unsel.content_margin_right = 14
+	tab_unsel.content_margin_top = 8
+	tab_unsel.content_margin_bottom = 8
+	tabs.add_theme_stylebox_override("tab_unselected", tab_unsel)
+
+	var tab_hov := tab_unsel.duplicate()
+	tab_hov.bg_color = Color(0.08, 0.13, 0.20, 0.92)
+	tab_hov.border_color = ThemeManager.COLOR_BORDER_STRONG
+	tabs.add_theme_stylebox_override("tab_hovered", tab_hov)
+
+	var tab_foc := tab_sel.duplicate()
+	tab_foc.border_color = ThemeManager.COLOR_BORDER_FOCUS
+	tab_foc.set_border_width_all(2)
+	tabs.add_theme_stylebox_override("tab_focus", tab_foc)
+
+
 func _ready() -> void:
 	name = "PlayersMenu"
-	
-	# Background Cabo Texture
-	var bg_texture = TextureRect.new()
-	bg_texture.name = "Background"
-	bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
-	bg_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg_texture.stretch_mode = TextureRect.STRETCH_SCALE
-	bg_texture.anchor_left = 0.0
-	bg_texture.anchor_right = 1.0
-	bg_texture.anchor_top = 0.0
-	bg_texture.anchor_bottom = 1.0
-	bg_texture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bg_texture.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	add_child(bg_texture)
-	
-	# Semi-transparent dark green overlay
-	var glass_panel = ColorRect.new()
-	glass_panel.color = Color(0.05, 0.08, 0.05, 0.82)
-	glass_panel.anchor_left = 0.0
-	glass_panel.anchor_right = 1.0
-	glass_panel.anchor_top = 0.0
-	glass_panel.anchor_bottom = 1.0
-	add_child(glass_panel)
-	
-	# Main layout margin
-	var main_margin = MarginContainer.new()
-	main_margin.add_theme_constant_override("margin_left", 60)
-	main_margin.add_theme_constant_override("margin_right", 60)
-	main_margin.add_theme_constant_override("margin_top", 40)
-	main_margin.add_theme_constant_override("margin_bottom", 40)
-	main_margin.anchor_left = 0.0
-	main_margin.anchor_right = 1.0
-	main_margin.anchor_top = 0.0
-	main_margin.anchor_bottom = 1.0
-	add_child(main_margin)
-	
-	var main_vbox = VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 24)
-	main_margin.add_child(main_vbox)
-	
-	# Header with Title, Cloud Account Bar & Back Button
-	var header_hbox = HBoxContainer.new()
-	header_hbox.add_theme_constant_override("separation", 16)
-	main_vbox.add_child(header_hbox)
-	
-	var title_lbl = Label.new()
-	title_lbl.text = "Player Profiles"
-	title_lbl.add_theme_font_size_override("font_size", 42)
-	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
-	header_hbox.add_child(title_lbl)
-	
-	var spacer = Control.new()
-	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	header_hbox.add_child(spacer)
+	ThemeManager.apply_global_ui_theme(self)
 
-	# Top Cloud Account Bar integrated between Player Profiles header and Main Menu button
-	_setup_cloud_account_bar(header_hbox)
-	
-	back_btn = Button.new()
-	back_btn.name = "BackBtn"
-	back_btn.text = "Main Menu"
-	back_btn.icon = load("res://UI/MainMenu/images/menu.svg")
-	back_btn.expand_icon = true
-	back_btn.custom_minimum_size = Vector2(160, 48)
-	back_btn.add_theme_font_size_override("font_size", 18)
-	ThemeManager.apply_nav_button_style(back_btn)
-	back_btn.pressed.connect(func():
+	# Deep Obsidian base
+	var base_bg := ColorRect.new()
+	base_bg.name = "ObsidianBase"
+	base_bg.color = ThemeManager.COLOR_BG_OBSIDIAN
+	base_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(base_bg)
+
+	# Full-color Golfers/Players Atmosphere Photo
+	var bg_texture := TextureRect.new()
+	bg_texture.name = "Background"
+	var players_bg_path := "res://assets/images/menu/players_color.png"
+	if ResourceLoader.exists(players_bg_path):
+		bg_texture.texture = load(players_bg_path)
+	else:
+		bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
+	bg_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bg_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg_texture.modulate = Color(1.0, 1.0, 1.0, 0.42)
+	bg_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(bg_texture)
+
+	# Directional Obsidian-Slate Scrim (UH6)
+	var scrim_tex := TextureRect.new()
+	scrim_tex.name = "DirectionalScrim"
+	scrim_tex.texture = ThemeManager.create_vertical_scrim_texture(0.60, 0.76, 0.94)
+	scrim_tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim_tex.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim_tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim_tex.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scrim_tex)
+
+	# Main layout margin
+	var main_margin := MarginContainer.new()
+	main_margin.add_theme_constant_override("margin_left", 36)
+	main_margin.add_theme_constant_override("margin_right", 36)
+	main_margin.add_theme_constant_override("margin_top", 24)
+	main_margin.add_theme_constant_override("margin_bottom", 24)
+	main_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(main_margin)
+
+	var main_vbox := VBoxContainer.new()
+	main_vbox.add_theme_constant_override("separation", 18)
+	main_margin.add_child(main_vbox)
+
+	# Broadcast Shell Header with Back CTA + Cloud Account Toolbar
+	var shell_header := _UIShellHeader.new()
+	shell_header.configure("PLAYER LOCKER ROOM", "GOLFER PROFILES, BAG SETUP & TELEMETRY", "Main Menu", true)
+	shell_header.back_pressed.connect(func():
 		if has_node("/root/SceneManager"):
 			get_node("/root/SceneManager").call("change_scene", "res://UI/MainMenu/main_menu.tscn")
 		elif get_tree() != null:
 			get_tree().change_scene_to_file("res://UI/MainMenu/main_menu.tscn")
 	)
-	header_hbox.add_child(back_btn)
-	
-	# Horizontal Split for Left (List) and Right (Stats)
-	var content_hbox = HBoxContainer.new()
-	content_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	content_hbox.add_theme_constant_override("separation", 30)
-	main_vbox.add_child(content_hbox)
-	
-	# --- LEFT COLUMN: Players List & Registration ---
-	var left_vbox = VBoxContainer.new()
-	left_vbox.custom_minimum_size = Vector2(360, 0)
-	left_vbox.add_theme_constant_override("separation", 16)
-	content_hbox.add_child(left_vbox)
-	
-	var list_title = Label.new()
-	list_title.text = "Players Registry"
-	list_title.add_theme_font_size_override("font_size", 24)
-	list_title.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
-	left_vbox.add_child(list_title)
-	
-	# ScrollContainer for player list
-	var scroll = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(scroll, 28)
-	left_vbox.add_child(scroll)
-	
-	players_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	players_list_vbox.add_theme_constant_override("separation", 10)
-	scroll.add_child(players_list_vbox)
-	
-	# Create Profile Button at the bottom of the left column
-	var reg_section = VBoxContainer.new()
-	reg_section.add_theme_constant_override("separation", 8)
-	left_vbox.add_child(reg_section)
+	back_btn = shell_header.back_button
+	back_btn.name = "BackBtn"
+	main_vbox.add_child(shell_header)
 
+	# Top Cloud Account Bar integrated inside ShellHeader actions_box
+	_setup_cloud_account_bar(shell_header.actions_box)
+
+	# Horizontal Split for Left (~34% Roster) and Right (~66% Locker Inspector)
+	var content_hbox := HBoxContainer.new()
+	content_hbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	content_hbox.add_theme_constant_override("separation", 22)
+	main_vbox.add_child(content_hbox)
+
+	# --- LEFT COLUMN: Players Roster ---
+	var left_card := PanelContainer.new()
+	left_card.name = "RosterCard"
+	left_card.custom_minimum_size = Vector2(390, 0)
+	left_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_card.size_flags_stretch_ratio = 0.34
+	ThemeManager.apply_broadcast_card_style(left_card, ThemeManager.COLOR_ACCENT_EMERALD, false, 14, 18)
+	content_hbox.add_child(left_card)
+
+	var left_vbox := VBoxContainer.new()
+	left_vbox.add_theme_constant_override("separation", 14)
+	left_card.add_child(left_vbox)
+
+	var roster_hdr_row := HBoxContainer.new()
+	roster_hdr_row.add_theme_constant_override("separation", 10)
+	left_vbox.add_child(roster_hdr_row)
+
+	roster_hdr_row.add_child(_UIIcons.create_icon_rect("users_group", 20, ThemeManager.COLOR_ACCENT_EMERALD))
+	var list_title := Label.new()
+	list_title.text = "GOLFERS ROSTER"
+	list_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_display_font(list_title, 22, "bold")
+	list_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	roster_hdr_row.add_child(list_title)
+
+	# Fixed Top "+ NEW GOLFER" primary button
 	open_create_profile_btn = Button.new()
 	open_create_profile_btn.name = "OpenCreateProfileBtn"
-	open_create_profile_btn.text = "➕ Create New Profile"
+	open_create_profile_btn.text = "NEW GOLFER"
 	open_create_profile_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	open_create_profile_btn.custom_minimum_size = Vector2(0, 50)
-	open_create_profile_btn.add_theme_font_size_override("font_size", 18)
-	ThemeManager.apply_primary_button_style(open_create_profile_btn, 6)
+	open_create_profile_btn.custom_minimum_size = Vector2(0, 48)
+	open_create_profile_btn.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_primary_button_style(open_create_profile_btn, 10)
+	ThemeManager.apply_display_font(open_create_profile_btn, 18, "bold")
+	_UIIcons.apply_button_icon(open_create_profile_btn, "plus", 18, ThemeManager.COLOR_TEXT_PRIMARY)
 	open_create_profile_btn.pressed.connect(_open_create_profile_dialog)
-	reg_section.add_child(open_create_profile_btn)
+	left_vbox.add_child(open_create_profile_btn)
+
+	# ScrollContainer for player list
+	var scroll := ScrollContainer.new()
+	scroll.name = "RosterScroll"
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll, 14)
+	TouchScrollHelper.attach_to(scroll)
+	left_vbox.add_child(scroll)
+
+	var roster_pad := MarginContainer.new()
+	roster_pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	roster_pad.add_theme_constant_override("margin_left", 2)
+	roster_pad.add_theme_constant_override("margin_right", 18)
+	roster_pad.add_theme_constant_override("margin_top", 2)
+	roster_pad.add_theme_constant_override("margin_bottom", 2)
+	scroll.add_child(roster_pad)
+
+	players_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	players_list_vbox.add_theme_constant_override("separation", 10)
+	roster_pad.add_child(players_list_vbox)
 
 	new_player_input.name = "NewPlayerInput"
 	new_player_input.placeholder_text = "New Player Name"
 	new_player_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_input.custom_minimum_size = Vector2(0, 50)
-	new_player_input.add_theme_font_size_override("font_size", 18)
+	new_player_input.custom_minimum_size = Vector2(0, 48)
 	ThemeManager.apply_input_style(new_player_input)
 	new_player_input.text_submitted.connect(func(_t): new_player_email_input.grab_focus())
 	new_player_input.gui_input.connect(func(ev: InputEvent):
@@ -425,8 +548,7 @@ func _ready() -> void:
 	new_player_email_input.name = "NewPlayerEmailInput"
 	new_player_email_input.placeholder_text = "Optional Email Address"
 	new_player_email_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_email_input.custom_minimum_size = Vector2(0, 50)
-	new_player_email_input.add_theme_font_size_override("font_size", 18)
+	new_player_email_input.custom_minimum_size = Vector2(0, 48)
 	ThemeManager.apply_input_style(new_player_email_input)
 	new_player_email_input.text_submitted.connect(func(_t): new_player_tee_opt.grab_focus())
 	new_player_email_input.gui_input.connect(func(ev: InputEvent):
@@ -447,8 +569,8 @@ func _ready() -> void:
 	new_player_tee_opt.add_item("Preferred Tee: Black", 4)
 	new_player_tee_opt.add_item("Preferred Tee: Gold", 5)
 	new_player_tee_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_tee_opt.custom_minimum_size = Vector2(0, 50)
-	ThemeManager.apply_option_button_style(new_player_tee_opt, 17, Vector2(0, 50))
+	new_player_tee_opt.custom_minimum_size = Vector2(0, 48)
+	ThemeManager.apply_option_button_style(new_player_tee_opt, 16, Vector2(0, 48))
 
 	new_player_skill_opt.name = "NewPlayerSkillOpt"
 	new_player_skill_opt.clear()
@@ -458,8 +580,8 @@ func _ready() -> void:
 	new_player_skill_opt.add_item("Skill: Tour Professional (+ HCP)", 3)
 	new_player_skill_opt.selected = 0
 	new_player_skill_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_skill_opt.custom_minimum_size = Vector2(0, 50)
-	ThemeManager.apply_option_button_style(new_player_skill_opt, 17, Vector2(0, 50))
+	new_player_skill_opt.custom_minimum_size = Vector2(0, 48)
+	ThemeManager.apply_option_button_style(new_player_skill_opt, 16, Vector2(0, 48))
 
 	new_player_handedness_opt.name = "NewPlayerHandednessOpt"
 	new_player_handedness_opt.clear()
@@ -467,8 +589,8 @@ func _ready() -> void:
 	new_player_handedness_opt.add_item("Dexterity: Left-Handed", 1)
 	new_player_handedness_opt.selected = 0
 	new_player_handedness_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_handedness_opt.custom_minimum_size = Vector2(0, 50)
-	ThemeManager.apply_option_button_style(new_player_handedness_opt, 17, Vector2(0, 50))
+	new_player_handedness_opt.custom_minimum_size = Vector2(0, 48)
+	ThemeManager.apply_option_button_style(new_player_handedness_opt, 16, Vector2(0, 48))
 
 	new_player_ball_preview_container = HBoxContainer.new()
 
@@ -478,8 +600,8 @@ func _ready() -> void:
 		new_player_ball_opt.add_item("Ball: " + bg["name"], new_player_ball_opt.item_count)
 	new_player_ball_opt.selected = 0
 	new_player_ball_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_ball_opt.custom_minimum_size = Vector2(0, 50)
-	ThemeManager.apply_option_button_style(new_player_ball_opt, 17, Vector2(0, 50))
+	new_player_ball_opt.custom_minimum_size = Vector2(0, 48)
+	ThemeManager.apply_option_button_style(new_player_ball_opt, 16, Vector2(0, 48))
 	new_player_ball_opt.item_selected.connect(func(_idx: int): _update_new_player_ball_preview())
 
 	new_player_ball_type_opt.name = "NewPlayerBallTypeOpt"
@@ -488,14 +610,13 @@ func _ready() -> void:
 		new_player_ball_type_opt.add_item("Ball Type: " + bt["name"], new_player_ball_type_opt.item_count)
 	new_player_ball_type_opt.selected = 0
 	new_player_ball_type_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	new_player_ball_type_opt.custom_minimum_size = Vector2(0, 50)
-	ThemeManager.apply_option_button_style(new_player_ball_type_opt, 17, Vector2(0, 50))
+	new_player_ball_type_opt.custom_minimum_size = Vector2(0, 48)
+	ThemeManager.apply_option_button_style(new_player_ball_type_opt, 16, Vector2(0, 48))
 
 	avatar_preview_btn.name = "AvatarPreviewBtn"
 	avatar_preview_btn.text = "Avatar: None"
 	avatar_preview_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	avatar_preview_btn.custom_minimum_size = Vector2(0, 50)
-	avatar_preview_btn.add_theme_font_size_override("font_size", 17)
+	avatar_preview_btn.custom_minimum_size = Vector2(0, 48)
 	ThemeManager.apply_secondary_button_style(avatar_preview_btn)
 	avatar_preview_btn.pressed.connect(func():
 		_open_avatar_picker(new_player_avatar_path, func(chosen):
@@ -507,81 +628,57 @@ func _ready() -> void:
 	register_btn = Button.new()
 	register_btn.name = "RegisterBtn"
 	register_btn.text = "Register"
-	register_btn.custom_minimum_size = Vector2(120, 50)
-	register_btn.add_theme_font_size_override("font_size", 18)
+	register_btn.custom_minimum_size = Vector2(120, 48)
 	ThemeManager.apply_primary_button_style(register_btn)
 	register_btn.pressed.connect(_on_register_pressed)
-	
-	# --- RIGHT COLUMN: Stats & Profile Details ---
+
+	# --- RIGHT COLUMN: Locker Inspector (~66%) ---
+	stats_panel.name = "LockerInspector"
 	stats_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	stats_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_modal_style(stats_panel)
+	stats_panel.size_flags_stretch_ratio = 0.66
+	ThemeManager.apply_broadcast_card_style(stats_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 14, 20)
 	content_hbox.add_child(stats_panel)
-	
-	# Dialog Setup
-	delete_confirm_dialog.title = "Delete Player permanently"
-	delete_confirm_dialog.dialog_text = "Are you sure you want to permanently delete this player profile? This will also wipe their club averages statistics, and cannot be undone."
-	delete_confirm_dialog.min_size = Vector2(480, 180)
-	ThemeManager.apply_dialog_style(delete_confirm_dialog)
-	delete_confirm_dialog.confirmed.connect(_confirm_delete_player)
-	add_child(delete_confirm_dialog)
-	
-	clear_confirm_dialog.title = "Clear All Ball History"
-	clear_confirm_dialog.dialog_text = "Are you sure you want to clear this player's entire ball history across all clubs? This resets all their club average carries, speed, spin, and target diff statistics, and cannot be undone."
-	clear_confirm_dialog.min_size = Vector2(500, 180)
-	ThemeManager.apply_dialog_style(clear_confirm_dialog)
-	clear_confirm_dialog.confirmed.connect(_confirm_clear_history)
-	add_child(clear_confirm_dialog)
-	
-	clear_club_confirm_dialog.title = "Clear Club Shot Data"
-	clear_club_confirm_dialog.min_size = Vector2(500, 180)
-	ThemeManager.apply_dialog_style(clear_club_confirm_dialog)
-	clear_club_confirm_dialog.confirmed.connect(_confirm_clear_club_shot_data)
-	add_child(clear_club_confirm_dialog)
 
-	primary_confirm_dialog.title = "Set Primary Cloud Profile"
-	primary_confirm_dialog.min_size = Vector2(500, 180)
-	ThemeManager.apply_dialog_style(primary_confirm_dialog)
-	add_child(primary_confirm_dialog)
-	
-	alert_dialog.title = "Alert"
-	alert_dialog.min_size = Vector2(380, 160)
-	ThemeManager.apply_dialog_style(alert_dialog)
-	add_child(alert_dialog)
+	# Scrim behind floating Profile/Avatar windows
+	_modal_scrim = ColorRect.new()
+	_modal_scrim.name = "ProfileModalScrim"
+	_modal_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_modal_scrim.color = Color(0.02, 0.032, 0.055, 0.78)
+	_modal_scrim.visible = false
+	_modal_scrim.z_index = 45
+	_modal_scrim.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(_modal_scrim)
 
-	# Avatar Picker Dialog
+	# Avatar Picker Dialog (styled borderless Obsidian-Slate window)
 	avatar_picker_dialog.title = "Select Player Avatar"
-	avatar_picker_dialog.min_size = Vector2(620, 540)
-	ThemeManager.apply_dialog_style(avatar_picker_dialog, Vector2(160, 52), 18)
+	avatar_picker_dialog.min_size = Vector2i(320, 300)
+	_style_profile_window_dialog(avatar_picker_dialog)
 	avatar_picker_dialog.confirmed.connect(_on_avatar_picker_confirmed)
 	avatar_picker_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	avatar_picker_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	avatar_picker_content.add_theme_constant_override("separation", 12)
 	avatar_picker_dialog.add_child(avatar_picker_content)
 	add_child(avatar_picker_dialog)
-	
-	# Edit Profile Dialog
+
+	# Edit Profile Dialog (styled borderless Obsidian-Slate window)
 	edit_profile_dialog.title = "Edit Player Profile"
-	edit_profile_dialog.min_size = Vector2(580, 500)
-	ThemeManager.apply_dialog_style(edit_profile_dialog, Vector2(160, 52), 18)
+	edit_profile_dialog.ok_button_text = "Save Changes"
+	edit_profile_dialog.min_size = Vector2i(320, 300)
+	_style_profile_window_dialog(edit_profile_dialog)
 	edit_profile_dialog.confirmed.connect(_on_edit_profile_confirmed)
-	edit_profile_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	edit_profile_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	edit_profile_content.add_theme_constant_override("separation", 14)
-	edit_profile_dialog.add_child(edit_profile_content)
+	edit_profile_scroll = _setup_scrollable_profile_dialog(edit_profile_dialog, edit_profile_content, "EditProfileScrollContainer")
 	add_child(edit_profile_dialog)
 
-	# Create Profile Dialog
+	# Create Profile Dialog (styled borderless Obsidian-Slate window)
 	create_profile_dialog.title = "Create Player Profile"
-	create_profile_dialog.min_size = Vector2(580, 500)
-	ThemeManager.apply_dialog_style(create_profile_dialog, Vector2(160, 52), 18)
+	create_profile_dialog.ok_button_text = "Create Profile"
+	create_profile_dialog.min_size = Vector2i(320, 300)
+	_style_profile_window_dialog(create_profile_dialog)
 	create_profile_dialog.confirmed.connect(_on_register_pressed)
-	create_profile_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	create_profile_content.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	create_profile_content.add_theme_constant_override("separation", 14)
-	create_profile_dialog.add_child(create_profile_content)
+	create_profile_scroll = _setup_scrollable_profile_dialog(create_profile_dialog, create_profile_content, "CreateProfileScrollContainer")
 	add_child(create_profile_dialog)
-	
+
 	# Load and render registered list
 	_refresh_players_list()
 	_render_empty_stats()
@@ -631,28 +728,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		if ufg.is_modal_active():
 			return
 	if event.is_action_pressed("ui_cancel"):
-		if delete_confirm_dialog != null and delete_confirm_dialog.visible:
-			delete_confirm_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
-		if clear_confirm_dialog != null and clear_confirm_dialog.visible:
-			clear_confirm_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
-		if clear_club_confirm_dialog != null and clear_club_confirm_dialog.visible:
-			clear_club_confirm_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
-		if alert_dialog != null and alert_dialog.visible:
-			alert_dialog.visible = false
-			get_viewport().set_input_as_handled()
-			return
 		var issue_modal = get_node_or_null("IssueDetailModal")
 		if issue_modal != null and is_instance_valid(issue_modal):
 			InAppVideoPlayer.stop_all_players()
-			if has_node("/root/UIFocusGuard"):
-				get_node("/root/UIFocusGuard").pop_lock()
-			issue_modal.queue_free()
+			if issue_modal.has_method("close"):
+				issue_modal.close()
+			else:
+				issue_modal.queue_free()
 			get_viewport().set_input_as_handled()
 			return
 		if avatar_picker_dialog != null and avatar_picker_dialog.visible:
@@ -693,58 +775,151 @@ func _refresh_players_list() -> void:
 	for child in players_list_vbox.get_children():
 		players_list_vbox.remove_child(child)
 		child.queue_free()
-		
+
 	var registered = MultiplayerManager.get_registered_players()
-	
+
 	if registered.is_empty():
-		var empty_lbl = Label.new()
-		empty_lbl.text = "No players registered yet."
-		empty_lbl.add_theme_font_size_override("font_size", 16)
-		empty_lbl.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
+		var empty_lbl := Label.new()
+		empty_lbl.text = "No golfers registered yet."
+		ThemeManager.apply_ui_font(empty_lbl, 15, "regular")
+		empty_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 		players_list_vbox.add_child(empty_lbl)
 		call_deferred("_update_controller_focus_navigation")
 		return
-		
+
 	for p in registered:
-		var p_name = p.get("name", "Player")
-		var p_avatar = p.get("avatar", "")
-		var btn = Button.new()
-		btn.text = "  " + p_name
-		btn.custom_minimum_size = Vector2(0, 48)
-		btn.add_theme_font_size_override("font_size", 18)
-		btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		
+		var p_name: String = str(p.get("name", "Player"))
+		var p_avatar: String = str(p.get("avatar", ""))
+		var p_skill: String = str(p.get("skill_level", "mid_handicap"))
+		var link_role: String = str(p.get("link_role", "none"))
+		var is_selected: bool = (p_name == selected_player_name)
+
+		var btn := Button.new()
+		btn.name = "RosterCard_" + p_name.replace(" ", "_")
+		btn.custom_minimum_size = Vector2(0, 68)
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.focus_mode = Control.FOCUS_ALL
+
+		var card_normal := StyleBoxFlat.new()
+		card_normal.bg_color = Color(0.08, 0.14, 0.21, 0.94) if is_selected else Color(0.06, 0.095, 0.145, 0.86)
+		card_normal.border_color = ThemeManager.COLOR_ACCENT_EMERALD if is_selected else ThemeManager.COLOR_BORDER_SUBTLE
+		card_normal.set_border_width_all(2 if is_selected else 1)
+		if is_selected:
+			card_normal.border_width_left = 4
+		card_normal.set_corner_radius_all(10)
+		card_normal.content_margin_left = 12
+		card_normal.content_margin_right = 12
+		card_normal.content_margin_top = 8
+		card_normal.content_margin_bottom = 8
+
+		var card_hover := card_normal.duplicate()
+		card_hover.bg_color = Color(0.11, 0.18, 0.27, 0.96)
+		card_hover.border_color = ThemeManager.COLOR_ACCENT_EMERALD_HOVER if is_selected else ThemeManager.COLOR_BORDER_STRONG
+
+		var card_focus := card_normal.duplicate()
+		card_focus.border_color = ThemeManager.COLOR_BORDER_FOCUS
+		card_focus.set_border_width_all(2)
+
+		btn.add_theme_stylebox_override("normal", card_normal)
+		btn.add_theme_stylebox_override("hover", card_hover)
+		btn.add_theme_stylebox_override("pressed", card_hover)
+		btn.add_theme_stylebox_override("focus", card_focus)
+
+		var row := HBoxContainer.new()
+		row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		row.offset_left = 12
+		row.offset_right = -12
+		row.offset_top = 8
+		row.offset_bottom = -8
+		row.add_theme_constant_override("separation", 12)
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		btn.add_child(row)
+
+		# Avatar circle / SVG
 		if not p_avatar.is_empty() and ResourceLoader.exists(p_avatar):
-			btn.icon = load(p_avatar)
-			btn.expand_icon = true
-		
-		var btn_style_normal = StyleBoxFlat.new()
-		btn_style_normal.bg_color = Color(0.12, 0.18, 0.12, 0.5)
-		btn_style_normal.corner_radius_top_left = 6
-		btn_style_normal.corner_radius_top_right = 6
-		btn_style_normal.corner_radius_bottom_left = 6
-		btn_style_normal.corner_radius_bottom_right = 6
-		btn_style_normal.content_margin_left = 12
-		btn_style_normal.content_margin_right = 12
-		
-		var btn_style_hover = btn_style_normal.duplicate()
-		btn_style_hover.bg_color = Color(0.24, 0.46, 0.72, 0.6)
-		
-		var btn_style_pressed = btn_style_normal.duplicate()
-		btn_style_pressed.bg_color = Color(0.24, 0.46, 0.72, 0.8)
-		
-		btn.add_theme_stylebox_override("normal", btn_style_normal)
-		btn.add_theme_stylebox_override("hover", btn_style_hover)
-		btn.add_theme_stylebox_override("pressed", btn_style_pressed)
-		
-		if p_name == selected_player_name:
-			var btn_style_selected = btn_style_normal.duplicate()
-			btn_style_selected.bg_color = Color(0.24, 0.46, 0.72, 0.7)
-			btn_style_selected.border_width_left = 4
-			btn_style_selected.border_color = Color(0.85, 0.65, 0.15)
-			btn.add_theme_stylebox_override("normal", btn_style_selected)
+			var av_rect := TextureRect.new()
+			av_rect.texture = load(p_avatar)
+			av_rect.custom_minimum_size = Vector2(42, 42)
+			av_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			av_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			av_rect.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			av_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			row.add_child(av_rect)
+		else:
+			var av_circ := PanelContainer.new()
+			av_circ.custom_minimum_size = Vector2(42, 42)
+			av_circ.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			av_circ.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var cs := StyleBoxFlat.new()
+			cs.bg_color = Color(0.12, 0.25, 0.42)
+			cs.border_color = ThemeManager.COLOR_ACCENT_EMERALD if is_selected else ThemeManager.COLOR_BORDER_STRONG
+			cs.set_border_width_all(1)
+			cs.set_corner_radius_all(21)
+			av_circ.add_theme_stylebox_override("panel", cs)
+			var init_lbl := Label.new()
+			init_lbl.text = p_name.substr(0, 1).to_upper()
+			init_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			init_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			ThemeManager.apply_display_font(init_lbl, 20, "bold")
+			init_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+			init_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			av_circ.add_child(init_lbl)
+			row.add_child(av_circ)
+
+		# Name + Skill badge
+		var meta_vbox := VBoxContainer.new()
+		meta_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		meta_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		meta_vbox.add_theme_constant_override("separation", 2)
+		meta_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_child(meta_vbox)
+
+		var name_lbl := Label.new()
+		name_lbl.text = p_name
+		name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ThemeManager.apply_display_font(name_lbl, 20, "bold")
+		name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		meta_vbox.add_child(name_lbl)
+
+		var skill_lbl := Label.new()
+		skill_lbl.text = _skill_key_to_display(p_skill)
+		skill_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ThemeManager.apply_ui_font(skill_lbl, 13, "semibold")
+		skill_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		skill_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		meta_vbox.add_child(skill_lbl)
+
+		# Primary Crown / Cloud Linked Badges
+		if link_role == "primary":
+			row.add_child(_UIIcons.create_icon_rect("crown", 18, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
+		elif link_role == "linked":
+			row.add_child(_UIIcons.create_icon_rect("globe", 18, ThemeManager.COLOR_ACCENT_CYAN))
+
+		if is_selected:
+			var active_pill := PanelContainer.new()
+			active_pill.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			active_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var ap_sb := StyleBoxFlat.new()
+			ap_sb.bg_color = Color(0.06, 0.35, 0.24, 0.9)
+			ap_sb.border_color = ThemeManager.COLOR_ACCENT_EMERALD
+			ap_sb.set_border_width_all(1)
+			ap_sb.set_corner_radius_all(999)
+			ap_sb.content_margin_left = 8
+			ap_sb.content_margin_right = 8
+			ap_sb.content_margin_top = 2
+			ap_sb.content_margin_bottom = 2
+			active_pill.add_theme_stylebox_override("panel", ap_sb)
+			var ap_lbl := Label.new()
+			ap_lbl.text = "ACTIVE"
+			ThemeManager.apply_ui_font(ap_lbl, 11, "bold")
+			ap_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+			ap_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			active_pill.add_child(ap_lbl)
+			row.add_child(active_pill)
 			btn.call_deferred("grab_focus")
-			
+
+		_UIMotion.bind_card_hover(btn, 1.015)
 		btn.pressed.connect(func(): _select_player(p_name))
 		players_list_vbox.add_child(btn)
 
@@ -822,23 +997,13 @@ func _update_controller_focus_navigation() -> void:
 		var clear_btn = stats_panel.find_child("ClearBallHistoryBtn", true, false) as Button
 		var delete_btn = stats_panel.find_child("DeleteProfileBtn", true, false) as Button
 
-		if primary_btn != null and is_instance_valid(primary_btn):
+		if primary_btn != null and is_instance_valid(primary_btn) and primary_btn.is_visible_in_tree():
 			primary_btn.focus_mode = Control.FOCUS_ALL
+		else:
+			primary_btn = null
 
-		var right_target: Control = primary_btn if (primary_btn != null and is_instance_valid(primary_btn)) else (cloud_link_sec if (cloud_link_sec != null and is_instance_valid(cloud_link_sec) and cloud_link_sec.get_child_count() > 0) else (edit_profile_btn if (edit_profile_btn != null and is_instance_valid(edit_profile_btn)) else (tab_bar if (tab_bar != null and is_instance_valid(tab_bar)) else null)))
-		if right_target != null and not player_buttons.is_empty():
-			for p_btn in player_buttons:
-				p_btn.focus_neighbor_right = p_btn.get_path_to(right_target)
-			open_create_profile_btn.focus_neighbor_right = open_create_profile_btn.get_path_to(right_target)
-
-		if primary_btn != null and is_instance_valid(primary_btn):
-			if not player_buttons.is_empty():
-				primary_btn.focus_neighbor_left = primary_btn.get_path_to(player_buttons[0])
-			else:
-				primary_btn.focus_neighbor_left = primary_btn.get_path_to(open_create_profile_btn)
-			if tab_bar != null and is_instance_valid(tab_bar):
-				primary_btn.focus_neighbor_bottom = primary_btn.get_path_to(tab_bar)
-				tab_bar.focus_neighbor_top = tab_bar.get_path_to(primary_btn)
+		if tab_bar != null and is_instance_valid(tab_bar):
+			tab_bar.focus_mode = Control.FOCUS_ALL
 
 		var cloud_link_buttons: Array[Button] = []
 		if cloud_link_sec != null and is_instance_valid(cloud_link_sec):
@@ -846,6 +1011,30 @@ func _update_controller_focus_navigation() -> void:
 				if child is Button and child.is_visible_in_tree() and not child.is_queued_for_deletion():
 					child.focus_mode = Control.FOCUS_ALL
 					cloud_link_buttons.append(child)
+
+		var right_target: Control = null
+		if primary_btn != null:
+			right_target = primary_btn
+		elif not cloud_link_buttons.is_empty():
+			right_target = cloud_link_buttons[0]
+		elif edit_profile_btn != null and is_instance_valid(edit_profile_btn) and edit_profile_btn.is_visible_in_tree():
+			right_target = edit_profile_btn
+		elif tab_bar != null and is_instance_valid(tab_bar) and tab_bar.is_visible_in_tree():
+			right_target = tab_bar
+
+		if right_target != null and not player_buttons.is_empty():
+			for p_btn in player_buttons:
+				p_btn.focus_neighbor_right = p_btn.get_path_to(right_target)
+			open_create_profile_btn.focus_neighbor_right = open_create_profile_btn.get_path_to(right_target)
+
+		if primary_btn != null:
+			if not player_buttons.is_empty():
+				primary_btn.focus_neighbor_left = primary_btn.get_path_to(player_buttons[0])
+			else:
+				primary_btn.focus_neighbor_left = primary_btn.get_path_to(open_create_profile_btn)
+			if tab_bar != null and is_instance_valid(tab_bar):
+				primary_btn.focus_neighbor_bottom = primary_btn.get_path_to(tab_bar)
+				tab_bar.focus_neighbor_top = tab_bar.get_path_to(primary_btn)
 
 		if not cloud_link_buttons.is_empty():
 			if primary_btn != null and is_instance_valid(primary_btn):
@@ -899,6 +1088,178 @@ func _update_controller_focus_navigation() -> void:
 				delete_btn.focus_neighbor_left = delete_btn.get_path_to(email_report_btn)
 			delete_btn.focus_neighbor_bottom = delete_btn.get_path_to(back_btn)
 
+		_update_active_tab_focus_neighbors()
+
+
+func _configure_tab_scroll(scroll: ScrollContainer, content: Control, scroll_name: String = "") -> void:
+	if not scroll_name.is_empty():
+		scroll.name = scroll_name
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	scroll.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_scroll_container_style(scroll, 14)
+
+	var normal_panel := StyleBoxFlat.new()
+	normal_panel.bg_color = Color(0, 0, 0, 0)
+	normal_panel.set_border_width_all(0)
+	var focus_panel := StyleBoxFlat.new()
+	focus_panel.bg_color = Color(0.06, 0.11, 0.17, 0.28)
+	focus_panel.border_color = ThemeManager.COLOR_BORDER_FOCUS
+	focus_panel.set_border_width_all(2)
+	focus_panel.set_corner_radius_all(8)
+	scroll.add_theme_stylebox_override("panel", normal_panel)
+	scroll.focus_entered.connect(func(): scroll.add_theme_stylebox_override("panel", focus_panel))
+	scroll.focus_exited.connect(func(): scroll.add_theme_stylebox_override("panel", normal_panel))
+	scroll.gui_input.connect(_on_tab_scroll_gui_input.bind(scroll))
+
+	var pad := MarginContainer.new()
+	pad.name = "ScrollContentPad"
+	pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var right_pad := 62 if MobilePerformance.is_mobile() else 20
+	pad.add_theme_constant_override("margin_left", 2)
+	pad.add_theme_constant_override("margin_right", right_pad)
+	pad.add_theme_constant_override("margin_top", 2)
+	pad.add_theme_constant_override("margin_bottom", 4)
+	scroll.add_child(pad)
+
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	pad.add_child(content)
+
+
+func _on_tab_scroll_gui_input(event: InputEvent, scroll: ScrollContainer) -> void:
+	if scroll == null or not is_instance_valid(scroll):
+		return
+	var v_bar := scroll.get_v_scroll_bar()
+	var max_v: float = maxf(0.0, v_bar.max_value - scroll.size.y) if v_bar != null else 0.0
+
+	if event is InputEventJoypadButton and event.pressed:
+		if event.button_index == JOY_BUTTON_LEFT_SHOULDER:
+			var page_h := int(maxf(scroll.size.y * 0.7, 100.0))
+			scroll.scroll_vertical = maxi(0, scroll.scroll_vertical - page_h)
+			scroll.accept_event()
+			return
+		elif event.button_index == JOY_BUTTON_RIGHT_SHOULDER:
+			var page_h := int(maxf(scroll.size.y * 0.7, 100.0))
+			scroll.scroll_vertical = mini(int(max_v), scroll.scroll_vertical + page_h)
+			scroll.accept_event()
+			return
+
+	var is_down: bool = event.is_action_pressed("ui_down") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_DPAD_DOWN and event.pressed) or (event is InputEventJoypadMotion and event.axis == JOY_AXIS_LEFT_Y and event.axis_value >= 0.5)
+	var is_up: bool = event.is_action_pressed("ui_up") or (event is InputEventJoypadButton and event.button_index == JOY_BUTTON_DPAD_UP and event.pressed) or (event is InputEventJoypadMotion and event.axis == JOY_AXIS_LEFT_Y and event.axis_value <= -0.5)
+
+	if is_down and max_v > 0.0 and scroll.scroll_vertical < int(max_v) - 4:
+		scroll.scroll_vertical = mini(int(max_v), scroll.scroll_vertical + 72)
+		scroll.accept_event()
+	elif is_up and scroll.scroll_vertical > 4:
+		scroll.scroll_vertical = maxi(0, scroll.scroll_vertical - 72)
+		scroll.accept_event()
+
+
+func _get_active_tab_scroll() -> ScrollContainer:
+	if stats_panel == null or not is_instance_valid(stats_panel):
+		return null
+	var tabs := stats_panel.find_child("TabContainer", true, false) as TabContainer
+	if tabs == null or not is_instance_valid(tabs):
+		return null
+	var cur_tab := tabs.get_current_tab_control()
+	if cur_tab == null:
+		return null
+	return _find_first_scroll_container(cur_tab)
+
+
+func _find_first_scroll_container(node: Node) -> ScrollContainer:
+	for child in node.get_children():
+		if child is ScrollContainer:
+			return child as ScrollContainer
+		var nested := _find_first_scroll_container(child)
+		if nested != null:
+			return nested
+	return null
+
+
+func _collect_focusable_controls(node: Node, out: Array[Control], skip_node: Node = null) -> void:
+	for child in node.get_children():
+		if child == skip_node:
+			continue
+		if child is Control:
+			var ctrl := child as Control
+			if not ctrl.is_visible_in_tree() or ctrl.is_queued_for_deletion():
+				continue
+			if ctrl.focus_mode == Control.FOCUS_ALL and not (ctrl is ScrollContainer):
+				out.append(ctrl)
+		_collect_focusable_controls(child, out, skip_node)
+
+
+func _update_active_tab_focus_neighbors() -> void:
+	if stats_panel == null or not is_instance_valid(stats_panel):
+		return
+	var tabs := stats_panel.find_child("TabContainer", true, false) as TabContainer
+	if tabs == null or not is_instance_valid(tabs):
+		return
+	var tab_bar := tabs.get_tab_bar()
+	var cur_tab := tabs.get_current_tab_control()
+	if tab_bar == null or cur_tab == null:
+		return
+
+	var email_report_btn := stats_panel.find_child("EmailReportBtn", true, false) as Button
+	var clear_btn := stats_panel.find_child("ClearBallHistoryBtn", true, false) as Button
+	var delete_btn := stats_panel.find_child("DeleteProfileBtn", true, false) as Button
+	var cur_scroll := _find_first_scroll_container(cur_tab)
+
+	var toolbar_controls: Array[Control] = []
+	_collect_focusable_controls(cur_tab, toolbar_controls, cur_scroll)
+
+	var scroll_controls: Array[Control] = []
+	if cur_scroll != null:
+		_collect_focusable_controls(cur_scroll, scroll_controls)
+
+	var down_from_tab: Control = null
+	if not toolbar_controls.is_empty():
+		down_from_tab = toolbar_controls[0]
+	elif not scroll_controls.is_empty():
+		down_from_tab = scroll_controls[0]
+	elif cur_scroll != null:
+		down_from_tab = cur_scroll
+
+	if down_from_tab != null:
+		tab_bar.focus_neighbor_bottom = tab_bar.get_path_to(down_from_tab)
+
+	if not toolbar_controls.is_empty():
+		for tc in toolbar_controls:
+			tc.focus_neighbor_top = tc.get_path_to(tab_bar)
+			if scroll_controls.is_empty() and cur_scroll != null:
+				tc.focus_neighbor_bottom = tc.get_path_to(cur_scroll)
+		if scroll_controls.is_empty() and cur_scroll != null:
+			cur_scroll.focus_neighbor_top = cur_scroll.get_path_to(toolbar_controls[0])
+	elif cur_scroll != null:
+		cur_scroll.focus_neighbor_top = cur_scroll.get_path_to(tab_bar)
+
+	var bottom_source: Control = null
+	if not scroll_controls.is_empty():
+		if toolbar_controls.is_empty():
+			for i in range(mini(2, scroll_controls.size())):
+				scroll_controls[i].focus_neighbor_top = scroll_controls[i].get_path_to(tab_bar)
+		bottom_source = scroll_controls.back()
+		if email_report_btn != null and is_instance_valid(email_report_btn):
+			var bottom_cols := 3 if cur_scroll.name == "BagScroll" else 2
+			var start_idx := maxi(0, scroll_controls.size() - bottom_cols)
+			for i in range(start_idx, scroll_controls.size()):
+				scroll_controls[i].focus_neighbor_bottom = scroll_controls[i].get_path_to(email_report_btn)
+	elif cur_scroll != null:
+		bottom_source = cur_scroll
+		if email_report_btn != null and is_instance_valid(email_report_btn):
+			cur_scroll.focus_neighbor_bottom = cur_scroll.get_path_to(email_report_btn)
+
+	if bottom_source != null:
+		if email_report_btn != null and is_instance_valid(email_report_btn):
+			email_report_btn.focus_neighbor_top = email_report_btn.get_path_to(bottom_source)
+		if clear_btn != null and is_instance_valid(clear_btn):
+			clear_btn.focus_neighbor_top = clear_btn.get_path_to(bottom_source)
+		if delete_btn != null and is_instance_valid(delete_btn):
+			delete_btn.focus_neighbor_top = delete_btn.get_path_to(bottom_source)
+
 
 func _setup_cloud_account_bar(parent: Container) -> void:
 	cloud_bar_container = VBoxContainer.new()
@@ -912,65 +1273,62 @@ func _setup_cloud_account_bar(parent: Container) -> void:
 	budget_paused_banner.name = "BudgetPausedBanner"
 	cloud_bar_container.add_child(budget_paused_banner)
 
-	# Bar panel container
-	var panel = PanelContainer.new()
+	# Bar panel container (Obsidian-Glass pill bar)
+	var panel := PanelContainer.new()
 	panel.name = "CloudBarPanel"
-	var panel_sb = StyleBoxFlat.new()
-	panel_sb.bg_color = Color(0.08, 0.14, 0.10, 0.90)
-	panel_sb.border_color = Color(0.25, 0.45, 0.30, 0.8)
-	panel_sb.set_border_width_all(1)
-	panel_sb.set_corner_radius_all(6)
-	panel_sb.content_margin_left = 12.0
-	panel_sb.content_margin_right = 12.0
-	panel_sb.content_margin_top = 5.0
-	panel_sb.content_margin_bottom = 5.0
-	panel.add_theme_stylebox_override("panel", panel_sb)
+	ThemeManager.apply_glass_pill_style(panel, ThemeManager.COLOR_BORDER_SUBTLE, 10)
 	cloud_bar_container.add_child(panel)
 
-	var hbox = HBoxContainer.new()
+	var hbox := HBoxContainer.new()
 	hbox.name = "CloudBarHBox"
 	hbox.add_theme_constant_override("separation", 10)
 	panel.add_child(hbox)
 
+	hbox.add_child(_UIIcons.create_icon_rect("cloud_sync", 16, ThemeManager.COLOR_ACCENT_CYAN))
+
 	cloud_status_label = Label.new()
 	cloud_status_label.name = "CloudStatusLabel"
 	cloud_status_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	cloud_status_label.add_theme_font_size_override("font_size", 14)
+	ThemeManager.apply_ui_font(cloud_status_label, 13, "semibold")
 	hbox.add_child(cloud_status_label)
 
 	cloud_sign_in_btn = Button.new()
 	cloud_sign_in_btn.name = "CloudSignInBtn"
-	cloud_sign_in_btn.text = "☁ Sign In to Sync Stats"
-	cloud_sign_in_btn.custom_minimum_size = Vector2(195, 38)
+	cloud_sign_in_btn.text = "Sign In to Sync Stats"
+	cloud_sign_in_btn.custom_minimum_size = Vector2(185, 38)
 	cloud_sign_in_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_primary_button_style(cloud_sign_in_btn, 4)
+	ThemeManager.apply_primary_button_style(cloud_sign_in_btn, 8)
+	_UIIcons.apply_button_icon(cloud_sign_in_btn, "cloud_sync", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	cloud_sign_in_btn.pressed.connect(_open_account_modal)
 	hbox.add_child(cloud_sign_in_btn)
 
 	cloud_sync_now_btn = Button.new()
 	cloud_sync_now_btn.name = "CloudSyncNowBtn"
-	cloud_sync_now_btn.text = "🔄 Sync Now"
-	cloud_sync_now_btn.custom_minimum_size = Vector2(120, 38)
+	cloud_sync_now_btn.text = "Sync Now"
+	cloud_sync_now_btn.custom_minimum_size = Vector2(118, 38)
 	cloud_sync_now_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_secondary_button_style(cloud_sync_now_btn, 4)
+	ThemeManager.apply_secondary_button_style(cloud_sync_now_btn, 8)
+	_UIIcons.apply_button_icon(cloud_sync_now_btn, "refresh", 15, ThemeManager.COLOR_ACCENT_EMERALD)
 	cloud_sync_now_btn.pressed.connect(_on_sync_now_pressed)
 	hbox.add_child(cloud_sync_now_btn)
 
 	cloud_approvals_btn = Button.new()
 	cloud_approvals_btn.name = "CloudApprovalsBtn"
-	cloud_approvals_btn.text = "🔑 Approvals & Shared Access"
-	cloud_approvals_btn.custom_minimum_size = Vector2(210, 38)
+	cloud_approvals_btn.text = "Approvals"
+	cloud_approvals_btn.custom_minimum_size = Vector2(130, 38)
 	cloud_approvals_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_nav_button_style(cloud_approvals_btn)
+	ThemeManager.apply_nav_button_style(cloud_approvals_btn, 8)
+	_UIIcons.apply_button_icon(cloud_approvals_btn, "lock", 15, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	cloud_approvals_btn.pressed.connect(_open_approvals_modal)
 	hbox.add_child(cloud_approvals_btn)
 
 	cloud_account_btn = Button.new()
 	cloud_account_btn.name = "CloudAccountBtn"
-	cloud_account_btn.text = "⚙️ Account"
-	cloud_account_btn.custom_minimum_size = Vector2(105, 38)
+	cloud_account_btn.text = "Account"
+	cloud_account_btn.custom_minimum_size = Vector2(110, 38)
 	cloud_account_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_nav_button_style(cloud_account_btn)
+	ThemeManager.apply_nav_button_style(cloud_account_btn, 8)
+	_UIIcons.apply_button_icon(cloud_account_btn, "settings", 15, ThemeManager.COLOR_TEXT_SECONDARY)
 	cloud_account_btn.pressed.connect(_open_account_modal)
 	hbox.add_child(cloud_account_btn)
 
@@ -1026,8 +1384,17 @@ func _on_cloud_sync_throttled(_rem) -> void:
 	_update_sync_buttons_state()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_update_sync_buttons_state()
+	if not is_visible_in_tree():
+		return
+	if has_node("/root/UIFocusGuard") and get_node("/root/UIFocusGuard").is_modal_active():
+		return
+	var ry := Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y)
+	if absf(ry) >= 0.22:
+		var active_scroll := _get_active_tab_scroll()
+		if active_scroll != null and is_instance_valid(active_scroll):
+			active_scroll.scroll_vertical += int(ry * 520.0 * delta)
 
 
 func _update_sync_buttons_state() -> void:
@@ -1043,20 +1410,20 @@ func _update_sync_buttons_state() -> void:
 	# 1. Main header CloudSyncNowBtn
 	if is_instance_valid(cloud_sync_now_btn) and cloud_sync_now_btn.is_visible_in_tree():
 		if is_syncing:
-			if cloud_sync_now_btn.text != "⏳ Syncing...":
-				cloud_sync_now_btn.text = "⏳ Syncing..."
+			if cloud_sync_now_btn.text != "Syncing...":
+				cloud_sync_now_btn.text = "Syncing..."
 			cloud_sync_now_btn.disabled = true
 			cloud_sync_now_btn.tooltip_text = "Syncing in progress..."
 		elif rem > 0.0:
 			var sec: int = int(ceil(rem))
-			var cd_text := "⏳ Sync (%ds)" % sec
+			var cd_text := "Sync (%ds)" % sec
 			if cloud_sync_now_btn.text != cd_text:
 				cloud_sync_now_btn.text = cd_text
 			cloud_sync_now_btn.disabled = true
 			cloud_sync_now_btn.tooltip_text = "Sync cooldown active (%ds remaining) to preserve cloud limits." % sec
 		else:
-			if cloud_sync_now_btn.text != "🔄 Sync Now":
-				cloud_sync_now_btn.text = "🔄 Sync Now"
+			if cloud_sync_now_btn.text != "Sync Now":
+				cloud_sync_now_btn.text = "Sync Now"
 			cloud_sync_now_btn.disabled = false
 			cloud_sync_now_btn.tooltip_text = "Sync your player profiles and matches to the cloud."
 
@@ -1065,38 +1432,38 @@ func _update_sync_buttons_state() -> void:
 		var primary_sync = stats_panel.find_child("SyncPrimaryBtn", true, false) as Button
 		if primary_sync != null and is_instance_valid(primary_sync) and primary_sync.is_visible_in_tree():
 			if is_syncing:
-				if primary_sync.text != "⏳...":
-					primary_sync.text = "⏳..."
+				if primary_sync.text != "Syncing...":
+					primary_sync.text = "Syncing..."
 				primary_sync.disabled = true
 			elif rem > 0.0:
 				var sec_p: int = int(ceil(rem))
-				var p_txt := "⏳ (%ds)" % sec_p
+				var p_txt := "Wait (%ds)" % sec_p
 				if primary_sync.text != p_txt:
 					primary_sync.text = p_txt
 				primary_sync.disabled = true
 				primary_sync.tooltip_text = "Sync cooldown active (%ds remaining) to preserve cloud limits." % sec_p
 			else:
-				if primary_sync.text != "🔄 Sync Now":
-					primary_sync.text = "🔄 Sync Now"
+				if primary_sync.text != "Sync Now":
+					primary_sync.text = "Sync Now"
 				primary_sync.disabled = false
 				primary_sync.tooltip_text = "Sync this primary profile to the cloud."
 
 		var linked_sync = stats_panel.find_child("SyncLinkedBtn", true, false) as Button
 		if linked_sync != null and is_instance_valid(linked_sync) and linked_sync.is_visible_in_tree():
 			if is_syncing:
-				if linked_sync.text != "⏳...":
-					linked_sync.text = "⏳..."
+				if linked_sync.text != "Syncing...":
+					linked_sync.text = "Syncing..."
 				linked_sync.disabled = true
 			elif rem > 0.0:
 				var sec_l: int = int(ceil(rem))
-				var l_txt := "⏳ (%ds)" % sec_l
+				var l_txt := "Wait (%ds)" % sec_l
 				if linked_sync.text != l_txt:
 					linked_sync.text = l_txt
 				linked_sync.disabled = true
 				linked_sync.tooltip_text = "Sync cooldown active (%ds remaining) to preserve cloud limits." % sec_l
 			else:
-				if linked_sync.text != "🔄 Sync Now":
-					linked_sync.text = "🔄 Sync Now"
+				if linked_sync.text != "Sync Now":
+					linked_sync.text = "Sync Now"
 				linked_sync.disabled = false
 				linked_sync.tooltip_text = "Sync this linked profile to the cloud."
 
@@ -1113,8 +1480,8 @@ func _update_cloud_account_bar() -> void:
 			email_text = auth.get_display_name()
 		if email_text.is_empty():
 			email_text = auth.get_uid()
-		cloud_status_label.text = "☁ Signed in as %s" % email_text
-		cloud_status_label.add_theme_color_override("font_color", Color(0.85, 0.95, 0.88))
+		cloud_status_label.text = "Cloud: %s" % email_text
+		cloud_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 		cloud_sign_in_btn.visible = false
 		cloud_sync_now_btn.visible = true
 		if is_instance_valid(cloud_approvals_btn):
@@ -1122,8 +1489,8 @@ func _update_cloud_account_bar() -> void:
 			_check_incoming_requests_notification_dot()
 		cloud_account_btn.visible = true
 	else:
-		cloud_status_label.text = "☁ Cloud Sync: Not Signed In"
-		cloud_status_label.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
+		cloud_status_label.text = "Cloud Sync: Offline"
+		cloud_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		cloud_sign_in_btn.visible = true
 		cloud_sync_now_btn.visible = false
 		if is_instance_valid(cloud_approvals_btn):
@@ -1144,9 +1511,9 @@ func _check_incoming_requests_notification_dot() -> void:
 			pending_count += 1
 	if is_instance_valid(cloud_approvals_btn):
 		if pending_count > 0:
-			cloud_approvals_btn.text = "🔑 Approvals (● %d)" % pending_count
+			cloud_approvals_btn.text = "Approvals (%d)" % pending_count
 		else:
-			cloud_approvals_btn.text = "🔑 Approvals & Shared Access"
+			cloud_approvals_btn.text = "Approvals"
 
 
 func _open_approvals_modal() -> void:
@@ -1191,10 +1558,11 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 	if not signed_in:
 		var link_guest_btn := Button.new()
 		link_guest_btn.name = "LinkGuestBtn"
-		link_guest_btn.text = "🔗 Link Guest Cloud Account"
-		link_guest_btn.custom_minimum_size = Vector2(230, 38)
+		link_guest_btn.text = "Link Guest Account"
+		link_guest_btn.custom_minimum_size = Vector2(180, 38)
 		link_guest_btn.focus_mode = Control.FOCUS_ALL
-		ThemeManager.apply_secondary_button_style(link_guest_btn, 6)
+		ThemeManager.apply_secondary_button_style(link_guest_btn, 8)
+		_UIIcons.apply_button_icon(link_guest_btn, "globe", 15, ThemeManager.COLOR_ACCENT_CYAN)
 		link_guest_btn.pressed.connect(_open_account_modal)
 		cloud_link_section.add_child(link_guest_btn)
 		return
@@ -1203,10 +1571,11 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 		"none":
 			var link_guest_btn := Button.new()
 			link_guest_btn.name = "LinkGuestBtn"
-			link_guest_btn.text = "🔗 Link Guest Cloud Account"
-			link_guest_btn.custom_minimum_size = Vector2(230, 38)
+			link_guest_btn.text = "Link Guest Account"
+			link_guest_btn.custom_minimum_size = Vector2(180, 38)
 			link_guest_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(link_guest_btn, 6)
+			ThemeManager.apply_secondary_button_style(link_guest_btn, 8)
+			_UIIcons.apply_button_icon(link_guest_btn, "globe", 15, ThemeManager.COLOR_ACCENT_CYAN)
 			link_guest_btn.pressed.connect(func():
 				_open_link_guest_modal(p_name, str(reg_p.get("email", "")))
 			)
@@ -1216,29 +1585,25 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 			var pending_email := str(reg_p.get("pending_target_email", reg_p.get("email", "")))
 			var pending_badge := PanelContainer.new()
 			pending_badge.name = "PendingLinkBadge"
-			var p_style := StyleBoxFlat.new()
-			p_style.bg_color = Color(0.35, 0.25, 0.05, 0.85)
-			p_style.border_color = Color(0.95, 0.75, 0.2, 1.0)
-			p_style.set_border_width_all(1)
-			p_style.set_corner_radius_all(6)
-			p_style.content_margin_left = 10
-			p_style.content_margin_right = 10
-			p_style.content_margin_top = 4
-			p_style.content_margin_bottom = 4
-			pending_badge.add_theme_stylebox_override("panel", p_style)
+			ThemeManager.apply_glass_pill_style(pending_badge, ThemeManager.COLOR_ACCENT_GOLD, 8)
+			var p_row := HBoxContainer.new()
+			p_row.add_theme_constant_override("separation", 6)
+			p_row.add_child(_UIIcons.create_icon_rect("cloud_sync", 14, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
 			var lbl := Label.new()
-			lbl.text = "⏳ Cloud Link Pending (%s)" % (pending_email if not pending_email.is_empty() else "Guest")
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-			lbl.add_theme_font_size_override("font_size", 13)
-			pending_badge.add_child(lbl)
+			lbl.text = "Cloud Link Pending (%s)" % (pending_email if not pending_email.is_empty() else "Guest")
+			ThemeManager.apply_ui_font(lbl, 12, "semibold")
+			lbl.add_theme_color_override("font_color", Color("#FDE68A"))
+			p_row.add_child(lbl)
+			pending_badge.add_child(p_row)
 			cloud_link_section.add_child(pending_badge)
 
 			var check_btn := Button.new()
 			check_btn.name = "CheckStatusBtn"
-			check_btn.text = "🔍 Check Status"
+			check_btn.text = "Check Status"
 			check_btn.custom_minimum_size = Vector2(130, 38)
 			check_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(check_btn, 6)
+			ThemeManager.apply_secondary_button_style(check_btn, 8)
+			_UIIcons.apply_button_icon(check_btn, "search", 14, ThemeManager.COLOR_TEXT_PRIMARY)
 			check_btn.pressed.connect(func():
 				_check_single_pending_status(p_name)
 			)
@@ -1246,10 +1611,11 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 
 			var cancel_btn := Button.new()
 			cancel_btn.name = "CancelLinkBtn"
-			cancel_btn.text = "✕ Cancel"
+			cancel_btn.text = "Cancel"
 			cancel_btn.custom_minimum_size = Vector2(90, 38)
 			cancel_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(cancel_btn, 6)
+			ThemeManager.apply_secondary_button_style(cancel_btn, 8)
+			_UIIcons.apply_button_icon(cancel_btn, "close", 13, ThemeManager.COLOR_TEXT_SECONDARY)
 			cancel_btn.pressed.connect(func():
 				var link_svc = LinkServiceClass.new()
 				link_svc.unlink_secondary_profile_locally(p_name)
@@ -1261,35 +1627,31 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 			var linked_email := str(reg_p.get("email", ""))
 			var linked_badge := PanelContainer.new()
 			linked_badge.name = "LinkedBadge"
-			var l_style := StyleBoxFlat.new()
-			l_style.bg_color = Color(0.1, 0.25, 0.4, 0.85)
-			l_style.border_color = Color(0.3, 0.6, 0.95, 1.0)
-			l_style.set_border_width_all(1)
-			l_style.set_corner_radius_all(6)
-			l_style.content_margin_left = 10
-			l_style.content_margin_right = 10
-			l_style.content_margin_top = 4
-			l_style.content_margin_bottom = 4
-			linked_badge.add_theme_stylebox_override("panel", l_style)
+			ThemeManager.apply_glass_pill_style(linked_badge, ThemeManager.COLOR_ACCENT_CYAN, 8)
+			var l_row := HBoxContainer.new()
+			l_row.add_theme_constant_override("separation", 6)
+			l_row.add_child(_UIIcons.create_icon_rect("globe", 14, ThemeManager.COLOR_ACCENT_CYAN))
 			var lbl := Label.new()
-			lbl.text = "🔗 Linked Cloud Account (%s)" % (linked_email if not linked_email.is_empty() else reg_p.get("cloud_uid", ""))
-			lbl.add_theme_color_override("font_color", Color(0.7, 0.88, 1.0))
-			lbl.add_theme_font_size_override("font_size", 13)
-			linked_badge.add_child(lbl)
+			lbl.text = "Linked (%s)" % (linked_email if not linked_email.is_empty() else reg_p.get("cloud_uid", ""))
+			ThemeManager.apply_ui_font(lbl, 12, "semibold")
+			lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+			l_row.add_child(lbl)
+			linked_badge.add_child(l_row)
 			cloud_link_section.add_child(linked_badge)
 
 			var sync_btn := Button.new()
 			sync_btn.name = "SyncLinkedBtn"
-			sync_btn.text = "🔄 Sync Now"
-			sync_btn.custom_minimum_size = Vector2(110, 38)
+			sync_btn.text = "Sync Now"
+			sync_btn.custom_minimum_size = Vector2(115, 38)
 			sync_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(sync_btn, 6)
+			ThemeManager.apply_secondary_button_style(sync_btn, 8)
+			_UIIcons.apply_button_icon(sync_btn, "refresh", 14, ThemeManager.COLOR_ACCENT_EMERALD)
 			sync_btn.pressed.connect(func():
 				var cs = get_node_or_null("/root/CloudSync")
 				if cs != null and cs.has_method("sync_single_profile"):
 					if cs.has_method("can_manual_sync") and not cs.can_manual_sync():
 						return
-					sync_btn.text = "⏳..."
+					sync_btn.text = "Syncing..."
 					sync_btn.disabled = true
 					await cs.sync_single_profile(p_name, str(reg_p.get("cloud_uid", "")), true)
 					_render_player_profile(p_name)
@@ -1301,7 +1663,7 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 			unlink_btn.text = "Unlink"
 			unlink_btn.custom_minimum_size = Vector2(90, 38)
 			unlink_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(unlink_btn, 6)
+			ThemeManager.apply_secondary_button_style(unlink_btn, 8)
 			unlink_btn.pressed.connect(func():
 				var link_svc = LinkServiceClass.new()
 				link_svc.unlink_secondary_profile_locally(p_name)
@@ -1312,29 +1674,25 @@ func _populate_cloud_link_section(cloud_link_section: HBoxContainer, reg_p: Dict
 		"revoked":
 			var revoked_badge := PanelContainer.new()
 			revoked_badge.name = "RevokedBadge"
-			var r_style := StyleBoxFlat.new()
-			r_style.bg_color = Color(0.35, 0.1, 0.1, 0.85)
-			r_style.border_color = Color(0.9, 0.35, 0.35, 1.0)
-			r_style.set_border_width_all(1)
-			r_style.set_corner_radius_all(6)
-			r_style.content_margin_left = 10
-			r_style.content_margin_right = 10
-			r_style.content_margin_top = 4
-			r_style.content_margin_bottom = 4
-			revoked_badge.add_theme_stylebox_override("panel", r_style)
+			ThemeManager.apply_glass_pill_style(revoked_badge, ThemeManager.COLOR_ACCENT_CRIMSON, 8)
+			var r_row := HBoxContainer.new()
+			r_row.add_theme_constant_override("separation", 6)
+			r_row.add_child(_UIIcons.create_icon_rect("warning", 14, ThemeManager.COLOR_ACCENT_CRIMSON))
 			var lbl := Label.new()
-			lbl.text = "⚠️ Cloud Access Revoked"
-			lbl.add_theme_color_override("font_color", Color(1.0, 0.75, 0.75))
-			lbl.add_theme_font_size_override("font_size", 13)
-			revoked_badge.add_child(lbl)
+			lbl.text = "Cloud Access Revoked"
+			ThemeManager.apply_ui_font(lbl, 12, "semibold")
+			lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DANGER)
+			r_row.add_child(lbl)
+			revoked_badge.add_child(r_row)
 			cloud_link_section.add_child(revoked_badge)
 
 			var relink_btn := Button.new()
 			relink_btn.name = "RelinkBtn"
-			relink_btn.text = "🔗 Re-link Account"
-			relink_btn.custom_minimum_size = Vector2(170, 38)
+			relink_btn.text = "Re-link Account"
+			relink_btn.custom_minimum_size = Vector2(160, 38)
 			relink_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(relink_btn, 6)
+			ThemeManager.apply_secondary_button_style(relink_btn, 8)
+			_UIIcons.apply_button_icon(relink_btn, "globe", 14, ThemeManager.COLOR_ACCENT_CYAN)
 			relink_btn.pressed.connect(func():
 				_open_link_guest_modal(p_name, str(reg_p.get("email", "")))
 			)
@@ -1386,20 +1744,13 @@ func _on_sync_now_pressed() -> void:
 		return
 	if is_instance_valid(cloud_sync_now_btn):
 		cloud_sync_now_btn.disabled = true
-		cloud_sync_now_btn.text = "⏳ Syncing..."
+		cloud_sync_now_btn.text = "Syncing..."
 	cs.call("sync_all_eligible_profiles", "manual")
 
 
 func _show_primary_confirm_dialog(player_name: String) -> void:
-	primary_confirm_dialog.title = "Set Primary Cloud Profile"
-	primary_confirm_dialog.dialog_text = "Associate local profile '%s' with your signed-in cloud account and sync all of its existing local stats and matches to the cloud?\n\nOnly your Primary Profile (and approved secondary/guest accounts) are synced to Firebase." % player_name
-	primary_confirm_dialog.ok_button_text = "Associate & Sync"
-	primary_confirm_dialog.cancel_button_text = "Cancel"
-
-	for conn in primary_confirm_dialog.confirmed.get_connections():
-		primary_confirm_dialog.confirmed.disconnect(conn["callable"])
-
-	primary_confirm_dialog.confirmed.connect(func():
+	var msg := "Associate local profile '%s' with your signed-in cloud account and sync all of its existing local stats and matches to the cloud?\n\nOnly your Primary Profile (and approved secondary/guest accounts) are synced to Firebase." % player_name
+	_UIModalFrame.confirm(self, "Set Primary Cloud Profile", msg, "Associate & Sync", false, func():
 		var auth = get_node_or_null("/root/CloudAuth")
 		var uid = auth.get_uid() if (auth != null and auth.has_method("get_uid")) else ""
 		MultiplayerManager.set_primary_player(player_name, uid)
@@ -1412,24 +1763,15 @@ func _show_primary_confirm_dialog(player_name: String) -> void:
 				print("[PlayersMenu] Primary link sync failed: %s" % res.get("error", "Unknown error"))
 			_render_player_profile(player_name)
 	)
-	primary_confirm_dialog.popup_centered()
 
 
 func _show_unset_primary_confirm_dialog(player_name: String) -> void:
-	primary_confirm_dialog.title = "Unset Primary Cloud Profile"
-	primary_confirm_dialog.dialog_text = "Remove '%s' as your Primary Cloud Profile?\n\nThis simulator will no longer automatically sync stats or matches for this profile to the cloud." % player_name
-	primary_confirm_dialog.ok_button_text = "Unset Primary"
-	primary_confirm_dialog.cancel_button_text = "Keep Primary"
-
-	for conn in primary_confirm_dialog.confirmed.get_connections():
-		primary_confirm_dialog.confirmed.disconnect(conn["callable"])
-
-	primary_confirm_dialog.confirmed.connect(func():
+	var msg := "Remove '%s' as your Primary Cloud Profile?\n\nThis simulator will no longer automatically sync stats or matches for this profile to the cloud." % player_name
+	_UIModalFrame.confirm(self, "Unset Primary Cloud Profile", msg, "Unset Primary", false, func():
 		MultiplayerManager.set_primary_player("", "")
 		_refresh_players_list()
 		_render_player_profile(player_name)
-	)
-	primary_confirm_dialog.popup_centered()
+	, "Keep Primary")
 
 
 func _check_first_signin_primary_link() -> void:
@@ -1474,6 +1816,57 @@ func _check_first_signin_primary_link() -> void:
 		call_deferred("_show_primary_confirm_dialog", selected_player_name)
 
 
+func _setup_scrollable_profile_dialog(dialog: ConfirmationDialog, content: VBoxContainer, scroll_name: String) -> ScrollContainer:
+	var scroll := ScrollContainer.new()
+	scroll.name = scroll_name
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll)
+	TouchScrollHelper.attach_to(scroll)
+
+	var content_margin := MarginContainer.new()
+	content_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_margin.add_theme_constant_override("margin_left", 4)
+	content_margin.add_theme_constant_override("margin_top", 4)
+	content_margin.add_theme_constant_override("margin_right", 68 if MobilePerformance.is_mobile() else 38)
+	content_margin.add_theme_constant_override("margin_bottom", 8)
+	scroll.add_child(content_margin)
+
+	content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	content.add_theme_constant_override("separation", 14)
+	content_margin.add_child(content)
+
+	dialog.add_child(scroll)
+	return scroll
+
+
+func _compute_clamped_dialog_size(preferred_size: Vector2i) -> Vector2i:
+	var vp_size := Vector2(1728.0, 972.0)
+	var vp := get_viewport()
+	if vp != null:
+		var visible_rect := vp.get_visible_rect().size
+		if visible_rect.x > 0.0 and visible_rect.y > 0.0:
+			vp_size = visible_rect
+	var max_w := maxi(320, int(floor(vp_size.x * 0.92)))
+	var max_h := maxi(300, int(floor(vp_size.y * 0.84)))
+	return Vector2i(mini(preferred_size.x, max_w), mini(preferred_size.y, max_h))
+
+
+func _popup_dialog_clamped(dialog: Window, preferred_size: Vector2i, scroll: ScrollContainer = null) -> void:
+	var target_size := _compute_clamped_dialog_size(preferred_size)
+	dialog.wrap_controls = false
+	dialog.min_size = target_size
+	dialog.size = target_size
+	dialog.popup_centered(target_size)
+	if scroll != null and is_instance_valid(scroll):
+		scroll.scroll_vertical = 0
+		scroll.set_deferred("scroll_vertical", 0)
+
+
 func _open_create_profile_dialog() -> void:
 	for child in create_profile_content.get_children():
 		child.queue_free()
@@ -1510,6 +1903,7 @@ func _open_create_profile_dialog() -> void:
 	email_title.text = "Email Address (auto-populates when clicking email buttons):"
 	email_title.add_theme_font_size_override("font_size", 14)
 	email_title.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	email_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	email_sec.add_child(email_title)
 
 	if not new_player_email_input.gui_input.is_connected(_on_new_player_email_gui_input):
@@ -1589,9 +1983,10 @@ func _open_create_profile_dialog() -> void:
 	skill_sec.add_child(skill_title)
 
 	var skill_hint = Label.new()
-	skill_hint.text = "ℹ️ Tailors your shot recommendations, launch benchmarks, and flaw analysis."
-	skill_hint.add_theme_font_size_override("font_size", 13)
-	skill_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	skill_hint.text = "Tailors your shot recommendations, launch benchmarks, and flaw analysis."
+	ThemeManager.apply_ui_font(skill_hint, 13, "regular")
+	skill_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	skill_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skill_sec.add_child(skill_hint)
 
 	if new_player_skill_opt.get_parent() != null:
@@ -1610,9 +2005,10 @@ func _open_create_profile_dialog() -> void:
 	hand_sec.add_child(hand_title)
 
 	var hand_hint = Label.new()
-	hand_hint.text = "ℹ️ Configures launch monitors requiring handedness tracking (e.g. Square Golf)."
-	hand_hint.add_theme_font_size_override("font_size", 13)
-	hand_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	hand_hint.text = "Configures launch monitors requiring handedness tracking (e.g. Square Golf)."
+	ThemeManager.apply_ui_font(hand_hint, 13, "regular")
+	hand_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	hand_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hand_sec.add_child(hand_hint)
 
 	if new_player_handedness_opt.get_parent() != null:
@@ -1631,9 +2027,10 @@ func _open_create_profile_dialog() -> void:
 	ball_sec.add_child(ball_title)
 
 	var ball_hint = Label.new()
-	ball_hint.text = "ℹ️ Ball is always positioned in a canonical orientation with an alignment arrow directed at the hole."
-	ball_hint.add_theme_font_size_override("font_size", 13)
-	ball_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	ball_hint.text = "Ball is always positioned in a canonical orientation with an alignment arrow directed at the hole."
+	ThemeManager.apply_ui_font(ball_hint, 13, "regular")
+	ball_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	ball_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ball_sec.add_child(ball_hint)
 
 	var ball_hbox = HBoxContainer.new()
@@ -1676,9 +2073,9 @@ func _open_create_profile_dialog() -> void:
 	ball_type_sec.add_child(ball_type_title)
 
 	var ball_type_hint = Label.new()
-	ball_type_hint.text = "ℹ️ Standard uses default physics; Soft adds spin with less rollout; Distance adds speed and rollout with less spin."
-	ball_type_hint.add_theme_font_size_override("font_size", 13)
-	ball_type_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	ball_type_hint.text = "Standard uses default physics; Soft adds spin with less rollout; Distance adds speed and rollout with less spin."
+	ThemeManager.apply_ui_font(ball_type_hint, 13, "regular")
+	ball_type_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 	ball_type_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ball_type_sec.add_child(ball_type_hint)
 
@@ -1686,8 +2083,11 @@ func _open_create_profile_dialog() -> void:
 		new_player_ball_type_opt.get_parent().remove_child(new_player_ball_type_opt)
 	ball_type_sec.add_child(new_player_ball_type_opt)
 
-	create_profile_dialog.popup_centered()
-	new_player_input.call_deferred("grab_focus")
+	_popup_dialog_clamped(create_profile_dialog, Vector2i(720, 760), create_profile_scroll)
+	if not MobilePerformance.is_mobile():
+		new_player_input.call_deferred("grab_focus")
+	if create_profile_scroll != null and is_instance_valid(create_profile_scroll):
+		create_profile_scroll.set_deferred("scroll_vertical", 0)
 
 
 func _update_create_profile_avatar_ui() -> void:
@@ -1782,15 +2182,13 @@ func _select_player(player_name: String) -> void:
 func _on_register_pressed() -> void:
 	var name_text = new_player_input.text.strip_edges()
 	if name_text.is_empty():
-		alert_dialog.dialog_text = "Please enter a valid player name."
-		alert_dialog.popup_centered()
+		_show_alert_modal("Invalid Name", "Please enter a valid player name.")
 		return
 		
 	var registered = MultiplayerManager.get_registered_players()
 	for p in registered:
 		if p.get("name", "").to_lower() == name_text.to_lower():
-			alert_dialog.dialog_text = "A player with this name already exists."
-			alert_dialog.popup_centered()
+			_show_alert_modal("Duplicate Profile", "A player with this name already exists.")
 			return
 			
 	var email_text = new_player_email_input.text.strip_edges()
@@ -1851,7 +2249,7 @@ func _open_avatar_picker(current_path: String, callback: Callable) -> void:
 	avatar_picker_callback = callback
 	avatar_picker_selected_path = current_path
 	_build_avatar_picker_ui()
-	avatar_picker_dialog.popup_centered()
+	_popup_dialog_clamped(avatar_picker_dialog, Vector2i(640, 560))
 	# Grab initial focus on the currently selected avatar or first avatar option
 	var focused_btn := false
 	for entry in avatar_picker_buttons:
@@ -1882,8 +2280,14 @@ func _build_avatar_picker_ui() -> void:
 	avatar_picker_content.add_child(desc_lbl)
 
 	var scroll = ScrollContainer.new()
-	scroll.custom_minimum_size = Vector2(540, 360)
+	scroll.custom_minimum_size = Vector2(0, 220)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll)
+	TouchScrollHelper.attach_to(scroll)
 	avatar_picker_content.add_child(scroll)
 
 	var grid = GridContainer.new()
@@ -1985,19 +2389,19 @@ func _update_avatar_picker_highlights() -> void:
 		style.corner_radius_bottom_left = 8
 		style.corner_radius_bottom_right = 8
 		if path == avatar_picker_selected_path:
-			style.bg_color = Color(0.18, 0.35, 0.25, 0.9)
+			style.bg_color = Color(0.08, 0.25, 0.18, 0.94)
 			style.border_width_left = 3
 			style.border_width_right = 3
 			style.border_width_top = 3
 			style.border_width_bottom = 3
-			style.border_color = Color(0.85, 0.75, 0.2)
+			style.border_color = ThemeManager.COLOR_ACCENT_EMERALD
 		else:
-			style.bg_color = Color(0.12, 0.16, 0.2, 0.6)
+			style.bg_color = Color(0.07, 0.11, 0.16, 0.85)
 			style.border_width_left = 1
 			style.border_width_right = 1
 			style.border_width_top = 1
 			style.border_width_bottom = 1
-			style.border_color = Color(0.25, 0.35, 0.45, 0.5)
+			style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
 		btn.add_theme_stylebox_override("normal", style)
 		var style_hover = style.duplicate()
 		style_hover.bg_color = style.bg_color.lightened(0.1)
@@ -2034,6 +2438,7 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	email_title.text = "Email Address (auto-populates when clicking email buttons):"
 	email_title.add_theme_font_size_override("font_size", 14)
 	email_title.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	email_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	email_sec.add_child(email_title)
 	
 	edit_profile_email_input.name = "EditProfileEmailInput"
@@ -2130,9 +2535,10 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	skill_sec.add_child(skill_title)
 
 	var skill_hint = Label.new()
-	skill_hint.text = "ℹ️ Tailors your shot recommendations, launch benchmarks, and flaw analysis."
-	skill_hint.add_theme_font_size_override("font_size", 13)
-	skill_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	skill_hint.text = "Tailors your shot recommendations, launch benchmarks, and flaw analysis."
+	ThemeManager.apply_ui_font(skill_hint, 13, "regular")
+	skill_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	skill_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	skill_sec.add_child(skill_hint)
 
 	edit_profile_skill_opt = OptionButton.new()
@@ -2158,9 +2564,10 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	hand_sec.add_child(hand_title)
 
 	var hand_hint = Label.new()
-	hand_hint.text = "ℹ️ Configures launch monitors requiring handedness tracking (e.g. Square Golf)."
-	hand_hint.add_theme_font_size_override("font_size", 13)
-	hand_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	hand_hint.text = "Configures launch monitors requiring handedness tracking (e.g. Square Golf)."
+	ThemeManager.apply_ui_font(hand_hint, 13, "regular")
+	hand_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	hand_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hand_sec.add_child(hand_hint)
 
 	edit_profile_handedness_opt = OptionButton.new()
@@ -2184,9 +2591,10 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	ball_sec.add_child(ball_title)
 
 	var ball_hint = Label.new()
-	ball_hint.text = "ℹ️ Ball is always positioned in a canonical orientation with an alignment arrow directed at the hole."
-	ball_hint.add_theme_font_size_override("font_size", 13)
-	ball_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	ball_hint.text = "Ball is always positioned in a canonical orientation with an alignment arrow directed at the hole."
+	ThemeManager.apply_ui_font(ball_hint, 13, "regular")
+	ball_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	ball_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ball_sec.add_child(ball_hint)
 
 	var ball_hbox = HBoxContainer.new()
@@ -2238,9 +2646,9 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	ball_type_sec.add_child(ball_type_title)
 
 	var ball_type_hint = Label.new()
-	ball_type_hint.text = "ℹ️ Standard uses default physics; Soft adds spin with less rollout; Distance adds speed and rollout with less spin."
-	ball_type_hint.add_theme_font_size_override("font_size", 13)
-	ball_type_hint.add_theme_color_override("font_color", Color(0.65, 0.85, 1.0))
+	ball_type_hint.text = "Standard uses default physics; Soft adds spin with less rollout; Distance adds speed and rollout with less spin."
+	ThemeManager.apply_ui_font(ball_type_hint, 13, "regular")
+	ball_type_hint.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 	ball_type_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ball_type_sec.add_child(ball_type_hint)
 
@@ -2283,18 +2691,21 @@ func _open_edit_profile_dialog(player_name: String) -> void:
 	bag_hbox.add_child(bag_status_lbl)
 
 	var open_bag_btn = Button.new()
-	open_bag_btn.text = "🎒 Build Your Bag..."
+	open_bag_btn.text = "Build Your Bag..."
 	open_bag_btn.custom_minimum_size = Vector2(200, 48)
-	open_bag_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_primary_button_style(open_bag_btn, 6)
+	ThemeManager.apply_primary_button_style(open_bag_btn, 8)
+	_UIIcons.apply_button_icon(open_bag_btn, "golf_bag", 18, ThemeManager.COLOR_TEXT_PRIMARY)
 	open_bag_btn.pressed.connect(func():
 		edit_profile_dialog.hide()
 		_switch_to_bag_tab()
 	)
 	bag_hbox.add_child(open_bag_btn)
 	
-	edit_profile_dialog.popup_centered()
-	edit_profile_email_input.call_deferred("grab_focus")
+	_popup_dialog_clamped(edit_profile_dialog, Vector2i(720, 760), edit_profile_scroll)
+	if not MobilePerformance.is_mobile():
+		edit_profile_email_input.call_deferred("grab_focus")
+	if edit_profile_scroll != null and is_instance_valid(edit_profile_scroll):
+		edit_profile_scroll.set_deferred("scroll_vertical", 0)
 
 
 func _on_edit_profile_email_gui_input(ev: InputEvent) -> void:
@@ -2410,8 +2821,8 @@ func _request_clear_club_data(club_name: String, display_name: String, count: in
 	if selected_player_name.is_empty():
 		return
 	pending_club_to_clear = club_name
-	clear_club_confirm_dialog.dialog_text = "Are you sure you want to clear shot data for %s for %s?\n\nThis will reset all %d recorded shots for this club and cannot be undone." % [display_name, selected_player_name, count]
-	clear_club_confirm_dialog.popup_centered()
+	var msg := "Are you sure you want to clear shot data for %s for %s?\n\nThis will reset all %d recorded shots for this club and cannot be undone." % [display_name, selected_player_name, count]
+	_UIModalFrame.confirm(self, "Clear Club Shot Data", msg, "Clear Club Data", true, _confirm_clear_club_shot_data)
 
 func _confirm_clear_club_shot_data() -> void:
 	if not selected_player_name.is_empty() and not pending_club_to_clear.is_empty():
@@ -2422,17 +2833,26 @@ func _confirm_clear_club_shot_data() -> void:
 func _render_empty_stats() -> void:
 	for child in stats_panel.get_children():
 		child.queue_free()
-		
-	var center = CenterContainer.new()
+
+	var center := CenterContainer.new()
 	center.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	center.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	stats_panel.add_child(center)
-	
-	var lbl = Label.new()
-	lbl.text = "Select a player from the registry to view stats & manage profiles."
-	lbl.add_theme_font_size_override("font_size", 22)
-	lbl.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
-	center.add_child(lbl)
+
+	var empty_vbox := VBoxContainer.new()
+	empty_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	empty_vbox.add_theme_constant_override("separation", 12)
+	center.add_child(empty_vbox)
+
+	var icon_rect := _UIIcons.create_icon_rect("user_avatar", 48, ThemeManager.COLOR_TEXT_DIM)
+	icon_rect.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	empty_vbox.add_child(icon_rect)
+
+	var lbl := Label.new()
+	lbl.text = "Select a golfer from the roster to inspect stats, clubs, and analytics."
+	ThemeManager.apply_ui_font(lbl, 18, "medium")
+	lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	empty_vbox.add_child(lbl)
 
 func _render_player_profile(player_name: String) -> void:
 	for child in stats_panel.get_children():
@@ -2478,7 +2898,7 @@ func _render_player_profile(player_name: String) -> void:
 		clbl.text = player_name.substr(0, 1).to_upper()
 		clbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		clbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		clbl.add_theme_font_size_override("font_size", 28)
+		ThemeManager.apply_display_font(clbl, 28, "bold")
 		clbl.add_theme_color_override("font_color", Color.WHITE)
 		circ.add_child(clbl)
 		header_hbox.add_child(circ)
@@ -2498,8 +2918,8 @@ func _render_player_profile(player_name: String) -> void:
 
 	var name_lbl = Label.new()
 	name_lbl.text = player_name
-	name_lbl.add_theme_font_size_override("font_size", 32)
-	name_lbl.add_theme_color_override("font_color", Color.WHITE)
+	ThemeManager.apply_display_font(name_lbl, 34, "bold")
+	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	name_row.add_child(name_lbl)
 
 	var p_tee = reg_p.get("preferred_tee", "")
@@ -2525,25 +2945,27 @@ func _render_player_profile(player_name: String) -> void:
 			var primary_badge = Button.new()
 			primary_badge.name = "PrimaryProfileBtn"
 			if is_syncing:
-				primary_badge.text = "★ Primary Cloud Profile (Syncing...)"
+				primary_badge.text = "Primary Cloud Profile (Syncing...)"
 			elif last_synced_at > 0.0 and not is_dirty:
-				primary_badge.text = "★ Primary Cloud Profile (Synced)"
+				primary_badge.text = "Primary Cloud Profile (Synced)"
 			else:
-				primary_badge.text = "★ Primary Cloud Profile (Sync Pending)"
+				primary_badge.text = "Primary Cloud Profile (Sync Pending)"
 
-			primary_badge.custom_minimum_size = Vector2(250, 38)
+			primary_badge.custom_minimum_size = Vector2(240, 38)
 			primary_badge.focus_mode = Control.FOCUS_ALL
+			ThemeManager.apply_ui_font(primary_badge, 13, "semibold")
+			_UIIcons.apply_button_icon(primary_badge, "crown", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 			var p_style = StyleBoxFlat.new()
 			if last_synced_at > 0.0 and not is_dirty:
-				p_style.bg_color = Color(0.12, 0.35, 0.18, 0.95)
-				p_style.border_color = Color(0.35, 0.85, 0.45, 1.0)
-				primary_badge.add_theme_color_override("font_color", Color(0.9, 1.0, 0.9))
+				p_style.bg_color = Color(0.06, 0.25, 0.16, 0.94)
+				p_style.border_color = ThemeManager.COLOR_ACCENT_EMERALD
+				primary_badge.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 			else:
-				p_style.bg_color = Color(0.35, 0.25, 0.08, 0.95)
-				p_style.border_color = Color(0.95, 0.75, 0.2, 1.0)
-				primary_badge.add_theme_color_override("font_color", Color(1.0, 0.9, 0.6))
-			p_style.set_border_width_all(2)
-			p_style.set_corner_radius_all(6)
+				p_style.bg_color = Color(0.24, 0.16, 0.05, 0.94)
+				p_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
+				primary_badge.add_theme_color_override("font_color", Color("#FDE68A"))
+			p_style.set_border_width_all(1)
+			p_style.set_corner_radius_all(8)
 			p_style.content_margin_left = 12.0
 			p_style.content_margin_right = 12.0
 			primary_badge.add_theme_stylebox_override("normal", p_style)
@@ -2555,15 +2977,16 @@ func _render_player_profile(player_name: String) -> void:
 
 			var sync_primary_btn = Button.new()
 			sync_primary_btn.name = "SyncPrimaryBtn"
-			sync_primary_btn.text = "🔄 Sync Now"
-			sync_primary_btn.custom_minimum_size = Vector2(110, 38)
+			sync_primary_btn.text = "Sync Now"
+			sync_primary_btn.custom_minimum_size = Vector2(115, 38)
 			sync_primary_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(sync_primary_btn, 6)
+			ThemeManager.apply_secondary_button_style(sync_primary_btn, 8)
+			_UIIcons.apply_button_icon(sync_primary_btn, "refresh", 14, ThemeManager.COLOR_ACCENT_EMERALD)
 			sync_primary_btn.pressed.connect(func():
 				if cs != null and cs.has_method("sync_single_profile"):
 					if cs.has_method("can_manual_sync") and not cs.can_manual_sync():
 						return
-					sync_primary_btn.text = "⏳..."
+					sync_primary_btn.text = "Syncing..."
 					sync_primary_btn.disabled = true
 					var uid_to_sync = str(reg_p.get("cloud_uid", ""))
 					if uid_to_sync.is_empty() and auth != null and auth.has_method("get_uid"):
@@ -2577,10 +3000,11 @@ func _render_player_profile(player_name: String) -> void:
 		else:
 			var set_primary_btn = Button.new()
 			set_primary_btn.name = "PrimaryProfileBtn"
-			set_primary_btn.text = "☆ Set as Primary Cloud Profile"
-			set_primary_btn.custom_minimum_size = Vector2(250, 38)
+			set_primary_btn.text = "Set as Primary Cloud Profile"
+			set_primary_btn.custom_minimum_size = Vector2(235, 38)
 			set_primary_btn.focus_mode = Control.FOCUS_ALL
-			ThemeManager.apply_secondary_button_style(set_primary_btn, 6)
+			ThemeManager.apply_secondary_button_style(set_primary_btn, 8)
+			_UIIcons.apply_button_icon(set_primary_btn, "crown", 15, ThemeManager.COLOR_ACCENT_GOLD)
 			set_primary_btn.pressed.connect(func():
 				_show_primary_confirm_dialog(player_name)
 			)
@@ -2588,10 +3012,11 @@ func _render_player_profile(player_name: String) -> void:
 	else:
 		var offline_primary_btn = Button.new()
 		offline_primary_btn.name = "PrimaryProfileBtn"
-		offline_primary_btn.text = "☁ Sign in to set as Primary Cloud Profile"
-		offline_primary_btn.custom_minimum_size = Vector2(270, 38)
+		offline_primary_btn.text = "Sign in to set Primary Cloud"
+		offline_primary_btn.custom_minimum_size = Vector2(235, 38)
 		offline_primary_btn.focus_mode = Control.FOCUS_ALL
-		ThemeManager.apply_secondary_button_style(offline_primary_btn, 6)
+		ThemeManager.apply_secondary_button_style(offline_primary_btn, 8)
+		_UIIcons.apply_button_icon(offline_primary_btn, "cloud_sync", 15, ThemeManager.COLOR_ACCENT_CYAN)
 		offline_primary_btn.pressed.connect(func():
 			_pending_primary_link_player = player_name
 			_open_account_modal()
@@ -2607,31 +3032,31 @@ func _render_player_profile(player_name: String) -> void:
 
 	var edit_profile_btn = Button.new()
 	edit_profile_btn.name = "EditProfileBtn"
-	edit_profile_btn.text = "✏️ Edit Profile"
-	edit_profile_btn.custom_minimum_size = Vector2(160, 50)
-	edit_profile_btn.add_theme_font_size_override("font_size", 17)
-	ThemeManager.apply_secondary_button_style(edit_profile_btn, 6)
+	edit_profile_btn.text = "Edit Profile"
+	edit_profile_btn.custom_minimum_size = Vector2(150, 48)
+	ThemeManager.apply_secondary_button_style(edit_profile_btn, 8)
+	_UIIcons.apply_button_icon(edit_profile_btn, "edit", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	edit_profile_btn.pressed.connect(func(): _open_edit_profile_dialog(player_name))
 	header_hbox.add_child(edit_profile_btn)
-	
+
 	# Divider
 	var divider = ColorRect.new()
-	divider.custom_minimum_size = Vector2(0, 2)
-	divider.color = Color(0.3, 0.4, 0.5, 0.4)
+	divider.custom_minimum_size = Vector2(0, 1)
+	divider.color = ThemeManager.COLOR_BORDER_SUBTLE
 	main_layout.add_child(divider)
-	
-	# TabContainer for Stats and Achievements
+
+	# TabContainer for Stats and Achievements (Broadcast Tab Chrome)
 	var tabs = TabContainer.new()
 	tabs.name = "TabContainer"
 	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tabs.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	tabs.add_theme_font_size_override("font_size", 16)
+	_style_tab_container(tabs)
 	main_layout.add_child(tabs)
-	
-	# --- TAB 1: Career Overview ---
+
+	# --- TAB 1: Overview & Records ---
 	var overview_vbox = VBoxContainer.new()
-	overview_vbox.name = "📊 Overview & Records"
-	overview_vbox.add_theme_constant_override("separation", 16)
+	overview_vbox.name = "Overview & Records"
+	overview_vbox.add_theme_constant_override("separation", 14)
 	overview_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	overview_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tabs.add_child(overview_vbox)
@@ -2639,16 +3064,7 @@ func _render_player_profile(player_name: String) -> void:
 	# Profile Info Section Card
 	var profile_panel = PanelContainer.new()
 	profile_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var prof_box = StyleBoxFlat.new()
-	prof_box.bg_color = Color(0.12, 0.16, 0.22, 0.75)
-	prof_box.border_color = Color(0.25, 0.35, 0.45, 0.7)
-	prof_box.set_border_width_all(1)
-	prof_box.set_corner_radius_all(8)
-	prof_box.content_margin_left = 16.0
-	prof_box.content_margin_right = 16.0
-	prof_box.content_margin_top = 12.0
-	prof_box.content_margin_bottom = 12.0
-	profile_panel.add_theme_stylebox_override("panel", prof_box)
+	ThemeManager.apply_broadcast_card_style(profile_panel, ThemeManager.COLOR_ACCENT_GOLD, false, 10, 14)
 	overview_vbox.add_child(profile_panel)
 
 	var prof_vbox = VBoxContainer.new()
@@ -2658,89 +3074,106 @@ func _render_player_profile(player_name: String) -> void:
 
 	var prof_title = Label.new()
 	prof_title.text = "Player Details"
-	prof_title.add_theme_font_size_override("font_size", 17)
+	ThemeManager.apply_display_font(prof_title, 19, "bold")
 	prof_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 	prof_vbox.add_child(prof_title)
 
 	var prof_grid = GridContainer.new()
 	prof_grid.columns = 3
-	prof_grid.add_theme_constant_override("h_separation", 32)
-	prof_grid.add_theme_constant_override("v_separation", 8)
+	prof_grid.add_theme_constant_override("h_separation", 28)
+	prof_grid.add_theme_constant_override("v_separation", 10)
 	prof_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	prof_vbox.add_child(prof_grid)
 
-	var add_detail_item = func(label_text: String, value_text: String, val_color: Color):
+	var add_detail_item = func(label_text: String, value_text: String, val_color: Color, icon_id: String, extra_node: Control = null):
+		var item_hbox = HBoxContainer.new()
+		item_hbox.add_theme_constant_override("separation", 10)
+		item_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if extra_node != null:
+			item_hbox.add_child(extra_node)
+		else:
+			var ic := _UIIcons.create_icon_rect(icon_id, 18, val_color)
+			ic.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			item_hbox.add_child(ic)
 		var item_vbox = VBoxContainer.new()
 		item_vbox.add_theme_constant_override("separation", 2)
 		var l = Label.new()
 		l.text = label_text
-		l.add_theme_font_size_override("font_size", 12)
-		l.add_theme_color_override("font_color", Color(0.65, 0.7, 0.75))
+		ThemeManager.apply_ui_font(l, 12, "semibold")
+		l.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 		item_vbox.add_child(l)
 		var v = Label.new()
 		v.text = value_text
-		v.add_theme_font_size_override("font_size", 15)
+		ThemeManager.apply_ui_font(v, 14, "semibold")
 		v.add_theme_color_override("font_color", val_color)
 		item_vbox.add_child(v)
-		prof_grid.add_child(item_vbox)
+		item_hbox.add_child(item_vbox)
+		prof_grid.add_child(item_hbox)
 
 	var email_display = p_email if not p_email.is_empty() else "None set"
-	var email_color = Color(0.75, 0.88, 1.0) if not p_email.is_empty() else Color(0.6, 0.6, 0.6)
-	add_detail_item.call("Email", "✉ " + email_display, email_color)
+	var email_color = ThemeManager.COLOR_ACCENT_CYAN_BRIGHT if not p_email.is_empty() else ThemeManager.COLOR_TEXT_DIM
+	add_detail_item.call("Email", email_display, email_color, "mail")
 
-	var tee_color = Color(0.8, 0.9, 1.0)
+	var tee_color = ThemeManager.COLOR_TEXT_SECONDARY
 	if not p_tee.is_empty():
 		match p_tee.to_lower():
-			"blue": tee_color = Color(0.4, 0.7, 1.0)
-			"red": tee_color = Color(1.0, 0.45, 0.45)
-			"white": tee_color = Color(0.95, 0.95, 0.95)
-			"black": tee_color = Color(0.7, 0.7, 0.7)
-			"gold": tee_color = Color(1.0, 0.85, 0.3)
+			"blue": tee_color = Color("#60A5FA")
+			"red": tee_color = Color("#F87171")
+			"white": tee_color = Color("#F8FAFC")
+			"black": tee_color = Color("#94A3B8")
+			"gold": tee_color = Color("#FBBF24")
 	var tee_display = p_tee if not p_tee.is_empty() else "None"
-	add_detail_item.call("Preferred Tee", "⛳ " + tee_display, tee_color)
+	add_detail_item.call("Preferred Tee", tee_display, tee_color, "flag_pin")
 
 	var p_skill = reg_p.get("skill_level", "mid_handicap")
-	add_detail_item.call("Skill Level", "🎯 " + _skill_key_to_display(p_skill), Color(0.4, 0.9, 0.6))
+	add_detail_item.call("Skill Level", _skill_key_to_display(p_skill), ThemeManager.COLOR_TEXT_SUCCESS, "target_reticle")
 
 	var p_hand = int(reg_p.get("handedness", 0))
-	add_detail_item.call("Dexterity", "🏌️ " + ("Left-Handed" if p_hand == 1 else "Right-Handed"), Color(0.95, 0.82, 0.45))
+	add_detail_item.call("Dexterity", "Left-Handed" if p_hand == 1 else "Right-Handed", ThemeManager.COLOR_TEXT_GOLD, "sliders")
 
 	var p_ball = reg_p.get("ball_graphic", "single_line")
-	add_detail_item.call("Ball Alignment", "⚪ " + _ball_graphic_id_to_name(p_ball), Color(0.85, 0.88, 1.0))
+	var ball_preview := _create_ball_preview_icon(p_ball, p_avatar, player_name, Vector2(28, 28))
+	ball_preview.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	add_detail_item.call("Ball Alignment", _ball_graphic_id_to_name(p_ball), Color("#E2E8F0"), "golf_ball", ball_preview)
 
 	var p_ball_type = reg_p.get("ball_type", "standard")
-	add_detail_item.call("Ball Type", "🏌️ " + _ball_type_id_to_name(p_ball_type), Color(0.82, 0.94, 0.88))
-	
-	# Stats Grid Layout
+	add_detail_item.call("Ball Type", _ball_type_id_to_name(p_ball_type), ThemeManager.COLOR_ACCENT_EMERALD_HOVER, "golf_ball")
+
+	# Stats KPI Grid Layout
 	var grid = GridContainer.new()
 	grid.columns = 4
-	grid.add_theme_constant_override("h_separation", 36)
-	grid.add_theme_constant_override("v_separation", 14)
+	grid.add_theme_constant_override("h_separation", 14)
+	grid.add_theme_constant_override("v_separation", 12)
 	overview_vbox.add_child(grid)
-	
+
 	var add_stat_box = func(label_text: String, value_text: String):
+		var kpi := PanelContainer.new()
+		kpi.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_card_panel_style(kpi, false, 10, 14, 10, 14, 10)
 		var vbox = VBoxContainer.new()
-		
+		vbox.add_theme_constant_override("separation", 3)
+		kpi.add_child(vbox)
+
 		var val_lbl = Label.new()
 		val_lbl.text = value_text
-		val_lbl.add_theme_font_size_override("font_size", 26)
-		val_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+		ThemeManager.apply_mono_font(val_lbl, 22, "bold")
+		val_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 		vbox.add_child(val_lbl)
-		
+
 		var lbl = Label.new()
 		lbl.text = label_text
-		lbl.add_theme_font_size_override("font_size", 14)
-		lbl.add_theme_color_override("font_color", Color(0.7, 0.7, 0.7))
+		ThemeManager.apply_ui_font(lbl, 12, "medium")
+		lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		vbox.add_child(lbl)
-		
-		grid.add_child(vbox)
-		
+
+		grid.add_child(kpi)
+
 	add_stat_box.call("Total Matches Played", str(stats["matches_played"]))
 	add_stat_box.call("Multiplayer Wins", str(stats["wins"]))
 	add_stat_box.call("Multiplayer Losses", str(stats["losses"]))
 	add_stat_box.call("Multiplayer Ties", str(stats["ties"]))
 	add_stat_box.call("Single Player Completed", str(stats["single_player_completed"]))
-	
+
 	var avg_par_str = "---"
 	if stats["avg_to_par_valid"]:
 		var val = stats["avg_to_par"]
@@ -2751,49 +3184,50 @@ func _render_player_profile(player_name: String) -> void:
 		else:
 			avg_par_str = "Even (E)"
 	add_stat_box.call("Avg +/- Par per Round", avg_par_str)
-	
+
 	var drive_str = "---"
 	if stats["longest_drive"] > 0:
 		drive_str = "%.1f yds" % stats["longest_drive"]
 	add_stat_box.call("Longest Drive", drive_str)
-	
+
 	var putt_str = "---"
 	if stats.get("longest_putt_ft", 0.0) > 0:
 		putt_str = "%.1f ft" % stats["longest_putt_ft"]
 	add_stat_box.call("Longest Putt", putt_str)
-	add_stat_box.call("Preferred Tee", p_tee if not p_tee.is_empty() else "None")
-	
+
 	var records_lbl = Label.new()
-	records_lbl.text = "Best completed scores per course:"
-	records_lbl.add_theme_font_size_override("font_size", 18)
-	records_lbl.add_theme_color_override("font_color", Color(0.8, 0.8, 0.8))
+	records_lbl.text = "BEST COMPLETED SCORES PER COURSE"
+	ThemeManager.apply_ui_font(records_lbl, 13, "bold")
+	records_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 	overview_vbox.add_child(records_lbl)
-	
+
 	var records_scroll = ScrollContainer.new()
-	records_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(records_scroll, 28)
 	overview_vbox.add_child(records_scroll)
-	
+
 	var records_vbox = VBoxContainer.new()
-	records_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	records_scroll.add_child(records_vbox)
-	
+	records_vbox.add_theme_constant_override("separation", 6)
+	_configure_tab_scroll(records_scroll, records_vbox, "RecordsScroll")
+
 	var best_courses_dict = stats["best_courses"]
 	if best_courses_dict.is_empty():
 		var no_records = Label.new()
 		no_records.text = "No completed course matches recorded yet."
-		no_records.add_theme_font_size_override("font_size", 15)
-		no_records.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
+		ThemeManager.apply_ui_font(no_records, 14, "regular")
+		no_records.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 		records_vbox.add_child(no_records)
 	else:
 		for course_name in best_courses_dict:
 			var record_data = best_courses_dict[course_name]
+			var rec_row := HBoxContainer.new()
+			rec_row.add_theme_constant_override("separation", 8)
+			rec_row.add_child(_UIIcons.create_icon_rect("flag_pin", 16, ThemeManager.COLOR_ACCENT_EMERALD))
 			var record_lbl = Label.new()
-			record_lbl.text = "  ⛳  %s:  %s" % [course_name, record_data["str"]]
-			record_lbl.add_theme_font_size_override("font_size", 17)
-			record_lbl.add_theme_color_override("font_color", Color(0.9, 0.9, 0.9))
-			records_vbox.add_child(record_lbl)
-			
+			record_lbl.text = "%s:  %s" % [course_name, record_data["str"]]
+			ThemeManager.apply_mono_font(record_lbl, 15, "medium")
+			record_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+			rec_row.add_child(record_lbl)
+			records_vbox.add_child(rec_row)
+
 	# --- TAB 2: Club Distances & Shot History ---
 	var club_vbox = _build_club_distances_tab(player_name)
 	tabs.add_child(club_vbox)
@@ -2804,132 +3238,119 @@ func _render_player_profile(player_name: String) -> void:
 
 	# --- TAB 4: Achievements Gallery ---
 	var ach_vbox = VBoxContainer.new()
-	ach_vbox.name = "🏆 Achievements"
+	ach_vbox.name = "Achievements"
 	ach_vbox.add_theme_constant_override("separation", 12)
 	ach_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ach_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	tabs.add_child(ach_vbox)
-	
+
 	var all_ach = AchievementManager.get_all_achievements()
 	var unlocked_map = AchievementManager.get_unlocked_achievements(player_name)
 	var unlocked_count = unlocked_map.size()
 	var total_count = all_ach.size()
 	var percent = int((float(unlocked_count) / float(total_count)) * 100.0) if total_count > 0 else 0
-	
+
+	var ach_hdr_row := HBoxContainer.new()
+	ach_hdr_row.add_theme_constant_override("separation", 8)
+	ach_hdr_row.add_child(_UIIcons.create_icon_rect("trophy", 18, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT))
 	var ach_summary_lbl = Label.new()
 	ach_summary_lbl.text = "Unlocked: %d / %d (%d%%)" % [unlocked_count, total_count, percent]
-	ach_summary_lbl.add_theme_font_size_override("font_size", 18)
-	ach_summary_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-	ach_vbox.add_child(ach_summary_lbl)
-	
+	ThemeManager.apply_mono_font(ach_summary_lbl, 16, "bold")
+	ach_summary_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	ach_hdr_row.add_child(ach_summary_lbl)
+	ach_vbox.add_child(ach_hdr_row)
+
 	var ach_scroll = ScrollContainer.new()
-	ach_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(ach_scroll, 28)
 	ach_vbox.add_child(ach_scroll)
-	
+
 	var ach_grid = GridContainer.new()
 	ach_grid.columns = 2
-	ach_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	ach_grid.add_theme_constant_override("h_separation", 14)
 	ach_grid.add_theme_constant_override("v_separation", 12)
-	ach_scroll.add_child(ach_grid)
-	
+	_configure_tab_scroll(ach_scroll, ach_grid, "AchievementsScroll")
+
 	for ach in all_ach:
 		var ach_id = ach.get("id", "")
 		var is_unlocked = unlocked_map.has(ach_id)
-		
+
 		var card = PanelContainer.new()
-		card.custom_minimum_size = Vector2(280, 80)
+		card.custom_minimum_size = Vector2(280, 82)
 		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		
-		var card_style = StyleBoxFlat.new()
-		card_style.corner_radius_top_left = 8
-		card_style.corner_radius_top_right = 8
-		card_style.corner_radius_bottom_left = 8
-		card_style.corner_radius_bottom_right = 8
-		card_style.content_margin_left = 10
-		card_style.content_margin_top = 8
-		card_style.content_margin_right = 10
-		card_style.content_margin_bottom = 8
-		
 		if is_unlocked:
-			card_style.bg_color = Color(0.12, 0.2, 0.12, 0.85)
-			card_style.border_width_left = 2
-			card_style.border_width_top = 2
-			card_style.border_width_right = 2
-			card_style.border_width_bottom = 2
-			card_style.border_color = Color(0.95, 0.76, 0.2, 0.9)
+			ThemeManager.apply_broadcast_card_style(card, ThemeManager.COLOR_ACCENT_GOLD, false, 10, 12)
 		else:
-			card_style.bg_color = Color(0.06, 0.08, 0.06, 0.45)
-			card_style.border_width_left = 1
-			card_style.border_width_top = 1
-			card_style.border_width_right = 1
-			card_style.border_width_bottom = 1
-			card_style.border_color = Color(0.2, 0.25, 0.2, 0.4)
-			
-		card.add_theme_stylebox_override("panel", card_style)
-		
+			ThemeManager.apply_card_panel_style(card, false, 10, 12, 10, 12, 10)
+
 		var card_hbox = HBoxContainer.new()
 		card_hbox.add_theme_constant_override("separation", 10)
 		card.add_child(card_hbox)
-		
+
 		var icon_rect = TextureRect.new()
-		icon_rect.custom_minimum_size = Vector2(52, 52)
+		icon_rect.custom_minimum_size = Vector2(48, 48)
 		icon_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 		icon_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-		
+
 		var b_path = ach.get("badge_path", "")
 		if ResourceLoader.exists(b_path):
 			icon_rect.texture = load(b_path)
-			
+		else:
+			icon_rect.texture = _UIIcons.get_icon("trophy", 48)
+
 		if not is_unlocked:
 			icon_rect.modulate = Color(0.35, 0.35, 0.35, 0.45)
-			
+
 		card_hbox.add_child(icon_rect)
-		
+
 		var ach_info_vbox = VBoxContainer.new()
 		ach_info_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		ach_info_vbox.add_theme_constant_override("separation", 2)
 		card_hbox.add_child(ach_info_vbox)
-		
+
 		var title_l = Label.new()
 		title_l.text = ach.get("title", "Achievement")
-		title_l.add_theme_font_size_override("font_size", 15)
+		ThemeManager.apply_ui_font(title_l, 15, "bold")
 		if is_unlocked:
-			title_l.add_theme_color_override("font_color", Color(1.0, 0.92, 0.55))
+			title_l.add_theme_color_override("font_color", Color("#FDE68A"))
 		else:
-			title_l.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+			title_l.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		ach_info_vbox.add_child(title_l)
-		
+
 		var desc_l = Label.new()
 		desc_l.text = ach.get("description", "")
-		desc_l.add_theme_font_size_override("font_size", 12)
-		desc_l.add_theme_color_override("font_color", Color(0.7, 0.75, 0.7) if is_unlocked else Color(0.45, 0.45, 0.45))
+		ThemeManager.apply_ui_font(desc_l, 12, "regular")
+		desc_l.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY if is_unlocked else ThemeManager.COLOR_TEXT_DIM)
 		desc_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		ach_info_vbox.add_child(desc_l)
-		
+
+		var status_row := HBoxContainer.new()
+		status_row.add_theme_constant_override("separation", 5)
+		ach_info_vbox.add_child(status_row)
+
 		var status_l = Label.new()
 		if is_unlocked:
+			status_row.add_child(_UIIcons.create_icon_rect("check", 12, ThemeManager.COLOR_TEXT_SUCCESS))
 			var unix_t = unlocked_map[ach_id].get("unlocked_at", 0)
 			var date_str = Time.get_date_string_from_unix_time(int(unix_t)) if unix_t > 0 else ""
-			status_l.text = "✓ Unlocked %s" % date_str if not date_str.is_empty() else "✓ Unlocked"
-			status_l.add_theme_color_override("font_color", Color(0.3, 0.9, 0.4))
+			status_l.text = "Unlocked %s" % date_str if not date_str.is_empty() else "Unlocked"
+			status_l.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 		elif ach_id == "all_heckles":
+			status_row.add_child(_UIIcons.create_icon_rect("lock", 12, ThemeManager.COLOR_ACCENT_GOLD))
 			var heard_count = AchievementManager.get_heard_heckles_count(player_name)
 			var total_count_heckles = AchievementManager.get_total_heckles_count()
-			status_l.text = "🔒 %d / %d Heard" % [heard_count, total_count_heckles]
-			status_l.add_theme_color_override("font_color", Color(0.85, 0.7, 0.3))
+			status_l.text = "%d / %d Heard" % [heard_count, total_count_heckles]
+			status_l.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 		else:
-			status_l.text = "🔒 Locked"
-			status_l.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
-		status_l.add_theme_font_size_override("font_size", 11)
-		ach_info_vbox.add_child(status_l)
-		
+			status_row.add_child(_UIIcons.create_icon_rect("lock", 12, ThemeManager.COLOR_TEXT_DIM))
+			status_l.text = "Locked"
+			status_l.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		ThemeManager.apply_ui_font(status_l, 11, "semibold")
+		status_row.add_child(status_l)
+
 		ach_grid.add_child(card)
-		
-	# --- TAB 3: Video Swing Recommendations ---
+
+	# --- TAB 5: Swing & Delivery Tendencies ---
 	var swing_vbox = VBoxContainer.new()
-	swing_vbox.name = "🎯 Swing Recommendations"
+	swing_vbox.name = "Swing Recommendations"
 	swing_vbox.add_theme_constant_override("separation", 14)
 	swing_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	swing_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -2953,41 +3374,43 @@ func _render_player_profile(player_name: String) -> void:
 	var prev_analyzed: int = int(issues_meta.get(prev_month_key, {}).get("analyzed_shots", 0)) if not prev_month_key.is_empty() else 0
 
 	var swing_scroll = ScrollContainer.new()
-	swing_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(swing_scroll, 28)
 	swing_vbox.add_child(swing_scroll)
 
 	var swing_content_vbox = VBoxContainer.new()
-	swing_content_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	swing_content_vbox.add_theme_constant_override("separation", 16)
-	swing_scroll.add_child(swing_content_vbox)
+	_configure_tab_scroll(swing_scroll, swing_content_vbox, "SwingScroll")
 
 	if all_time_issues.is_empty():
 		var empty_swing_lbl = Label.new()
 		empty_swing_lbl.text = "No swing recommendations recorded yet.\nTurn on Shot Analysis and/or Golfer Camera during Driving Range, Course Play, or Practice to track swing fixes!"
-		empty_swing_lbl.add_theme_font_size_override("font_size", 16)
-		empty_swing_lbl.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6))
+		ThemeManager.apply_ui_font(empty_swing_lbl, 15, "regular")
+		empty_swing_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 		swing_content_vbox.add_child(empty_swing_lbl)
 	else:
 		# Monthly section
 		var cur_month_data: Dictionary = monthly_issues.get(current_month_key, {})
+		var month_hdr_row := HBoxContainer.new()
+		month_hdr_row.add_theme_constant_override("separation", 8)
+		month_hdr_row.add_child(_UIIcons.create_icon_rect("calendar", 18, ThemeManager.COLOR_ACCENT_CYAN))
 		var month_hdr = Label.new()
 		var analyzed_suffix: String = (" · %d shots analyzed" % cur_analyzed) if cur_analyzed > 0 else ""
-		month_hdr.text = "📅 Current Month Running Totals (%s%s)" % [current_month_name, analyzed_suffix]
-		month_hdr.add_theme_font_size_override("font_size", 18)
-		month_hdr.add_theme_color_override("font_color", Color(0.3, 0.8, 1.0))
-		swing_content_vbox.add_child(month_hdr)
+		month_hdr.text = "Current Month Running Totals (%s%s)" % [current_month_name, analyzed_suffix]
+		ThemeManager.apply_display_font(month_hdr, 20, "bold")
+		month_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
+		month_hdr_row.add_child(month_hdr)
+		swing_content_vbox.add_child(month_hdr_row)
 
 		if cur_month_data.is_empty():
 			var no_m = Label.new()
 			no_m.text = "No swing recommendations recorded for %s." % current_month_name
-			no_m.add_theme_font_size_override("font_size", 14)
-			no_m.add_theme_color_override("font_color", Color(0.5, 0.5, 0.5))
+			ThemeManager.apply_ui_font(no_m, 14, "regular")
+			no_m.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 			swing_content_vbox.add_child(no_m)
 		else:
 			var m_grid = GridContainer.new()
 			m_grid.columns = 2
-			m_grid.add_theme_constant_override("h_separation", 16)
+			m_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			m_grid.add_theme_constant_override("h_separation", 14)
 			m_grid.add_theme_constant_override("v_separation", 10)
 			swing_content_vbox.add_child(m_grid)
 
@@ -3006,15 +3429,20 @@ func _render_player_profile(player_name: String) -> void:
 				m_grid.add_child(card)
 
 		# All-Time Section
+		var at_hdr_row := HBoxContainer.new()
+		at_hdr_row.add_theme_constant_override("separation", 8)
+		at_hdr_row.add_child(_UIIcons.create_icon_rect("trophy", 18, ThemeManager.COLOR_TEXT_GOLD))
 		var at_hdr = Label.new()
-		at_hdr.text = "🏆 All-Time Running Totals"
-		at_hdr.add_theme_font_size_override("font_size", 18)
-		at_hdr.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
-		swing_content_vbox.add_child(at_hdr)
+		at_hdr.text = "All-Time Running Totals"
+		ThemeManager.apply_display_font(at_hdr, 20, "bold")
+		at_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+		at_hdr_row.add_child(at_hdr)
+		swing_content_vbox.add_child(at_hdr_row)
 
 		var at_grid = GridContainer.new()
 		at_grid.columns = 2
-		at_grid.add_theme_constant_override("h_separation", 16)
+		at_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		at_grid.add_theme_constant_override("h_separation", 14)
 		at_grid.add_theme_constant_override("v_separation", 10)
 		swing_content_vbox.add_child(at_grid)
 
@@ -3028,42 +3456,51 @@ func _render_player_profile(player_name: String) -> void:
 
 	if last_active_tab_index >= 0 and last_active_tab_index < tabs.get_tab_count():
 		tabs.current_tab = last_active_tab_index
-	tabs.tab_changed.connect(func(tab_idx: int): last_active_tab_index = tab_idx)
+	tabs.tab_changed.connect(func(tab_idx: int):
+		last_active_tab_index = tab_idx
+		call_deferred("_update_active_tab_focus_neighbors")
+	)
 
 	# Actions row at the bottom of the right stats panel
 	var actions_hbox = HBoxContainer.new()
-	actions_hbox.add_theme_constant_override("separation", 16)
+	actions_hbox.add_theme_constant_override("separation", 12)
 	main_layout.add_child(actions_hbox)
-	
+
 	var spacer_act = Control.new()
 	spacer_act.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	actions_hbox.add_child(spacer_act)
 
 	var email_report_btn = Button.new()
 	email_report_btn.name = "EmailReportBtn"
-	email_report_btn.text = "✉ Email Profile Report"
-	email_report_btn.custom_minimum_size = Vector2(210, 52)
-	email_report_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_primary_button_style(email_report_btn, 6)
+	email_report_btn.text = "Email Profile Report"
+	email_report_btn.custom_minimum_size = Vector2(205, 48)
+	ThemeManager.apply_primary_button_style(email_report_btn, 8)
+	_UIIcons.apply_button_icon(email_report_btn, "mail", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	email_report_btn.pressed.connect(func(): _email_player_profile_report(player_name))
 	actions_hbox.add_child(email_report_btn)
-	
+
 	var clear_btn = Button.new()
 	clear_btn.name = "ClearBallHistoryBtn"
-	clear_btn.text = "🧹 Clear All Ball History"
-	clear_btn.custom_minimum_size = Vector2(210, 52)
-	clear_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_secondary_button_style(clear_btn, 6)
-	clear_btn.pressed.connect(func(): clear_confirm_dialog.popup_centered())
+	clear_btn.text = "Clear All Ball History"
+	clear_btn.custom_minimum_size = Vector2(205, 48)
+	ThemeManager.apply_secondary_button_style(clear_btn, 8)
+	_UIIcons.apply_button_icon(clear_btn, "refresh", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	clear_btn.pressed.connect(func():
+		var msg := "Are you sure you want to clear this player's entire ball history across all clubs? This resets all their club average carries, speed, spin, and target diff statistics, and cannot be undone."
+		_UIModalFrame.confirm(self, "Clear All Ball History", msg, "Clear All History", true, _confirm_clear_history)
+	)
 	actions_hbox.add_child(clear_btn)
-	
+
 	var delete_btn = Button.new()
 	delete_btn.name = "DeleteProfileBtn"
-	delete_btn.text = "❌ Delete Profile permanently"
-	delete_btn.custom_minimum_size = Vector2(250, 52)
-	delete_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_danger_button_style(delete_btn, 6)
-	delete_btn.pressed.connect(func(): delete_confirm_dialog.popup_centered())
+	delete_btn.text = "Delete Profile"
+	delete_btn.custom_minimum_size = Vector2(180, 48)
+	ThemeManager.apply_danger_button_style(delete_btn, 8)
+	_UIIcons.apply_button_icon(delete_btn, "trash", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+	delete_btn.pressed.connect(func():
+		var msg := "Are you sure you want to permanently delete '%s'? This will also wipe their club averages statistics, and cannot be undone." % player_name
+		_UIModalFrame.confirm(self, "Delete Player Permanently", msg, "Delete Permanently", true, _confirm_delete_player)
+	)
 	actions_hbox.add_child(delete_btn)
 
 	call_deferred("_update_controller_focus_navigation")
@@ -3099,383 +3536,184 @@ func _exit_tree() -> void:
 
 func _create_issue_card(issue_name: String, count: int, period_label: String, extra_badge: String = "") -> Button:
 	var card = Button.new()
-	card.custom_minimum_size = Vector2(260, 64)
+	card.name = "IssueCard_" + issue_name
+	card.custom_minimum_size = Vector2(200, 68)
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	card.focus_mode = Control.FOCUS_ALL
 	card.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 	card.tooltip_text = "Click to view swing explanation, causes, and drill guide for %s" % issue_name
-	
+
 	var normal_style = StyleBoxFlat.new()
-	normal_style.bg_color = Color(0.1, 0.14, 0.18, 0.85)
-	normal_style.corner_radius_top_left = 8
-	normal_style.corner_radius_top_right = 8
-	normal_style.corner_radius_bottom_left = 8
-	normal_style.corner_radius_bottom_right = 8
-	normal_style.content_margin_left = 12
-	normal_style.content_margin_top = 8
-	normal_style.content_margin_right = 12
-	normal_style.content_margin_bottom = 8
-	normal_style.border_width_left = 3
-	normal_style.border_color = Color(0.3, 0.7, 0.9, 0.7)
-	
+	normal_style.bg_color = Color(0.06, 0.095, 0.145, 0.90)
+	normal_style.set_corner_radius_all(10)
+	normal_style.content_margin_left = 14
+	normal_style.content_margin_top = 10
+	normal_style.content_margin_right = 14
+	normal_style.content_margin_bottom = 10
+	normal_style.set_border_width_all(1)
+	normal_style.border_width_left = 4
+	normal_style.border_color = ThemeManager.COLOR_ACCENT_CYAN
+
 	var hover_style = normal_style.duplicate()
-	hover_style.bg_color = Color(0.15, 0.22, 0.28, 0.95)
-	hover_style.border_color = Color(0.4, 0.85, 1.0, 1.0)
-	hover_style.border_width_left = 4
+	hover_style.bg_color = Color(0.10, 0.16, 0.24, 0.96)
+	hover_style.border_color = ThemeManager.COLOR_ACCENT_CYAN_BRIGHT
 
 	var focus_style = hover_style.duplicate()
-	focus_style.border_width_right = 3
-	focus_style.border_width_top = 3
-	focus_style.border_width_bottom = 3
-	
+	focus_style.border_color = ThemeManager.COLOR_BORDER_FOCUS
+	focus_style.set_border_width_all(2)
+
 	card.add_theme_stylebox_override("normal", normal_style)
 	card.add_theme_stylebox_override("hover", hover_style)
 	card.add_theme_stylebox_override("pressed", hover_style)
 	card.add_theme_stylebox_override("focus", focus_style)
-	
+
 	var hbox = HBoxContainer.new()
+	hbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	hbox.offset_left = 14
+	hbox.offset_right = -14
+	hbox.offset_top = 6
+	hbox.offset_bottom = -6
+	hbox.add_theme_constant_override("separation", 10)
 	hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(hbox)
-	
+
 	var vbox = VBoxContainer.new()
 	vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	hbox.add_child(vbox)
-	
+
 	var name_lbl = Label.new()
 	name_lbl.text = issue_name
-	name_lbl.add_theme_font_size_override("font_size", 15)
-	name_lbl.add_theme_color_override("font_color", Color.WHITE)
+	name_lbl.clip_text = true
+	name_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_ui_font(name_lbl, 15, "bold")
+	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(name_lbl)
-	
+
 	var sub_lbl = Label.new()
-	sub_lbl.text = period_label + (" • " + extra_badge if not extra_badge.is_empty() else "") + " • 🔍 Click for drill & fix"
-	sub_lbl.add_theme_font_size_override("font_size", 12)
-	sub_lbl.add_theme_color_override("font_color", Color(0.3, 0.75, 1.0))
+	sub_lbl.text = period_label + (" · " + extra_badge if not extra_badge.is_empty() else "") + " · Click for drill & fix"
+	sub_lbl.clip_text = true
+	sub_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_ui_font(sub_lbl, 12, "medium")
+	sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 	sub_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	vbox.add_child(sub_lbl)
-	
+
 	var cnt_lbl = Label.new()
 	cnt_lbl.text = str(count)
-	cnt_lbl.add_theme_font_size_override("font_size", 24)
-	cnt_lbl.add_theme_color_override("font_color", Color(1.0, 0.88, 0.45))
+	ThemeManager.apply_mono_font(cnt_lbl, 24, "bold")
+	cnt_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 	cnt_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hbox.add_child(cnt_lbl)
-	
+
+	_UIMotion.bind_card_hover(card, 1.015)
 	card.pressed.connect(func():
 		_show_issue_detail_modal(issue_name)
 	)
-	
+
 	return card
 
 func _show_issue_detail_modal(issue_name: String) -> void:
 	var existing = get_node_or_null("IssueDetailModal")
 	if existing != null:
 		InAppVideoPlayer.stop_all_players()
-		if has_node("/root/UIFocusGuard"):
-			get_node("/root/UIFocusGuard").pop_lock()
-		existing.queue_free()
-	
+		if existing.has_method("close"):
+			existing.close()
+		else:
+			existing.queue_free()
+
 	var info = GolfSwingAnalyzer.get_issue_info(issue_name)
 	var modal = _create_issue_detail_modal(info)
 	add_child(modal)
-	if has_node("/root/UIFocusGuard"):
-		get_node("/root/UIFocusGuard").push_lock(modal)
+	if modal.has_method("open"):
+		modal.open()
 
 func _create_issue_detail_modal(info: Dictionary) -> Control:
 	var vp_size = get_viewport_rect().size
-	var root = Control.new()
-	root.name = "IssueDetailModal"
-	root.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.mouse_filter = Control.MOUSE_FILTER_STOP
-	root.z_index = 50
-	
-	var dismiss_modal = func():
-		InAppVideoPlayer.stop_all_players()
-		if has_node("/root/UIFocusGuard"):
-			get_node("/root/UIFocusGuard").pop_lock()
-		root.queue_free()
-	
-	root.tree_exiting.connect(func():
-		InAppVideoPlayer.stop_all_players()
-	)
-	
-	# Backdrop dimmer
-	var dimmer = ColorRect.new()
-	dimmer.set_anchors_preset(Control.PRESET_FULL_RECT)
-	dimmer.color = Color(0.0, 0.0, 0.0, 0.75)
-	dimmer.mouse_filter = Control.MOUSE_FILTER_STOP
-	dimmer.gui_input.connect(func(event: InputEvent):
-		if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-			dismiss_modal.call()
-	)
-	root.add_child(dimmer)
-	
-	# Centered Modal Panel
-	var center = CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root.add_child(center)
-	
 	var is_mob: bool = (vp_size.x < 850 or vp_size.y > vp_size.x or OS.has_feature("mobile"))
 	var has_video: bool = not str(info.get("video_url", "")).is_empty()
-	var panel_w = clamp(vp_size.x * 0.94, 320, 840) if is_mob else (clamp(vp_size.x * 0.72, 700, 920) if has_video else clamp(vp_size.x * 0.62, 500, 850))
-	var panel_h = clamp(vp_size.y * 0.90, 360, 820) if is_mob else (clamp(vp_size.y * 0.88, 560, 780) if has_video else clamp(vp_size.y * 0.70, 400, 680))
-	
-	var panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(panel_w, panel_h)
-	ThemeManager.apply_modal_style(panel, 14)
-	panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	center.add_child(panel)
-	
-	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 22)
-	margin.add_theme_constant_override("margin_right", 22)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
-	panel.add_child(margin)
-	
-	var outer_vbox = VBoxContainer.new()
-	outer_vbox.add_theme_constant_override("separation", 14)
-	margin.add_child(outer_vbox)
-	
-	# Header
-	var header = HBoxContainer.new()
-	header.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	
-	var title_vbox = VBoxContainer.new()
-	title_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	
-	var title_lbl = Label.new()
-	title_lbl.text = "🎯 " + str(info.get("title", "Swing Flaw Diagnostic"))
-	title_lbl.add_theme_font_size_override("font_size", 22)
-	title_lbl.add_theme_color_override("font_color", Color(1.0, 0.9, 0.55))
-	title_vbox.add_child(title_lbl)
-	
-	var sub_lbl = Label.new()
+	var panel_w = clamp(vp_size.x * 0.92, 460.0, 860.0) if is_mob else (clamp(vp_size.x * 0.72, 700.0, 920.0) if has_video else clamp(vp_size.x * 0.62, 540.0, 840.0))
+
+	var modal := _UIModalFrame.new()
+	modal.name = "IssueDetailModal"
+	modal.configure(str(info.get("title", "Swing Flaw Diagnostic")), "target_reticle", panel_w, ThemeManager.COLOR_ACCENT_CYAN, 580.0)
+	modal.tree_exiting.connect(func(): InAppVideoPlayer.stop_all_players())
+	modal.closed.connect(func(): InAppVideoPlayer.stop_all_players())
+	if modal._body_scroll != null:
+		TouchScrollHelper.attach_to(modal._body_scroll)
+
 	var sev = str(info.get("severity", "HIGH"))
 	var cat = str(info.get("category", "SWING MECHANICS"))
-	sub_lbl.text = "Category: %s  •  Priority: %s" % [cat, sev]
-	sub_lbl.add_theme_font_size_override("font_size", 14)
-	sub_lbl.add_theme_color_override("font_color", Color(0.75, 0.88, 0.98))
-	title_vbox.add_child(sub_lbl)
-	
-	header.add_child(title_vbox)
-	
-	var close_btn = Button.new()
-	close_btn.text = "✖"
-	close_btn.custom_minimum_size = Vector2(46, 46)
-	close_btn.add_theme_font_size_override("font_size", 22)
-	ThemeManager.apply_danger_button_style(close_btn, 6)
-	close_btn.pressed.connect(dismiss_modal)
-	header.add_child(close_btn)
-	
-	outer_vbox.add_child(header)
-	
-	var sep = HSeparator.new()
-	sep.add_theme_constant_override("separation", 4)
-	outer_vbox.add_child(sep)
-	
-	# Scrollable content
-	var scroll = ScrollContainer.new()
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	ThemeManager.apply_scroll_container_style(scroll, 28)
-	outer_vbox.add_child(scroll)
-	
-	var content_vbox = VBoxContainer.new()
-	content_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	content_vbox.add_theme_constant_override("separation", 14)
-	scroll.add_child(content_vbox)
-	
-	# Section 1: Biomechanics / Setup Cause
-	var cam_flaw = str(info.get("camera_flaw", ""))
-	if not cam_flaw.is_empty():
-		var cam_panel = PanelContainer.new()
-		var cam_style = StyleBoxFlat.new()
-		cam_style.bg_color = Color(0.05, 0.09, 0.14, 0.95)
-		cam_style.corner_radius_top_left = 8
-		cam_style.corner_radius_top_right = 8
-		cam_style.corner_radius_bottom_left = 8
-		cam_style.corner_radius_bottom_right = 8
-		cam_style.border_width_left = 4
-		cam_style.border_color = Color(0.35, 0.85, 1.0, 0.9)
-		cam_style.content_margin_left = 16
-		cam_style.content_margin_top = 12
-		cam_style.content_margin_right = 16
-		cam_style.content_margin_bottom = 12
-		cam_panel.add_theme_stylebox_override("panel", cam_style)
-		
-		var c_vbox = VBoxContainer.new()
-		c_vbox.add_theme_constant_override("separation", 6)
-		var c_hdr = Label.new()
-		c_hdr.text = "🔍 What Causes It (Biomechanics & Delivery)"
-		c_hdr.add_theme_font_size_override("font_size", 17)
-		c_hdr.add_theme_color_override("font_color", Color(0.4, 0.85, 1.0))
-		c_vbox.add_child(c_hdr)
-		
-		var c_lbl = Label.new()
-		c_lbl.text = cam_flaw
-		c_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		c_lbl.add_theme_font_size_override("font_size", 15)
-		c_lbl.add_theme_color_override("font_color", Color(0.88, 0.94, 1.0))
-		c_vbox.add_child(c_lbl)
-		
-		cam_panel.add_child(c_vbox)
-		content_vbox.add_child(cam_panel)
-	
-	# Section 2: Launch Impact / Flight Consequence
-	var launch_effect = str(info.get("launch_effect", ""))
-	if not launch_effect.is_empty():
-		var eff_panel = PanelContainer.new()
-		var eff_style = StyleBoxFlat.new()
-		eff_style.bg_color = Color(0.10, 0.08, 0.05, 0.95)
-		eff_style.corner_radius_top_left = 8
-		eff_style.corner_radius_top_right = 8
-		eff_style.corner_radius_bottom_left = 8
-		eff_style.corner_radius_bottom_right = 8
-		eff_style.border_width_left = 4
-		eff_style.border_color = Color(1.0, 0.85, 0.40, 0.9)
-		eff_style.content_margin_left = 16
-		eff_style.content_margin_top = 12
-		eff_style.content_margin_right = 16
-		eff_style.content_margin_bottom = 12
-		eff_panel.add_theme_stylebox_override("panel", eff_style)
-		
-		var e_vbox = VBoxContainer.new()
-		e_vbox.add_theme_constant_override("separation", 6)
-		var e_hdr = Label.new()
-		e_hdr.text = "⚡ Launch Symptom & Distance Effect"
-		e_hdr.add_theme_font_size_override("font_size", 17)
-		e_hdr.add_theme_color_override("font_color", Color(1.0, 0.90, 0.55))
-		e_vbox.add_child(e_hdr)
-		
-		var e_lbl = Label.new()
-		e_lbl.text = launch_effect
-		e_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		e_lbl.add_theme_font_size_override("font_size", 15)
-		e_lbl.add_theme_color_override("font_color", Color(0.95, 0.92, 0.80))
-		e_vbox.add_child(e_lbl)
-		
-		eff_panel.add_child(e_vbox)
-		content_vbox.add_child(eff_panel)
-	
-	# Section 3: How to Fix
-	var fix_instruction = str(info.get("fix_instruction", ""))
-	if not fix_instruction.is_empty():
-		var fix_panel = PanelContainer.new()
-		var fix_style = StyleBoxFlat.new()
-		fix_style.bg_color = Color(0.04, 0.11, 0.08, 0.95)
-		fix_style.corner_radius_top_left = 8
-		fix_style.corner_radius_top_right = 8
-		fix_style.corner_radius_bottom_left = 8
-		fix_style.corner_radius_bottom_right = 8
-		fix_style.border_width_left = 4
-		fix_style.border_color = Color(0.35, 1.0, 0.65, 0.9)
-		fix_style.content_margin_left = 16
-		fix_style.content_margin_top = 12
-		fix_style.content_margin_right = 16
-		fix_style.content_margin_bottom = 12
-		fix_panel.add_theme_stylebox_override("panel", fix_style)
-		
-		var f_vbox = VBoxContainer.new()
-		f_vbox.add_theme_constant_override("separation", 6)
-		var f_hdr = Label.new()
-		f_hdr.text = "💡 How to Fix It (Swing Cue)"
-		f_hdr.add_theme_font_size_override("font_size", 17)
-		f_hdr.add_theme_color_override("font_color", Color(0.40, 1.0, 0.68))
-		f_vbox.add_child(f_hdr)
-		
-		var f_lbl = Label.new()
-		f_lbl.text = fix_instruction
-		f_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		f_lbl.add_theme_font_size_override("font_size", 15)
-		f_lbl.add_theme_color_override("font_color", Color(0.88, 0.98, 0.90))
-		f_vbox.add_child(f_lbl)
-		
-		fix_panel.add_child(f_vbox)
-		content_vbox.add_child(fix_panel)
-	
-	# Section 4: Practice Drill
-	var drill_str = str(info.get("drill", ""))
-	if not drill_str.is_empty():
-		var drill_panel = PanelContainer.new()
-		var drill_style = StyleBoxFlat.new()
-		drill_style.bg_color = Color(0.10, 0.06, 0.17, 0.95)
-		drill_style.corner_radius_top_left = 8
-		drill_style.corner_radius_top_right = 8
-		drill_style.corner_radius_bottom_left = 8
-		drill_style.corner_radius_bottom_right = 8
-		drill_style.border_width_left = 4
-		drill_style.border_color = Color(0.80, 0.55, 1.0, 0.95)
-		drill_style.content_margin_left = 16
-		drill_style.content_margin_top = 14
-		drill_style.content_margin_right = 16
-		drill_style.content_margin_bottom = 14
-		drill_panel.add_theme_stylebox_override("panel", drill_style)
-		
-		var d_vbox = VBoxContainer.new()
-		d_vbox.add_theme_constant_override("separation", 8)
-		var d_hdr = Label.new()
-		d_hdr.text = "🏋️ Prescribed Practice Drill"
-		d_hdr.add_theme_font_size_override("font_size", 17)
-		d_hdr.add_theme_color_override("font_color", Color(0.92, 0.82, 1.0))
-		d_vbox.add_child(d_hdr)
-		
-		var d_lbl = Label.new()
-		d_lbl.text = drill_str
-		d_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		d_lbl.add_theme_font_size_override("font_size", 15)
-		d_lbl.add_theme_color_override("font_color", Color(0.96, 0.90, 1.0))
-		d_vbox.add_child(d_lbl)
-		
-		drill_panel.add_child(d_vbox)
-		content_vbox.add_child(drill_panel)
-	
-	# Section 5: Video Tutorial
+	var sub_lbl = Label.new()
+	sub_lbl.text = "Category: %s  ·  Priority: %s" % [cat, sev]
+	ThemeManager.apply_ui_font(sub_lbl, 13, "semibold")
+	sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	modal.body_container.add_child(sub_lbl)
+
+	var add_section_box := func(hdr_text: String, body_text: String, icon_id: String, accent_col: Color):
+		if body_text.is_empty():
+			return
+		var sec_panel := PanelContainer.new()
+		ThemeManager.apply_broadcast_card_style(sec_panel, accent_col, false, 10, 14)
+		var sv := VBoxContainer.new()
+		sv.add_theme_constant_override("separation", 6)
+		var hdr_row := HBoxContainer.new()
+		hdr_row.add_theme_constant_override("separation", 8)
+		hdr_row.add_child(_UIIcons.create_icon_rect(icon_id, 18, accent_col))
+		var hdr := Label.new()
+		hdr.text = hdr_text
+		ThemeManager.apply_ui_font(hdr, 16, "bold")
+		hdr.add_theme_color_override("font_color", accent_col)
+		hdr_row.add_child(hdr)
+		sv.add_child(hdr_row)
+		var lbl := Label.new()
+		lbl.text = body_text
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ThemeManager.apply_ui_font(lbl, 14, "regular")
+		lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		sv.add_child(lbl)
+		sec_panel.add_child(sv)
+		modal.body_container.add_child(sec_panel)
+
+	add_section_box.call("What Causes It (Biomechanics & Delivery)", str(info.get("camera_flaw", "")), "search", ThemeManager.COLOR_ACCENT_CYAN)
+	add_section_box.call("Launch Symptom & Distance Effect", str(info.get("launch_effect", "")), "chart_bars", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
+	add_section_box.call("How to Fix It (Swing Cue)", str(info.get("fix_instruction", "")), "check", ThemeManager.COLOR_ACCENT_EMERALD)
+	var drill_str := str(info.get("drill", ""))
+	add_section_box.call("Prescribed Practice Drill", drill_str, "target_reticle", Color("#C084FC"))
+
 	var video_url = str(info.get("video_url", ""))
 	if not video_url.is_empty():
 		var video_vbox = VBoxContainer.new()
 		video_vbox.add_theme_constant_override("separation", 8)
-		
+		var v_hdr_row := HBoxContainer.new()
+		v_hdr_row.add_theme_constant_override("separation", 8)
+		v_hdr_row.add_child(_UIIcons.create_icon_rect("play_triangle", 16, ThemeManager.COLOR_ACCENT_CRIMSON))
 		var v_hdr = Label.new()
-		v_hdr.text = "▶ Video Drill Tutorial"
-		v_hdr.add_theme_font_size_override("font_size", 17)
-		v_hdr.add_theme_color_override("font_color", Color(1.0, 0.65, 0.65))
-		video_vbox.add_child(v_hdr)
-		
+		v_hdr.text = "Video Drill Tutorial"
+		ThemeManager.apply_ui_font(v_hdr, 16, "bold")
+		v_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		v_hdr_row.add_child(v_hdr)
+		video_vbox.add_child(v_hdr_row)
+
 		var player = InAppVideoPlayer.new()
 		player.setup(
 			video_url,
 			str(info.get("video_title", "HackMotion Video Drill Tutorial")),
 			drill_str,
-			str(info.get("category", "")),
+			cat,
 			is_mob
 		)
 		video_vbox.add_child(player)
-		content_vbox.add_child(video_vbox)
-	
-	# Footer
-	var footer_btn = Button.new()
-	footer_btn.text = "Close"
-	footer_btn.custom_minimum_size = Vector2(160, 46)
-	footer_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	footer_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_secondary_button_style(footer_btn, 6)
-	footer_btn.pressed.connect(dismiss_modal)
-	outer_vbox.add_child(footer_btn)
-	
-	footer_btn.focus_neighbor_top = footer_btn.get_path_to(close_btn)
-	close_btn.focus_neighbor_bottom = close_btn.get_path_to(footer_btn)
-	footer_btn.call_deferred("grab_focus")
-	
-	return root
+		modal.body_container.add_child(video_vbox)
+
+	modal.add_footer_button("Close", "secondary", func(): modal.close(), 140.0)
+	return modal
 
 func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 	var tab_vbox = VBoxContainer.new()
-	tab_vbox.name = "🏌 Club Distances"
+	tab_vbox.name = "Club Distances"
 	tab_vbox.add_theme_constant_override("separation", 14)
 	tab_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tab_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -3496,16 +3734,18 @@ func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 
 	# Top toolbar / summary header
 	var toolbar_hbox = HBoxContainer.new()
-	toolbar_hbox.add_theme_constant_override("separation", 16)
+	toolbar_hbox.add_theme_constant_override("separation", 12)
 	tab_vbox.add_child(toolbar_hbox)
 
+	toolbar_hbox.add_child(_UIIcons.create_icon_rect("chart_bars", 18, ThemeManager.COLOR_TEXT_GOLD))
+
 	var summary_lbl = Label.new()
-	summary_lbl.text = "📊 %d Total Shots Recorded across %d Clubs (Units: %s)" % [
+	summary_lbl.text = "%d Total Shots Recorded across %d Clubs (Units: %s)" % [
 		total_shots,
 		active_clubs_count,
 		"Yards" if is_imperial else "Meters"
 	]
-	summary_lbl.add_theme_font_size_override("font_size", 16)
+	ThemeManager.apply_ui_font(summary_lbl, 15, "bold")
 	summary_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 	toolbar_hbox.add_child(summary_lbl)
 
@@ -3516,20 +3756,17 @@ func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 	var active_filter_cb = CheckBox.new()
 	active_filter_cb.text = "Show active clubs only"
 	active_filter_cb.button_pressed = show_only_active_clubs
-	active_filter_cb.add_theme_font_size_override("font_size", 14)
-	active_filter_cb.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_checkbox_style(active_filter_cb)
+	ThemeManager.apply_ui_font(active_filter_cb, 14, "semibold")
 	toolbar_hbox.add_child(active_filter_cb)
 
 	# Scroll container for club list
 	var scroll = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(scroll, 28)
 	tab_vbox.add_child(scroll)
 
 	var list_vbox = VBoxContainer.new()
-	list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	list_vbox.add_theme_constant_override("separation", 8)
-	scroll.add_child(list_vbox)
+	_configure_tab_scroll(scroll, list_vbox, "ClubDistancesScroll")
 
 	if total_shots == 0:
 		var empty_panel = PanelContainer.new()
@@ -3660,11 +3897,11 @@ func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 
 			var vl = Label.new()
 			vl.text = value_str
-			vl.add_theme_font_size_override("font_size", 17)
+			ThemeManager.apply_mono_font(vl, 16, "bold")
 			if has_shots:
-				vl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD if is_gold else Color.WHITE)
+				vl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD if is_gold else ThemeManager.COLOR_TEXT_PRIMARY)
 			else:
-				vl.add_theme_color_override("font_color", Color(0.4, 0.4, 0.4))
+				vl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 			vb.add_child(vl)
 
 			var cl = Label.new()
@@ -3693,24 +3930,24 @@ func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 		row_hbox.add_child(btn_hbox)
 
 		var expand_btn = Button.new()
-		expand_btn.text = "▼ Expand"
-		expand_btn.custom_minimum_size = Vector2(92, 44)
-		expand_btn.add_theme_font_size_override("font_size", 13)
+		expand_btn.text = "Expand"
+		expand_btn.custom_minimum_size = Vector2(104, 44)
+		_UIIcons.apply_button_icon(expand_btn, "chevron_down", 14, ThemeManager.COLOR_TEXT_PRIMARY)
 		if has_shots:
-			ThemeManager.apply_nav_button_style(expand_btn, 6)
+			ThemeManager.apply_nav_button_style(expand_btn, 8)
 		else:
 			expand_btn.disabled = true
 			expand_btn.modulate = Color(1, 1, 1, 0.3)
 		btn_hbox.add_child(expand_btn)
 
 		var reset_btn = Button.new()
-		reset_btn.text = "🗑"
+		reset_btn.text = ""
 		reset_btn.tooltip_text = "Clear Shot Data for this Club"
 		reset_btn.custom_minimum_size = Vector2(44, 44)
-		reset_btn.add_theme_font_size_override("font_size", 15)
+		_UIIcons.apply_button_icon(reset_btn, "trash", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 
 		if has_shots:
-			ThemeManager.apply_danger_button_style(reset_btn, 6)
+			ThemeManager.apply_danger_button_style(reset_btn, 8)
 			var cur_clb = clb
 			var cur_disp = c_data["display_name"]
 			var cur_cnt = shot_cnt
@@ -3755,7 +3992,7 @@ func _build_club_distances_tab(player_name: String) -> VBoxContainer:
 
 		expand_btn.pressed.connect(func():
 			drawer.visible = not drawer.visible
-			expand_btn.text = "▲ Collapse" if drawer.visible else "▼ Expand"
+			expand_btn.text = "Collapse" if drawer.visible else "Expand"
 		)
 
 		if show_only_active_clubs and not has_shots:
@@ -3800,11 +4037,15 @@ func _build_club_launch_monitor_panel(c_data: Dictionary, is_imperial: bool, dis
 	vbox.add_theme_constant_override("separation", 8)
 	panel.add_child(vbox)
 
+	var lm_hdr := HBoxContainer.new()
+	lm_hdr.add_theme_constant_override("separation", 6)
+	lm_hdr.add_child(_UIIcons.create_icon_rect("radar_wifi", 14, ThemeManager.COLOR_ACCENT_CYAN))
 	var title_lbl = Label.new()
-	title_lbl.text = "📡 LAUNCH MONITOR CLUB AVERAGES"
-	title_lbl.add_theme_font_size_override("font_size", 12)
-	title_lbl.add_theme_color_override("font_color", Color(0.45, 0.85, 1.0))
-	vbox.add_child(title_lbl)
+	title_lbl.text = "LAUNCH MONITOR CLUB AVERAGES"
+	ThemeManager.apply_ui_font(title_lbl, 12, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
+	lm_hdr.add_child(title_lbl)
+	vbox.add_child(lm_hdr)
 
 	var flow = HFlowContainer.new()
 	flow.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -3995,13 +4236,17 @@ func _build_club_launch_monitor_panel(c_data: Dictionary, is_imperial: bool, dis
 
 func _build_bag_tab(player_name: String) -> VBoxContainer:
 	var tab_vbox = VBoxContainer.new()
-	tab_vbox.name = "🎒 Build Bag"
+	tab_vbox.name = "Build Bag"
 	tab_vbox.add_theme_constant_override("separation", 14)
 	tab_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tab_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 
 	var saved_bag = MultiplayerManager.get_player_bag(player_name)
 	var is_using_default = [saved_bag.is_empty()]
+	var club_avgs_map: Dictionary = MultiplayerManager.calculate_player_club_averages(player_name)
+	var is_imperial_bag: bool = GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL if has_node("/root/GlobalSettings") else true
+	var bag_dist_mult: float = 1.09361 if is_imperial_bag else 1.0
+	var bag_u_lbl: String = "yds" if is_imperial_bag else "m"
 	
 	# Current active clubs map: club_code -> bool
 	var active_map: Dictionary = {}
@@ -4089,22 +4334,19 @@ func _build_bag_tab(player_name: String) -> VBoxContainer:
 	toolbar_hbox.add_child(reset_default_btn)
 
 	var save_btn = Button.new()
-	save_btn.text = "💾 Save Bag"
+	save_btn.text = "Save Bag"
 	save_btn.custom_minimum_size = Vector2(130, 42)
-	save_btn.add_theme_font_size_override("font_size", 15)
-	ThemeManager.apply_primary_button_style(save_btn, 4)
+	ThemeManager.apply_primary_button_style(save_btn, 6)
+	_UIIcons.apply_button_icon(save_btn, "check", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	toolbar_hbox.add_child(save_btn)
 
 	# --- ScrollContainer with Categorized Club Grids ---
 	var scroll = ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(scroll, 28)
 	tab_vbox.add_child(scroll)
 
 	var categories_vbox = VBoxContainer.new()
-	categories_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	categories_vbox.add_theme_constant_override("separation", 16)
-	scroll.add_child(categories_vbox)
+	_configure_tab_scroll(scroll, categories_vbox, "BagScroll")
 
 	var club_buttons_ref: Array[Dictionary] = [] # Array of {"code": String, "btn": Button, "status_lbl": Label}
 
@@ -4115,10 +4357,10 @@ func _build_bag_tab(player_name: String) -> VBoxContainer:
 				active_count += 1
 				
 		if is_using_default[0]:
-			count_lbl.text = "⛳ Bag Status: Default (All 20 clubs available)"
+			count_lbl.text = "Bag Status: Default (All 20 clubs available)"
 		else:
 			var suffix = " (Standard Limit: 14)" if active_count == 14 else ""
-			count_lbl.text = "⛳ Clubs in Bag: %d of 20%s" % [active_count, suffix]
+			count_lbl.text = "Clubs in Bag: %d of 20%s" % [active_count, suffix]
 			
 		for item in club_buttons_ref:
 			var code = item["code"] as String
@@ -4137,30 +4379,30 @@ func _build_bag_tab(player_name: String) -> VBoxContainer:
 			style.content_margin_bottom = 8
 			
 			if is_in:
-				style.bg_color = Color(0.12, 0.28, 0.18, 0.85)
+				style.bg_color = Color(0.06, 0.22, 0.16, 0.90)
 				style.border_width_left = 2
 				style.border_width_top = 2
 				style.border_width_right = 2
 				style.border_width_bottom = 2
-				style.border_color = Color(0.35, 0.85, 0.45, 0.85)
-				s_lbl.text = "✓ In Bag"
-				s_lbl.add_theme_color_override("font_color", Color(0.4, 0.95, 0.5))
+				style.border_color = ThemeManager.COLOR_ACCENT_EMERALD
+				s_lbl.text = "IN BAG"
+				s_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 			else:
-				style.bg_color = Color(0.08, 0.11, 0.14, 0.5)
+				style.bg_color = Color(0.06, 0.09, 0.13, 0.65)
 				style.border_width_left = 1
 				style.border_width_top = 1
 				style.border_width_right = 1
 				style.border_width_bottom = 1
-				style.border_color = Color(0.2, 0.28, 0.35, 0.4)
-				s_lbl.text = "✕ Out"
-				s_lbl.add_theme_color_override("font_color", Color(0.5, 0.55, 0.6))
+				style.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+				s_lbl.text = "OUT"
+				s_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 				
 			btn.add_theme_stylebox_override("normal", style)
 			var style_hover = style.duplicate()
 			style_hover.bg_color = style.bg_color.lightened(0.12)
 			btn.add_theme_stylebox_override("hover", style_hover)
 			var style_focus = style.duplicate()
-			style_focus.border_color = Color(0.4, 0.85, 1.0)
+			style_focus.border_color = ThemeManager.COLOR_BORDER_FOCUS
 			style_focus.border_width_left = 3
 			style_focus.border_width_right = 3
 			style_focus.border_width_top = 3
@@ -4175,7 +4417,8 @@ func _build_bag_tab(player_name: String) -> VBoxContainer:
 					bag_to_save.append(c)
 		MultiplayerManager.set_player_bag(player_name, bag_to_save)
 		if show_toast:
-			toast_lbl.text = "✓ Bag saved!"
+			_UIToast.show_toast(self, "Bag saved for %s" % player_name, "success", 2.2)
+			toast_lbl.text = "Saved"
 			var t = tab_vbox.get_tree().create_timer(2.5)
 			t.timeout.connect(func(): if is_instance_valid(toast_lbl): toast_lbl.text = "")
 
@@ -4238,12 +4481,26 @@ func _build_bag_tab(player_name: String) -> VBoxContainer:
 			s_lbl.add_theme_font_size_override("font_size", 13)
 			top_row.add_child(s_lbl)
 			
+			var name_row_bag = HBoxContainer.new()
+			name_row_bag.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			btn_vbox.add_child(name_row_bag)
+
 			var name_lbl = Label.new()
 			name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			name_lbl.text = full_name
-			name_lbl.add_theme_font_size_override("font_size", 13)
-			name_lbl.add_theme_color_override("font_color", Color(0.75, 0.75, 0.75))
-			btn_vbox.add_child(name_lbl)
+			ThemeManager.apply_ui_font(name_lbl, 12, "medium")
+			name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+			name_row_bag.add_child(name_lbl)
+
+			var avg_entry: Dictionary = club_avgs_map.get(code, {})
+			if bool(avg_entry.get("has_data", false)):
+				var carry_lbl = Label.new()
+				carry_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				carry_lbl.text = "%.0f %s" % [float(avg_entry.get("avg_carry_m", 0.0)) * bag_dist_mult, bag_u_lbl]
+				ThemeManager.apply_mono_font(carry_lbl, 12, "bold")
+				carry_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+				name_row_bag.add_child(carry_lbl)
 			
 			btn.pressed.connect(func():
 				is_using_default[0] = false
@@ -4355,7 +4612,7 @@ func _calculate_player_stats(player_name: String) -> Dictionary:
 
 func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 	var tab_vbox := VBoxContainer.new()
-	tab_vbox.name = "📈 Improvement Trends"
+	tab_vbox.name = "Improvement Trends"
 	tab_vbox.add_theme_constant_override("separation", 12)
 	tab_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	tab_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -4386,15 +4643,18 @@ func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 	top_bar.add_theme_constant_override("separation", 12)
 	tab_vbox.add_child(top_bar)
 
+	top_bar.add_child(_UIIcons.create_icon_rect("chart_bars", 18, ThemeManager.COLOR_TEXT_GOLD))
+
 	var title_lbl := Label.new()
-	title_lbl.text = "📈 Rolling Trends, D-Plane & Active Focus Plan"
+	title_lbl.text = "Rolling Trends, D-Plane & Active Focus Plan"
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 17)
+	ThemeManager.apply_display_font(title_lbl, 20, "bold")
 	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 	top_bar.add_child(title_lbl)
 
 	var club_sel := OptionButton.new()
-	club_sel.custom_minimum_size = Vector2(180, 36)
+	club_sel.custom_minimum_size = Vector2(190, 40)
+	ThemeManager.apply_option_button_style(club_sel, 15, Vector2(190, 40))
 	club_sel.add_item("All Clubs (%d shots)" % all_shots.size())
 	club_sel.set_item_metadata(0, "All")
 	for i in range(available_clubs.size()):
@@ -4404,15 +4664,11 @@ func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 	top_bar.add_child(club_sel)
 
 	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ThemeManager.apply_scroll_container_style(scroll, 28)
 	tab_vbox.add_child(scroll)
 
 	var body := VBoxContainer.new()
-	body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	body.add_theme_constant_override("separation", 12)
-	scroll.add_child(body)
+	_configure_tab_scroll(scroll, body, "TrendsScroll")
 
 	var populate := func(club_filter: String) -> void:
 		for ch in body.get_children():
@@ -4462,21 +4718,25 @@ func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 
 		var hero_top := HBoxContainer.new()
 		hero_top.add_theme_constant_override("separation", 10)
+		hero_top.add_child(_UIIcons.create_icon_rect("target_reticle", 18, ThemeManager.COLOR_TEXT_SUCCESS))
 		var hero_lbl := Label.new()
-		hero_lbl.text = "🎯 Priority Focus: %s (Est. -%.1f strokes/rd)" % [str(focus.get("title", "Ball Flight Stability")), float(focus.get("estimated_strokes_saved", 0.5))]
+		hero_lbl.text = "Priority Focus: %s (Est. -%.1f strokes/rd)" % [str(focus.get("title", "Ball Flight Stability")), float(focus.get("estimated_strokes_saved", 0.5))]
 		hero_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		hero_lbl.add_theme_font_size_override("font_size", 16)
-		hero_lbl.add_theme_color_override("font_color", Color(0.42, 0.96, 0.68))
+		ThemeManager.apply_ui_font(hero_lbl, 16, "bold")
+		hero_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 		hero_top.add_child(hero_lbl)
 
 		var existing_goal: Dictionary = MultiplayerManager.get_player_coaching_goal(player_name)
 		var goal_matches: bool = not existing_goal.is_empty() and str(existing_goal.get("issue_key", "")) == str(focus.get("issue_key", ""))
 		var set_goal_btn := Button.new()
-		set_goal_btn.text = "✅ Active Range Goal (%d reps)" % int(existing_goal.get("total_reps", 0)) if goal_matches else "🎯 Set as Active Focus Goal"
-		ThemeManager.apply_primary_button_style(set_goal_btn, 4)
+		set_goal_btn.text = "Active Range Goal (%d reps)" % int(existing_goal.get("total_reps", 0)) if goal_matches else "Set as Active Focus Goal"
+		ThemeManager.apply_primary_button_style(set_goal_btn, 6)
+		_UIIcons.apply_button_icon(set_goal_btn, "check" if goal_matches else "target_reticle", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 		set_goal_btn.pressed.connect(func():
 			MultiplayerManager.set_player_coaching_goal(player_name, focus)
-			set_goal_btn.text = "✅ Active Range Goal Set!"
+			set_goal_btn.text = "Active Range Goal Set!"
+			_UIIcons.apply_button_icon(set_goal_btn, "check", 15, ThemeManager.COLOR_TEXT_PRIMARY)
+			_UIToast.show_toast(self, "Active Range Focus Goal saved", "success", 2.2)
 		)
 		hero_top.add_child(set_goal_btn)
 		hv.add_child(hero_top)
@@ -4484,19 +4744,25 @@ func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 		var why_lbl := Label.new()
 		why_lbl.text = str(focus.get("why", ""))
 		why_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		why_lbl.add_theme_color_override("font_color", Color(0.88, 0.93, 0.98))
+		ThemeManager.apply_ui_font(why_lbl, 14, "regular")
+		why_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 		hv.add_child(why_lbl)
 
 		var milestones: Array = focus.get("milestones", []) if focus.get("milestones", null) is Array else []
 		for ms in milestones:
 			if ms is Dictionary:
 				var st_status: String = str(ms.get("status", "upcoming"))
-				var icon: String = "✅" if st_status == "achieved" else ("▶" if st_status == "active" else "○")
+				var ms_row := HBoxContainer.new()
+				ms_row.add_theme_constant_override("separation", 6)
+				var ms_icon_id: String = "check" if st_status == "achieved" else ("play_triangle" if st_status == "active" else "golf_ball")
+				var ms_color: Color = ThemeManager.COLOR_TEXT_SUCCESS if st_status == "achieved" else (ThemeManager.COLOR_ACCENT_CYAN if st_status == "active" else ThemeManager.COLOR_TEXT_DIM)
+				ms_row.add_child(_UIIcons.create_icon_rect(ms_icon_id, 13, ms_color))
 				var mlbl := Label.new()
-				mlbl.text = "  %s Step %s: %s (%s)" % [icon, str(ms.get("step", "")), str(ms.get("label", "")), str(ms.get("pass_rule", ""))]
-				mlbl.add_theme_font_size_override("font_size", 13)
-				mlbl.add_theme_color_override("font_color", Color(0.48, 0.96, 0.72) if st_status == "achieved" else (Color(0.55, 0.85, 1.0) if st_status == "active" else Color(0.65, 0.72, 0.82)))
-				hv.add_child(mlbl)
+				mlbl.text = "Step %s: %s (%s)" % [str(ms.get("step", "")), str(ms.get("label", "")), str(ms.get("pass_rule", ""))]
+				ThemeManager.apply_ui_font(mlbl, 13, "medium")
+				mlbl.add_theme_color_override("font_color", ms_color)
+				ms_row.add_child(mlbl)
+				hv.add_child(ms_row)
 
 		hero.add_child(hv)
 		body.add_child(hero)
@@ -4566,16 +4832,16 @@ func _build_improvement_trends_tab(player_name: String) -> VBoxContainer:
 		foot_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		var txt_parts: Array[String] = []
 		if bool(loss.get("has_data", false)) and float(loss.get("total_lost_yds", 0.0)) >= 2.0:
-			txt_parts.append("📏 Distance Recovery Opportunity: %.1f potential carry yds vs %.1f current (Strike: %.1f · Spin/Launch: %.1f · Curve: %.1f yds)" % [
+			txt_parts.append("Distance Recovery Opportunity: %.1f potential carry yds vs %.1f current (Strike: %.1f · Spin/Launch: %.1f · Curve: %.1f yds)" % [
 				float(loss.get("potential_carry_yds", 0.0)), float(recent.get("avg_carry_yds", 0.0)),
 				float(loss.get("smash_loss_yds", 0.0)), float(loss.get("launch_spin_loss_yds", 0.0)), float(loss.get("curve_loss_yds", 0.0))
 			])
 		var sh_yds: float = float(aim.get("shift_yds", 0.0))
 		var sh_dir: String = str(aim.get("shift_dir", ""))
 		if not sh_dir.is_empty() and sh_yds >= 2.0:
-			txt_parts.append("🧭 Quick Scoring Fix: Shifting aim %.1f yds %s projects +%d%% fairway/corridor hits (to %d%%)." % [sh_yds, sh_dir, int(aim.get("gain_pct", 0)), int(aim.get("projected_pct_in_corridor", 0))])
+			txt_parts.append("Quick Scoring Fix: Shifting aim %.1f yds %s projects +%d%% fairway/corridor hits (to %d%%)." % [sh_yds, sh_dir, int(aim.get("gain_pct", 0)), int(aim.get("projected_pct_in_corridor", 0))])
 		if txt_parts.is_empty():
-			txt_parts.append("✨ Metrics track within expected target corridors for %s." % _skill_key_to_display(skill_level))
+			txt_parts.append("Metrics track within expected target corridors for %s." % _skill_key_to_display(skill_level))
 		foot_lbl.text = "\n".join(txt_parts)
 		foot_lbl.add_theme_color_override("font_color", Color(0.84, 0.91, 0.98))
 		body.add_child(foot_lbl)

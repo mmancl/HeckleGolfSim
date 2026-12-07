@@ -1,132 +1,139 @@
 extends Control
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIShellHeader = preload("res://UI/Components/ui_shell_header.gd")
+
+
 func _ready() -> void:
 	name = "MiniGamesMenu"
-	
-	# Background Cabo Texture
-	var bg_texture = TextureRect.new()
+
+	var root_bg := ColorRect.new()
+	root_bg.color = ThemeManager.COLOR_BG_OBSIDIAN
+	root_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(root_bg)
+
+	var bg_texture := TextureRect.new()
 	bg_texture.name = "Background"
-	bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
+	if ResourceLoader.exists("res://assets/images/menu/minigames_color.png"):
+		bg_texture.texture = load("res://assets/images/menu/minigames_color.png")
+	else:
+		bg_texture.texture = load("res://assets/images/menu/airways_small.png")
 	bg_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	bg_texture.stretch_mode = TextureRect.STRETCH_SCALE
-	bg_texture.anchor_left = 0.0
-	bg_texture.anchor_right = 1.0
-	bg_texture.anchor_top = 0.0
-	bg_texture.anchor_bottom = 1.0
-	bg_texture.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	bg_texture.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	bg_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	bg_texture.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg_texture.modulate = Color(1, 1, 1, 0.38)
 	add_child(bg_texture)
-	
-	# Semi-transparent dark blue-gray overlay
-	var glass_panel = ColorRect.new()
-	glass_panel.color = Color(0.04, 0.08, 0.12, 0.85)
-	glass_panel.anchor_left = 0.0
-	glass_panel.anchor_right = 1.0
-	glass_panel.anchor_top = 0.0
-	glass_panel.anchor_bottom = 1.0
-	add_child(glass_panel)
-	
-	# Main layout margin
-	var main_margin = MarginContainer.new()
-	main_margin.add_theme_constant_override("margin_left", 32)
-	main_margin.add_theme_constant_override("margin_right", 32)
-	main_margin.add_theme_constant_override("margin_top", 40)
-	main_margin.add_theme_constant_override("margin_bottom", 40)
-	main_margin.anchor_left = 0.0
-	main_margin.anchor_right = 1.0
-	main_margin.anchor_top = 0.0
-	main_margin.anchor_bottom = 1.0
+
+	var scrim := TextureRect.new()
+	scrim.texture = ThemeManager.create_vertical_scrim_texture(0.58, 0.76, 0.96)
+	scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	scrim.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(scrim)
+
+	var main_margin := MarginContainer.new()
+	main_margin.add_theme_constant_override("margin_left", 28)
+	main_margin.add_theme_constant_override("margin_right", 28)
+	main_margin.add_theme_constant_override("margin_top", 22)
+	main_margin.add_theme_constant_override("margin_bottom", 24)
+	main_margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(main_margin)
-	
-	var main_vbox = VBoxContainer.new()
-	main_vbox.add_theme_constant_override("separation", 40)
-	main_vbox.alignment = BoxContainer.ALIGNMENT_CENTER
+
+	var main_vbox := VBoxContainer.new()
+	main_vbox.add_theme_constant_override("separation", 22)
 	main_margin.add_child(main_vbox)
-	
-	# Header
-	var title_lbl = Label.new()
-	title_lbl.text = "MINI GAMES"
-	title_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title_lbl.add_theme_font_size_override("font_size", 48)
-	title_lbl.add_theme_color_override("font_color", Color(0.9, 0.95, 1.0))
-	title_lbl.add_theme_constant_override("outline_size", 4)
-	title_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0, 0.6))
-	main_vbox.add_child(title_lbl)
-	
-	# Subtitle
-	var subtitle_lbl = Label.new()
-	subtitle_lbl.text = "Select a practice minigame to begin"
-	subtitle_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	subtitle_lbl.add_theme_font_size_override("font_size", 20)
-	subtitle_lbl.add_theme_color_override("font_color", Color(0.7, 0.75, 0.8))
-	main_vbox.add_child(subtitle_lbl)
-	
-	# Grid/Container for Minigame Selection Tiles
-	var tiles_hbox = HBoxContainer.new()
+
+	var header = _UIShellHeader.new()
+	header.configure("ARCADE & SKILLS", "CHALLENGES & MULTIPLAYER MINIGAMES", "MAIN MENU")
+	header.back_pressed.connect(func(): SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn"))
+	main_vbox.add_child(header)
+
+	var scroll := ScrollContainer.new()
+	scroll.follow_focus = true
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	ThemeManager.apply_scroll_container_style(scroll)
+	main_vbox.add_child(scroll)
+
+	var center_wrap := CenterContainer.new()
+	center_wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	center_wrap.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.add_child(center_wrap)
+
+	var tiles_hbox := HBoxContainer.new()
 	tiles_hbox.add_theme_constant_override("separation", 16)
 	tiles_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	main_vbox.add_child(tiles_hbox)
-	
-	# --- TILE 1: Putting Practice ---
-	var putting_tile = _create_minigame_tile(
-		"Putting Practice",
-		"Practice your short game on a large, undulating green with 8 target holes (5, 10, 15, 20, 25, 30, 40, 50 ft). Includes single-player & turn-based multiplayer putting race (2+ players)!",
-		"res://assets/images/menu/putting.jpg",
-		func(): SceneManager.change_scene("res://Courses/Minigames/PuttingPractice/putting_practice.tscn")
-	)
-	tiles_hbox.add_child(putting_tile)
-	
-	# --- TILE 2: Chipping Practice ---
-	var chipping_tile = _create_minigame_tile(
-		"Chipping Practice",
-		"Chip onto 7 custom floating island greens (25 to 200 yds) with retaining walls, sandtraps, and docks. Includes single-player & turn-based multiplayer island battle (2+ players)!",
-		"res://assets/images/menu/chipping.jpg",
-		func(): SceneManager.change_scene("res://Courses/Minigames/Chipping/chipping.tscn")
-	)
-	tiles_hbox.add_child(chipping_tile)
-	
-	# --- TILE 3: Loft Control ---
-	var loft_tile = _create_minigame_tile(
-		"Loft Control",
-		"Shatter a 3x3 grid of glass panes on a target wall 100 yards out! Control your vertical launch angle and elevation to break all 9 panes of glass.",
-		"res://assets/images/menu/loft_control.jpg",
-		func(): SceneManager.change_scene("res://Courses/Minigames/LoftControl/loft_control.tscn")
-	)
-	tiles_hbox.add_child(loft_tile)
-	
-	# --- TILE 4: Shape Practice (Draw & Fade) ---
-	var shape_tile = _create_minigame_tile(
-		"Shape Practice",
-		"Master shot shaping by curving around barrier walls placed every 25 yards. Launch through the open middle gate and draw left or fade right to land in wall target zones (50 to 300 yards). Includes single-player & turn-based multiplayer shape challenge (2+ players)!",
-		"res://assets/images/menu/shape_control.jpg",
-		func(): SceneManager.change_scene("res://Courses/Minigames/ShapePractice/shape_practice.tscn")
-	)
-	tiles_hbox.add_child(shape_tile)
-	
-	# --- TILE 5: Closest to Pin ---
-	var ctp_tile = _create_minigame_tile(
-		"Closest to Pin",
-		"Land closest to the flag! A target randomly appears between 50–200 yards with concentric scoring rings (5 pts to 1 pt). Running distance totals & multiplayer support (2+ players)!",
-		"res://assets/images/menu/closest_to_pin.jpg",
-		func(): SceneManager.change_scene("res://Courses/Minigames/ClosestToPin/closest_to_pin.tscn")
-	)
-	tiles_hbox.add_child(ctp_tile)
-	
-	# Spacer
-	var spacer = Control.new()
-	spacer.custom_minimum_size = Vector2(0, 20)
-	main_vbox.add_child(spacer)
-	
-	# Back Button
-	var back_btn = Button.new()
-	back_btn.text = "Back to Main Menu"
-	back_btn.custom_minimum_size = Vector2(240, 48)
-	back_btn.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	back_btn.add_theme_font_size_override("font_size", 18)
-	ThemeManager.apply_nav_button_style(back_btn)
-	back_btn.pressed.connect(func(): SceneManager.change_scene("res://UI/MainMenu/main_menu.tscn") )
-	main_vbox.add_child(back_btn)
+	center_wrap.add_child(tiles_hbox)
 
+	var defs := [
+		{
+			"title": "Putting Practice",
+			"tag": "1–8 PLAYERS • GREEN",
+			"icon": "flag_pin",
+			"accent": ThemeManager.COLOR_ACCENT_EMERALD,
+			"img": "res://assets/images/menu/putting.jpg",
+			"desc": "Practice your short game on an undulating green with 8 target holes (5–50 ft). Includes single-player & turn-based putting race.",
+			"scene": "res://Courses/Minigames/PuttingPractice/putting_practice.tscn",
+		},
+		{
+			"title": "Chipping Practice",
+			"tag": "1–8 PLAYERS • ISLANDS",
+			"icon": "target_reticle",
+			"accent": ThemeManager.COLOR_ACCENT_CYAN,
+			"img": "res://assets/images/menu/chipping.jpg",
+			"desc": "Chip onto 7 custom floating island greens (25–200 yds) with retaining walls, sandtraps, and docks. Single & multiplayer battles.",
+			"scene": "res://Courses/Minigames/Chipping/chipping.tscn",
+		},
+		{
+			"title": "Loft Control",
+			"tag": "1–2 PLAYERS • 3×3 TARGET",
+			"icon": "elevation_up",
+			"accent": ThemeManager.COLOR_ACCENT_GOLD,
+			"img": "res://assets/images/menu/loft_control.jpg",
+			"desc": "Shatter a 3x3 grid of glass panes 100 yards out! Control vertical launch angle and trajectory to break all 9 panes (1–2 players).",
+			"scene": "res://Courses/Minigames/LoftControl/loft_control.tscn",
+		},
+		{
+			"title": "Shape Practice",
+			"tag": "1–8 PLAYERS • SHOT SHAPE",
+			"icon": "wind_arrow",
+			"accent": ThemeManager.COLOR_ACCENT_CYAN,
+			"img": "res://assets/images/menu/shape_control.jpg",
+			"desc": "Curve around barrier walls every 25 yards. Launch through the center gate and draw or fade into 50–300 yd target zones.",
+			"scene": "res://Courses/Minigames/ShapePractice/shape_practice.tscn",
+		},
+		{
+			"title": "Closest to Pin",
+			"tag": "1–8 PLAYERS • PRECISION",
+			"icon": "trophy",
+			"accent": ThemeManager.COLOR_ACCENT_GOLD,
+			"img": "res://assets/images/menu/closest_to_pin.jpg",
+			"desc": "Land closest to the flag between 50–200 yards with concentric scoring rings (5 pts to 1 pt) and multiplayer support.",
+			"scene": "res://Courses/Minigames/ClosestToPin/closest_to_pin.tscn",
+		},
+	]
+
+	var btns: Array[Button] = []
+	for d in defs:
+		var card := _create_minigame_tile(
+			d["title"], d["desc"], d["img"], d["tag"], d["icon"], d["accent"],
+			func(): SceneManager.change_scene(d["scene"])
+		)
+		tiles_hbox.add_child(card)
+		var btn := card.find_child("PlayButton", true, false) as Button
+		if btn != null:
+			btns.append(btn)
+
+	for i in range(btns.size()):
+		var prev_b := btns[(btns.size() + i - 1) % btns.size()]
+		var next_b := btns[(i + 1) % btns.size()]
+		btns[i].focus_neighbor_left = btns[i].get_path_to(prev_b)
+		btns[i].focus_neighbor_right = btns[i].get_path_to(next_b)
+
+	_UIMotion.stagger_children(tiles_hbox, 0.045, 6)
 	call_deferred("_grab_initial_focus")
 
 
@@ -150,65 +157,107 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 
-func _create_minigame_tile(title: String, desc: String, icon_path: String, on_click: Callable) -> PanelContainer:
-	var panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(295, 350)
+func _create_minigame_tile(title: String, desc: String, icon_path: String, tag_text: String, icon_id: String, accent_color: Color, on_click: Callable) -> PanelContainer:
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(288, 390)
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	panel.clip_contents = true
-	ThemeManager.apply_card_panel_style(panel, false, 12)
-	panel.mouse_entered.connect(func(): ThemeManager.apply_card_panel_style(panel, true, 12))
-	panel.mouse_exited.connect(func(): ThemeManager.apply_card_panel_style(panel, false, 12))
-	
-	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 16)
-	margin.add_theme_constant_override("margin_right", 16)
-	margin.add_theme_constant_override("margin_top", 18)
-	margin.add_theme_constant_override("margin_bottom", 18)
-	panel.add_child(margin)
-	
-	var vbox = VBoxContainer.new()
-	vbox.add_theme_constant_override("separation", 12)
-	margin.add_child(vbox)
-	
-	# Graphic texture
-	var tex = TextureRect.new()
-	tex.custom_minimum_size = Vector2(0, 105)
+	panel.clip_children = CanvasItem.CLIP_CHILDREN_AND_DRAW
+	ThemeManager.apply_broadcast_card_style(panel, accent_color, false, 12, 0)
+	_UIMotion.bind_card_hover(panel, 1.018)
+
+	var outer_vbox := VBoxContainer.new()
+	outer_vbox.add_theme_constant_override("separation", 0)
+	panel.add_child(outer_vbox)
+
+	# Hero image + dark scrim + top-right icon badge
+	var photo_box := Control.new()
+	photo_box.custom_minimum_size = Vector2(0, 148)
+	outer_vbox.add_child(photo_box)
+
+	var tex := TextureRect.new()
+	tex.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tex.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	tex.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
-	tex.clip_contents = true
 	if ResourceLoader.exists(icon_path):
 		tex.texture = load(icon_path)
 	elif FileAccess.file_exists(icon_path):
-		var img = Image.load_from_file(icon_path)
+		var img := Image.load_from_file(icon_path)
 		if img != null:
 			tex.texture = ImageTexture.create_from_image(img)
-	
-	vbox.add_child(tex)
-	
-	var name_lbl = Label.new()
-	name_lbl.text = title
-	name_lbl.add_theme_font_size_override("font_size", 21)
-	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
-	name_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	photo_box.add_child(tex)
+
+	var card_scrim := TextureRect.new()
+	card_scrim.texture = ThemeManager.create_vertical_scrim_texture(0.15, 0.45, 0.90)
+	card_scrim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	card_scrim.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	card_scrim.stretch_mode = TextureRect.STRETCH_SCALE
+	photo_box.add_child(card_scrim)
+
+	var badge_row := MarginContainer.new()
+	badge_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	badge_row.add_theme_constant_override("margin_left", 12)
+	badge_row.add_theme_constant_override("margin_right", 12)
+	badge_row.add_theme_constant_override("margin_top", 12)
+	badge_row.add_theme_constant_override("margin_bottom", 10)
+	photo_box.add_child(badge_row)
+
+	var badge_vbox := VBoxContainer.new()
+	badge_row.add_child(badge_vbox)
+	var badge_top := HBoxContainer.new()
+	badge_vbox.add_child(badge_top)
+
+	var tag_pill := PanelContainer.new()
+	ThemeManager.apply_glass_pill_style(tag_pill, Color(accent_color.r, accent_color.g, accent_color.b, 0.45), 6)
+	var tag_lbl := Label.new()
+	tag_lbl.text = tag_text
+	ThemeManager.apply_mono_font(tag_lbl, 11, "bold")
+	tag_lbl.add_theme_color_override("font_color", accent_color)
+	tag_pill.add_child(tag_lbl)
+	badge_top.add_child(tag_pill)
+
+	var sp := Control.new()
+	sp.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	badge_top.add_child(sp)
+	badge_top.add_child(_UIIcons.create_icon_rect(icon_id, 20, accent_color))
+
+	var body_margin := MarginContainer.new()
+	body_margin.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body_margin.add_theme_constant_override("margin_left", 16)
+	body_margin.add_theme_constant_override("margin_right", 16)
+	body_margin.add_theme_constant_override("margin_top", 14)
+	body_margin.add_theme_constant_override("margin_bottom", 16)
+	outer_vbox.add_child(body_margin)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 10)
+	body_margin.add_child(vbox)
+
+	var name_lbl := Label.new()
+	name_lbl.text = title.to_upper()
+	ThemeManager.apply_display_font(name_lbl, 24, "bold")
+	name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	vbox.add_child(name_lbl)
-	
-	var desc_lbl = Label.new()
+
+	var desc_lbl := Label.new()
 	desc_lbl.text = desc
-	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	desc_lbl.add_theme_font_size_override("font_size", 13)
-	desc_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	desc_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ThemeManager.apply_ui_font(desc_lbl, 13, "regular")
+	desc_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	desc_lbl.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	vbox.add_child(desc_lbl)
-	
-	var play_btn = Button.new()
-	play_btn.text = "PLAY"
-	play_btn.custom_minimum_size = Vector2(0, 42)
-	ThemeManager.apply_primary_button_style(play_btn)
+
+	var play_btn := Button.new()
+	play_btn.name = "PlayButton"
+	play_btn.text = "PLAY CHALLENGE"
+	play_btn.focus_mode = Control.FOCUS_ALL
+	play_btn.custom_minimum_size = Vector2(0, 46)
+	ThemeManager.apply_primary_button_style(play_btn, 8)
+	_UIIcons.apply_button_icon(play_btn, "play_triangle", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 	play_btn.pressed.connect(on_click)
-	play_btn.focus_entered.connect(func(): ThemeManager.apply_card_panel_style(panel, true, 12))
-	play_btn.focus_exited.connect(func(): ThemeManager.apply_card_panel_style(panel, false, 12))
+	play_btn.focus_entered.connect(func(): ThemeManager.apply_broadcast_card_style(panel, accent_color, true, 12, 0))
+	play_btn.focus_exited.connect(func(): ThemeManager.apply_broadcast_card_style(panel, accent_color, false, 12, 0))
 	vbox.add_child(play_btn)
-	
+
 	return panel
 

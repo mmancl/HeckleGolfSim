@@ -280,5 +280,63 @@ service cloud.firestore {
         );
       }
     }
+
+    // 6. Asynchronous Shared Careers
+    match /careers/{careerId} {
+      allow read: if isSignedIn();
+
+      allow create: if isCloudActive()
+        && isSignedIn()
+        && request.resource.data.schema_version == 1
+        && request.resource.data.career_id == careerId
+        && request.resource.data.host_uid == request.auth.uid
+        && request.resource.data.join_code is string
+        && request.resource.data.join_code.size() == 6
+        && request.resource.data.career_name is string
+        && request.resource.data.career_name.size() >= 1
+        && request.resource.data.career_name.size() <= 80
+        && request.resource.data.universe_seed_str is string
+        && request.resource.data.universe_seed_str.size() >= 1
+        && request.resource.data.universe_seed_str.size() <= 32
+        && request.resource.data.status in ['open', 'closed']
+        && request.resource.data.max_members is int
+        && request.resource.data.max_members >= 2
+        && request.resource.data.max_members <= 32
+        && request.resource.data.member_count == 1;
+
+      allow update: if isCloudActive() && isSignedIn() && (
+        (isOwner(resource.data.host_uid)
+          && request.resource.data.host_uid == resource.data.host_uid
+          && request.resource.data.universe_seed_str == resource.data.universe_seed_str
+          && request.resource.data.career_id == careerId)
+        ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['member_count'])
+          && request.resource.data.member_count is int
+          && request.resource.data.member_count == resource.data.member_count + 1
+          && request.resource.data.member_count <= resource.data.max_members
+          && resource.data.status == 'open')
+      );
+
+      allow delete: if isOwner(resource.data.host_uid);
+
+      match /members/{memberDocId} {
+        allow read: if isSignedIn();
+
+        allow create, update: if isCloudActive()
+          && isSignedIn()
+          && request.resource.data.schema_version == 1
+          && request.resource.data.owner_uid == request.auth.uid
+          && memberDocId.matches('^' + request.auth.uid + '(__[A-Za-z0-9_-]{1,48})?$')
+          && request.resource.data.player_name is string
+          && request.resource.data.player_name.size() >= 1
+          && request.resource.data.player_name.size() <= 40
+          && request.resource.data.current_league in ['amateur', 'semi_pro', 'pro'];
+
+        allow delete: if isSignedIn() && (
+          resource.data.owner_uid == request.auth.uid ||
+          isOwner(get(/databases/$(database)/documents/careers/$(careerId)).data.host_uid)
+        );
+      }
+    }
   }
 }

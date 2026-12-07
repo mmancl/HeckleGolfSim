@@ -6,6 +6,7 @@ namespace LaunchMonitors.Square;
 public static class SquareCommandBuilder
 {
     public const string DriverClubCode = "0204";
+    public const string PutterClubCode = "0107";
 
     public static byte[] Heartbeat(byte sequence)
     {

@@ -4,6 +4,7 @@ signal scene_changed
 
 var current_scene = null
 var _is_changing_scene: bool = false
+var _is_loading_course: bool = false
 var _pending_scene_path: String = ""
 var _loading_screen: CanvasLayer = null
 var _loading_progress_bar: ProgressBar = null
@@ -157,6 +158,10 @@ func set_loading_stage(progress_percent: float, status_text: String = "", stage_
 
 
 func load_course(scene_path: String, config_path: String) -> void:
+	if _is_loading_course:
+		push_warning("[SceneManager] Ignoring duplicate load_course() call while course load is already in progress.")
+		return
+	_is_loading_course = true
 	_show_loading_screen(config_path)
 	# Yield 2 frames to ensure the loading screen overlay is drawn and blocks input
 	await get_tree().process_frame
@@ -165,9 +170,12 @@ func load_course(scene_path: String, config_path: String) -> void:
 	set_loading_stage(0.0, "Reading course configuration...", 4.0)
 	change_scene("res://Utils/CourseManager.tscn")
 	await scene_changed
-	var load_success: bool = await current_scene.initialize(scene_path, config_path)
+	var load_success: bool = false
+	if current_scene != null and is_instance_valid(current_scene) and current_scene.has_method("initialize"):
+		load_success = await current_scene.initialize(scene_path, config_path)
 	if not load_success:
 		_hide_loading_screen()
+		_is_loading_course = false
 		return
 	
 	# Yield one more frame to ensure the new scene is drawn before hiding the overlay
@@ -175,6 +183,7 @@ func load_course(scene_path: String, config_path: String) -> void:
 	await get_tree().process_frame
 	await get_tree().process_frame
 	_hide_loading_screen()
+	_is_loading_course = false
 	var vp := get_viewport()
 	if vp != null:
 		vp.gui_release_focus()

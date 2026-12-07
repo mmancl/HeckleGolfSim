@@ -1822,4 +1822,19 @@ public partial class AnnouncerEngine : Node
         // Extreme height >= 115 ft or steep pop-up balloon shot
         return (apexFeet >= 115.0f) || (apexFeet >= 90.0f && totalDistYards < 130.0f && vla >= 24.0f);
     }
+
+    public void AnnounceCareerMoment(string momentType, Dictionary? context = null)
+    {
+        if (!IsAnnouncerActiveForCurrentScene())
+            return;
+        string category = momentType switch
+        {
+            "solo_lead_taken" => "under_par",
+            "tournament_victory" => "under_par",
+            "sudden_death_playoff" => "idle_course_play",
+            "cut_danger" => "idle_course_play",
+            _ => "idle_course_play"
+        };
+        PlayCategoryGuarded(category, isHeckle: false, guaranteed: false, context: GetAmbientContext(context));
+    }
 }

@@ -1,53 +1,32 @@
 [gd_scene format=3 uid="uid://dgyd437dgyv0y"]
 
 [ext_resource type="Script" uid="uid://d258y2met40xv" path="res://UI/MainMenu/main_menu.gd" id="1_jld46"]
-[ext_resource type="Texture2D" uid="uid://de6jxkjax3ee5" path="res://assets/images/menu/cabo_openfairway_bnw.png" id="2_h8rmy"]
-[ext_resource type="Texture2D" uid="uid://dqmpeykcpbwto" path="res://UI/MainMenu/images/menu.svg" id="3_iyy2y"]
-[ext_resource type="Texture2D" uid="uid://7h84ji1c4crd" path="res://UI/MainMenu/images/exit_door.svg" id="4_trkrl"]
+[ext_resource type="Texture2D" uid="uid://cvbxn5mtc5xeh" path="res://assets/images/menu/airways_small.png" id="2_backdrop"]
 [ext_resource type="Texture2D" uid="uid://cjj74w7djkfgf" path="res://assets/images/menu/range_small.png" id="5_iyy2y"]
-[ext_resource type="Texture2D" uid="uid://cvbxn5mtc5xeh" path="res://assets/images/menu/airways_small.png" id="6_trkrl"]
 [ext_resource type="Texture2D" uid="uid://dfpyee5nmko34" path="res://assets/images/menu/practice_color.png" id="7_practice_color"]
 [ext_resource type="Texture2D" uid="uid://jbxciy4wpcvj" path="res://assets/images/menu/history_color.jpg" id="8_history_color"]
 [ext_resource type="Texture2D" uid="uid://dfwn5ft1keq3j" path="res://assets/images/menu/players_color.png" id="9_players_color"]
 [ext_resource type="Texture2D" uid="uid://c0b2qds3yndft" path="res://assets/images/menu/minigames_color.png" id="10_minigames_color"]
-[ext_resource type="Texture2D" uid="uid://li2ev4hci02e" path="res://UI/MainMenu/images/credits.svg" id="11_credits_icon"]
 [ext_resource type="Texture2D" uid="uid://b7kff328e3nra" path="res://UI/MainMenu/images/discord.svg" id="12_discord_icon"]
 [ext_resource type="Texture2D" uid="uid://baukk811fp3ba" path="res://UI/MainMenu/images/youtube.svg" id="13_youtube_icon"]
 [ext_resource type="Texture2D" path="res://UI/MainMenu/images/community.svg" id="14_community_icon"]
-[ext_resource type="Texture2D" uid="uid://b4bt3gln7pska" path="res://assets/images/menu/putting.jpg" id="14_multiplayer_img"]
+[ext_resource type="Texture2D" uid="uid://b4bt3gln7pska" path="res://assets/images/menu/putting.jpg" id="14_career_img"]
 [ext_resource type="Texture2D" uid="uid://fp2c1y6hditp" path="res://assets/images/menu/closest_to_pin.jpg" id="15_leaderboards_img"]
+[ext_resource type="Texture2D" path="res://assets/images/menu/loft_control.jpg" id="16_multiplayer_img"]
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_bddxb"]
+[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_empty"]
 
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_iau2q"]
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_iau2q"]
-content_margin_left = 4.0
-content_margin_top = 4.0
-content_margin_right = 4.0
-content_margin_bottom = 4.0
-bg_color = Color(0.225, 0.225, 0.225, 0.6)
-corner_radius_top_left = 3
-corner_radius_top_right = 3
-corner_radius_bottom_right = 3
-corner_radius_bottom_left = 3
-corner_detail = 5
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_u0e1r"]
-
-[sub_resource type="StyleBoxEmpty" id="StyleBoxEmpty_ejg71"]
-
-[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_iyy2y"]
+[sub_resource type="StyleBoxFlat" id="StyleBoxFlat_tile_base"]
 content_margin_left = 0.0
 content_margin_top = 0.0
 content_margin_right = 0.0
 content_margin_bottom = 0.0
-bg_color = Color(0.07, 0.11, 0.16, 0.85)
+bg_color = Color(0.075, 0.118, 0.175, 0.96)
 border_width_left = 1
 border_width_top = 1
 border_width_right = 1
 border_width_bottom = 1
-border_color = Color(0.24, 0.44, 0.65, 0.4)
+border_color = Color(0.58, 0.64, 0.72, 0.22)
 corner_radius_top_left = 12
 corner_radius_top_right = 12
 corner_radius_bottom_right = 12
@@ -71,227 +50,173 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-texture = ExtResource("2_h8rmy")
+mouse_filter = 2
+texture = ExtResource("2_backdrop")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="BackdropTint" type="ColorRect" parent="." unique_id=1108104201]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+color = Color(0.027, 0.047, 0.071, 0.42)
+
+[node name="BackdropScrim" type="TextureRect" parent="." unique_id=1108104202]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
 expand_mode = 1
 
-[node name="VerticalLayout" type="VBoxContainer" parent="." unique_id=857443223]
+[node name="VerticalLayout" type="Control" parent="." unique_id=857443223]
 layout_mode = 1
 anchors_preset = 15
 anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_constants/separation = 0
-alignment = 1
+mouse_filter = 1
 
-[node name="TopStrip" type="ColorRect" parent="VerticalLayout" unique_id=116081111]
-custom_minimum_size = Vector2(0, 76)
-layout_mode = 2
-size_flags_vertical = 0
-mouse_filter = 2
-color = Color(0.043137256, 0.18039216, 0.30980393, 0.92156863)
-
-[node name="TitleLabel" type="Label" parent="VerticalLayout/TopStrip" unique_id=1261978394]
+[node name="TopStrip" type="PanelContainer" parent="VerticalLayout" unique_id=116081111]
 layout_mode = 1
-anchors_preset = 15
+anchors_preset = 10
 anchor_right = 1.0
-anchor_bottom = 1.0
+offset_left = 28.0
+offset_top = 18.0
+offset_right = -28.0
+offset_bottom = 86.0
 grow_horizontal = 2
-grow_vertical = 2
-theme_override_font_sizes/font_size = 36
-text = "Heckle Golf Simulator"
-horizontal_alignment = 1
-vertical_alignment = 1
 
 [node name="HBoxContainer" type="HBoxContainer" parent="VerticalLayout/TopStrip" unique_id=1106119119]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-offset_left = 18.0
-offset_right = -18.0
-grow_horizontal = 2
-grow_vertical = 2
+layout_mode = 2
+theme_override_constants/separation = 12
+
+[node name="BrandCluster" type="HBoxContainer" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1106119120]
+layout_mode = 2
+theme_override_constants/separation = 10
+
+[node name="BrandIconBadge" type="PanelContainer" parent="VerticalLayout/TopStrip/HBoxContainer/BrandCluster" unique_id=1106119121]
+custom_minimum_size = Vector2(38, 38)
+layout_mode = 2
+size_flags_vertical = 4
 mouse_filter = 2
-theme_override_constants/separation = 16
 
-[node name="SettingsButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=7225641]
-custom_minimum_size = Vector2(140, 52)
+[node name="TitleLabel" type="Label" parent="VerticalLayout/TopStrip/HBoxContainer/BrandCluster" unique_id=1261978394]
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-text = "SETTINGS"
-icon = ExtResource("3_iyy2y")
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "HECKLE GOLF SIM"
+vertical_alignment = 1
 
-[node name="CreditsButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=7225642]
-custom_minimum_size = Vector2(140, 52)
+[node name="VersionPill" type="PanelContainer" parent="VerticalLayout/TopStrip/HBoxContainer/BrandCluster" unique_id=1106119122]
 layout_mode = 2
 size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-text = "CREDITS"
-icon = ExtResource("11_credits_icon")
+mouse_filter = 2
 
-[node name="ExitButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=801750399]
-custom_minimum_size = Vector2(140, 52)
+[node name="VersionPillLabel" type="Label" parent="VerticalLayout/TopStrip/HBoxContainer/BrandCluster/VersionPill" unique_id=1106119123]
 layout_mode = 2
-size_flags_vertical = 4
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-text = "EXIT"
-icon = ExtResource("4_trkrl")
+theme_override_colors/font_color = Color(0.796, 0.835, 0.882, 1)
+theme_override_font_sizes/font_size = 12
+text = "v0.0.0"
 
 [node name="Spacer" type="Control" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1594888509]
 layout_mode = 2
 size_flags_horizontal = 3
 mouse_filter = 2
 
+[node name="LaunchMonitorPillButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645984]
+custom_minimum_size = Vector2(0, 44)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+tooltip_text = "Configure or pair launch monitor"
+text = ""
+
 [node name="AccountButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645987]
-custom_minimum_size = Vector2(150, 52)
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_vertical = 4
+focus_mode = 2
 tooltip_text = "Sign in or manage cloud account"
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_font_sizes/font_size = 17
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-text = "☁ Sign In"
+text = "SIGN IN"
 
-[node name="DiscordButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645988]
-custom_minimum_size = Vector2(52, 52)
+[node name="BatteryAlertButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645983]
+visible = false
+custom_minimum_size = Vector2(0, 44)
 layout_mode = 2
 size_flags_vertical = 4
-tooltip_text = "Join Discord"
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-icon = ExtResource("12_discord_icon")
-icon_alignment = 1
-expand_icon = true
+focus_mode = 2
+tooltip_text = "Launch monitor battery status"
+text = ""
 
-[node name="YouTubeButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645989]
-custom_minimum_size = Vector2(52, 52)
+[node name="SettingsButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=7225641]
+custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
 size_flags_vertical = 4
-tooltip_text = "Watch on YouTube"
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-icon = ExtResource("13_youtube_icon")
-icon_alignment = 1
-expand_icon = true
+focus_mode = 2
+tooltip_text = "Settings"
+text = ""
 
-[node name="CommunityButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=1316645990]
-custom_minimum_size = Vector2(52, 52)
+[node name="CreditsButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=7225642]
+custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
 size_flags_vertical = 4
-tooltip_text = "Player Portal Community"
-theme_override_colors/font_color = Color(0.875, 0.875, 0.875, 1)
-theme_override_colors/font_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/font_hover_color = Color(0.95, 0.95, 0.95, 1)
-theme_override_colors/icon_normal_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_pressed_color = Color(1, 1, 1, 1)
-theme_override_colors/icon_hover_color = Color(1, 1, 1, 1)
-theme_override_font_sizes/font_size = 18
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_iau2q")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_u0e1r")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_ejg71")
-icon = ExtResource("14_community_icon")
-icon_alignment = 1
-expand_icon = true
+focus_mode = 2
+tooltip_text = "Credits & Disclaimers"
+text = ""
 
-[node name="TopStripAccent" type="ColorRect" parent="VerticalLayout" unique_id=47812395]
-custom_minimum_size = Vector2(0, 10)
+[node name="ExitButton" type="Button" parent="VerticalLayout/TopStrip/HBoxContainer" unique_id=801750399]
+custom_minimum_size = Vector2(44, 44)
 layout_mode = 2
-size_flags_vertical = 2
-color = Color(0.0627451, 0.08627451, 0.1254902, 0.85882354)
+size_flags_vertical = 4
+focus_mode = 2
+tooltip_text = "Exit Simulator"
+text = ""
 
-[node name="Spacer" type="Control" parent="VerticalLayout" unique_id=80362024]
-layout_mode = 2
-size_flags_vertical = 3
-size_flags_stretch_ratio = 0.85
+[node name="HeroSpotlight" type="PanelContainer" parent="VerticalLayout" unique_id=833852700]
+layout_mode = 0
+offset_left = 28.0
+offset_top = 108.0
+offset_right = 560.0
+offset_bottom = 860.0
+clip_contents = true
 
 [node name="TilesRow" type="GridContainer" parent="VerticalLayout" unique_id=10469375]
-custom_minimum_size = Vector2(640, 0)
-layout_mode = 2
-size_flags_horizontal = 4
-size_flags_vertical = 3
-theme_override_constants/h_separation = 20
-theme_override_constants/v_separation = 20
-columns = 4
+layout_mode = 0
+offset_left = 584.0
+offset_top = 108.0
+offset_right = 1700.0
+offset_bottom = 860.0
+theme_override_constants/h_separation = 16
+theme_override_constants/v_separation = 16
+columns = 3
 
 [node name="CoursesTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852705]
-custom_minimum_size = Vector2(160, 160)
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
 
 [node name="CoursesImage" type="TextureRect" parent="VerticalLayout/TilesRow/CoursesTile" unique_id=1182025324]
 layout_mode = 2
-texture = ExtResource("6_trkrl")
+mouse_filter = 2
+texture = ExtResource("2_backdrop")
 expand_mode = 1
 stretch_mode = 6
 
 [node name="CoursesTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/CoursesTile" unique_id=1527802554]
 layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
 
 [node name="CoursesLabel" type="Label" parent="VerticalLayout/TilesRow/CoursesTile/CoursesTextBackdrop" unique_id=759733965]
 layout_mode = 1
@@ -300,13 +225,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "COURSES
-"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "COURSES"
+horizontal_alignment = 0
 vertical_alignment = 2
 
 [node name="CoursesButton" type="Button" parent="VerticalLayout/TilesRow/CoursesTile/CoursesTextBackdrop" unique_id=1072632761]
@@ -316,28 +238,79 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
+focus_mode = 2
+tooltip_text = "Play real-world and custom courses"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
-[node name="MultiplayerTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852706]
-custom_minimum_size = Vector2(160, 160)
+[node name="CareerTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852710]
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
+
+[node name="CareerImage" type="TextureRect" parent="VerticalLayout/TilesRow/CareerTile" unique_id=1182025330]
+layout_mode = 2
+mouse_filter = 2
+texture = ExtResource("14_career_img")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="CareerTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/CareerTile" unique_id=1527802560]
+layout_mode = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="CareerLabel" type="Label" parent="VerticalLayout/TilesRow/CareerTile/CareerTextBackdrop" unique_id=759733970]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.984, 0.749, 0.141, 1)
+theme_override_font_sizes/font_size = 24
+text = "CAREER"
+horizontal_alignment = 0
+vertical_alignment = 2
+
+[node name="CareerButton" type="Button" parent="VerticalLayout/TilesRow/CareerTile/CareerTextBackdrop" unique_id=1072632770]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+tooltip_text = "Career Tour Hub"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
+
+[node name="MultiplayerTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852706]
+custom_minimum_size = Vector2(160, 124)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
 
 [node name="MultiplayerImage" type="TextureRect" parent="VerticalLayout/TilesRow/MultiplayerTile" unique_id=1182025325]
 layout_mode = 2
-texture = ExtResource("14_multiplayer_img")
+mouse_filter = 2
+texture = ExtResource("16_multiplayer_img")
 expand_mode = 1
 stretch_mode = 6
 
 [node name="MultiplayerTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/MultiplayerTile" unique_id=1527802555]
 layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
 
 [node name="MultiplayerLabel" type="Label" parent="VerticalLayout/TilesRow/MultiplayerTile/MultiplayerTextBackdrop" unique_id=759733966]
 layout_mode = 1
@@ -346,13 +319,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "MULTIPLAYER
-"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "MULTIPLAYER"
+horizontal_alignment = 0
 vertical_alignment = 2
 
 [node name="MultiplayerButton" type="Button" parent="VerticalLayout/TilesRow/MultiplayerTile/MultiplayerTextBackdrop" unique_id=1072632762]
@@ -362,28 +332,32 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
+focus_mode = 2
+tooltip_text = "Online matches and tournaments"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
 [node name="PracticeTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=987654321]
-custom_minimum_size = Vector2(160, 160)
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
 
 [node name="PracticeImage" type="TextureRect" parent="VerticalLayout/TilesRow/PracticeTile" unique_id=987654322]
 layout_mode = 2
+mouse_filter = 2
 texture = ExtResource("7_practice_color")
 expand_mode = 1
 stretch_mode = 6
 
 [node name="PracticeTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/PracticeTile" unique_id=987654323]
 layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
 
 [node name="PracticeLabel" type="Label" parent="VerticalLayout/TilesRow/PracticeTile/PracticeTextBackdrop" unique_id=987654324]
 layout_mode = 1
@@ -392,13 +366,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "PRACTICE
-"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "PRACTICE"
+horizontal_alignment = 0
 vertical_alignment = 2
 
 [node name="PracticeButton" type="Button" parent="VerticalLayout/TilesRow/PracticeTile/PracticeTextBackdrop" unique_id=987654325]
@@ -408,28 +379,32 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
+focus_mode = 2
+tooltip_text = "On-course shot practice"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
 [node name="RangeTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=901128909]
-custom_minimum_size = Vector2(160, 160)
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
 
 [node name="RangeImage" type="TextureRect" parent="VerticalLayout/TilesRow/RangeTile" unique_id=511829533]
 layout_mode = 2
+mouse_filter = 2
 texture = ExtResource("5_iyy2y")
 expand_mode = 1
 stretch_mode = 6
 
 [node name="RangeTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/RangeTile" unique_id=648304962]
 layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
 
 [node name="RangeLabel" type="Label" parent="VerticalLayout/TilesRow/RangeTile/RangeTextBackdrop" unique_id=861476676]
 layout_mode = 1
@@ -438,13 +413,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "RANGE
-"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "RANGE"
+horizontal_alignment = 0
 vertical_alignment = 2
 
 [node name="RangeButton" type="Button" parent="VerticalLayout/TilesRow/RangeTile/RangeTextBackdrop" unique_id=1561429347]
@@ -454,166 +426,32 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
-
-[node name="HistoryTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=116802576]
-custom_minimum_size = Vector2(160, 160)
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
-
-[node name="HistoryImage" type="TextureRect" parent="VerticalLayout/TilesRow/HistoryTile" unique_id=694567010]
-layout_mode = 2
-texture = ExtResource("8_history_color")
-expand_mode = 1
-stretch_mode = 6
-
-[node name="HistoryTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/HistoryTile" unique_id=1547519880]
-layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
-
-[node name="HistoryLabel" type="Label" parent="VerticalLayout/TilesRow/HistoryTile/HistoryTextBackdrop" unique_id=1313115812]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "HISTORY
-"
-horizontal_alignment = 1
-vertical_alignment = 2
-
-[node name="HistoryButton" type="Button" parent="VerticalLayout/TilesRow/HistoryTile/HistoryTextBackdrop" unique_id=1767573261]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
-
-[node name="LeaderboardsTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852707]
-custom_minimum_size = Vector2(160, 160)
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
-
-[node name="LeaderboardsImage" type="TextureRect" parent="VerticalLayout/TilesRow/LeaderboardsTile" unique_id=1182025326]
-layout_mode = 2
-texture = ExtResource("15_leaderboards_img")
-expand_mode = 1
-stretch_mode = 6
-
-[node name="LeaderboardsTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/LeaderboardsTile" unique_id=1527802556]
-layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
-
-[node name="LeaderboardsLabel" type="Label" parent="VerticalLayout/TilesRow/LeaderboardsTile/LeaderboardsTextBackdrop" unique_id=759733967]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "LEADERBOARDS
-"
-horizontal_alignment = 1
-vertical_alignment = 2
-
-[node name="LeaderboardsButton" type="Button" parent="VerticalLayout/TilesRow/LeaderboardsTile/LeaderboardsTextBackdrop" unique_id=1072632763]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
-
-[node name="PlayersTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=1288974205]
-custom_minimum_size = Vector2(160, 160)
-layout_mode = 2
-size_flags_horizontal = 3
-size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
-
-[node name="PlayersImage" type="TextureRect" parent="VerticalLayout/TilesRow/PlayersTile" unique_id=329216980]
-layout_mode = 2
-texture = ExtResource("9_players_color")
-expand_mode = 1
-stretch_mode = 6
-
-[node name="PlayersTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/PlayersTile" unique_id=930308868]
-layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
-
-[node name="PlayersLabel" type="Label" parent="VerticalLayout/TilesRow/PlayersTile/PlayersTextBackdrop" unique_id=1605327170]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "PLAYERS
-"
-horizontal_alignment = 1
-vertical_alignment = 2
-
-[node name="PlayersButton" type="Button" parent="VerticalLayout/TilesRow/PlayersTile/PlayersTextBackdrop" unique_id=1251978754]
-layout_mode = 1
-anchors_preset = 15
-anchor_right = 1.0
-anchor_bottom = 1.0
-grow_horizontal = 2
-grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
+focus_mode = 2
+tooltip_text = "Driving range and launch telemetry"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
 [node name="MiniGamesTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=2055547179]
-custom_minimum_size = Vector2(160, 160)
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
 size_flags_horizontal = 3
 size_flags_vertical = 3
-theme_override_styles/panel = SubResource("StyleBoxFlat_iyy2y")
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
 
 [node name="MiniGamesImage" type="TextureRect" parent="VerticalLayout/TilesRow/MiniGamesTile" unique_id=1027046404]
 layout_mode = 2
+mouse_filter = 2
 texture = ExtResource("10_minigames_color")
 expand_mode = 1
 stretch_mode = 6
 
 [node name="MiniGamesTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/MiniGamesTile" unique_id=764564396]
 layout_mode = 2
-color = Color(0, 0, 0, 0.34901962)
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
 
 [node name="MiniGamesLabel" type="Label" parent="VerticalLayout/TilesRow/MiniGamesTile/MiniGamesTextBackdrop" unique_id=1344451584]
 layout_mode = 1
@@ -622,13 +460,10 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 0.7490196)
-theme_override_constants/outline_size = 3
-theme_override_font_sizes/font_size = 30
-text = "MINI GAMES
-"
-horizontal_alignment = 1
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "MINI GAMES"
+horizontal_alignment = 0
 vertical_alignment = 2
 
 [node name="MiniGamesButton" type="Button" parent="VerticalLayout/TilesRow/MiniGamesTile/MiniGamesTextBackdrop" unique_id=921136326]
@@ -638,37 +473,218 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
-theme_override_styles/normal = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/pressed = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/hover = SubResource("StyleBoxFlat_iau2q")
-theme_override_styles/disabled = SubResource("StyleBoxEmpty_bddxb")
-theme_override_styles/focus = SubResource("StyleBoxEmpty_bddxb")
+focus_mode = 2
+tooltip_text = "Skill challenges and arcade games"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
-[node name="Spacer2" type="Control" parent="VerticalLayout" unique_id=696130811]
+[node name="HistoryTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=116802576]
+custom_minimum_size = Vector2(160, 124)
 layout_mode = 2
+size_flags_horizontal = 3
 size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
+
+[node name="HistoryImage" type="TextureRect" parent="VerticalLayout/TilesRow/HistoryTile" unique_id=694567010]
+layout_mode = 2
+mouse_filter = 2
+texture = ExtResource("8_history_color")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="HistoryTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/HistoryTile" unique_id=1547519880]
+layout_mode = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="HistoryLabel" type="Label" parent="VerticalLayout/TilesRow/HistoryTile/HistoryTextBackdrop" unique_id=1313115812]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "HISTORY"
+horizontal_alignment = 0
+vertical_alignment = 2
+
+[node name="HistoryButton" type="Button" parent="VerticalLayout/TilesRow/HistoryTile/HistoryTextBackdrop" unique_id=1767573261]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+tooltip_text = "Scorecard archive and round logs"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
+
+[node name="LeaderboardsTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=833852707]
+custom_minimum_size = Vector2(160, 124)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
+
+[node name="LeaderboardsImage" type="TextureRect" parent="VerticalLayout/TilesRow/LeaderboardsTile" unique_id=1182025326]
+layout_mode = 2
+mouse_filter = 2
+texture = ExtResource("15_leaderboards_img")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="LeaderboardsTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/LeaderboardsTile" unique_id=1527802556]
+layout_mode = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="LeaderboardsLabel" type="Label" parent="VerticalLayout/TilesRow/LeaderboardsTile/LeaderboardsTextBackdrop" unique_id=759733967]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "LEADERBOARDS"
+horizontal_alignment = 0
+vertical_alignment = 2
+
+[node name="LeaderboardsButton" type="Button" parent="VerticalLayout/TilesRow/LeaderboardsTile/LeaderboardsTextBackdrop" unique_id=1072632763]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+tooltip_text = "Global and club leaderboards"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
+
+[node name="PlayersTile" type="PanelContainer" parent="VerticalLayout/TilesRow" unique_id=1288974205]
+custom_minimum_size = Vector2(160, 124)
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 3
+theme_override_styles/panel = SubResource("StyleBoxFlat_tile_base")
+
+[node name="PlayersImage" type="TextureRect" parent="VerticalLayout/TilesRow/PlayersTile" unique_id=329216980]
+layout_mode = 2
+mouse_filter = 2
+texture = ExtResource("9_players_color")
+expand_mode = 1
+stretch_mode = 6
+
+[node name="PlayersTextBackdrop" type="ColorRect" parent="VerticalLayout/TilesRow/PlayersTile" unique_id=930308868]
+layout_mode = 2
+mouse_filter = 2
+color = Color(0, 0, 0, 0)
+
+[node name="PlayersLabel" type="Label" parent="VerticalLayout/TilesRow/PlayersTile/PlayersTextBackdrop" unique_id=1605327170]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+theme_override_colors/font_color = Color(0.973, 0.98, 0.988, 1)
+theme_override_font_sizes/font_size = 24
+text = "PLAYERS"
+horizontal_alignment = 0
+vertical_alignment = 2
+
+[node name="PlayersButton" type="Button" parent="VerticalLayout/TilesRow/PlayersTile/PlayersTextBackdrop" unique_id=1251978754]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+focus_mode = 2
+tooltip_text = "Golfers, bags, and shot analytics"
+theme_override_styles/normal = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/pressed = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/hover = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/disabled = SubResource("StyleBoxEmpty_empty")
+theme_override_styles/focus = SubResource("StyleBoxEmpty_empty")
 
 [node name="BottomBarContainer" type="MarginContainer" parent="VerticalLayout" unique_id=1316645985]
-layout_mode = 2
-size_flags_vertical = 10
+layout_mode = 1
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_top = -54.0
+grow_horizontal = 2
+grow_vertical = 0
 theme_override_constants/margin_left = 28
 theme_override_constants/margin_right = 28
-theme_override_constants/margin_bottom = 18
+theme_override_constants/margin_bottom = 14
 
 [node name="HBoxContainer" type="HBoxContainer" parent="VerticalLayout/BottomBarContainer" unique_id=1316645987]
 layout_mode = 2
-theme_override_constants/separation = 16
-alignment = 2
+theme_override_constants/separation = 10
+
+[node name="NavHintLabel" type="Label" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=1316645991]
+layout_mode = 2
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 12
+text = "D-Pad / Arrows to Navigate  •  Enter / A to Select"
 
 [node name="Spacer" type="Control" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=520810970]
 layout_mode = 2
 size_flags_horizontal = 3
 
+[node name="DiscordButton" type="Button" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=1316645988]
+custom_minimum_size = Vector2(38, 38)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+tooltip_text = "Join Discord"
+icon = ExtResource("12_discord_icon")
+icon_alignment = 1
+expand_icon = true
+
+[node name="YouTubeButton" type="Button" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=1316645989]
+custom_minimum_size = Vector2(38, 38)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+tooltip_text = "Watch on YouTube"
+icon = ExtResource("13_youtube_icon")
+icon_alignment = 1
+expand_icon = true
+
+[node name="CommunityButton" type="Button" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=1316645990]
+custom_minimum_size = Vector2(38, 38)
+layout_mode = 2
+size_flags_vertical = 4
+focus_mode = 2
+tooltip_text = "Player Portal Community"
+icon = ExtResource("14_community_icon")
+icon_alignment = 1
+expand_icon = true
+
 [node name="VersionLabel" type="Label" parent="VerticalLayout/BottomBarContainer/HBoxContainer" unique_id=1316645986]
 layout_mode = 2
 size_flags_horizontal = 8
-theme_override_colors/font_color = Color(1, 1, 1, 1)
-theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
-theme_override_font_sizes/font_size = 18
+size_flags_vertical = 4
+theme_override_colors/font_color = Color(0.58, 0.639, 0.722, 1)
+theme_override_font_sizes/font_size = 12
 horizontal_alignment = 2
 vertical_alignment = 1

@@ -83,18 +83,55 @@ func save_to_settings() -> void:
 func matches_ball(hsv: Vector3) -> bool:
 	if not ball_configured:
 		return true  # No filter configured, accept all (fallback mode)
+	if ball_hsv.y < 0.22:
+		# White / off-white / silver balls have unstable hue under compression & mixed lighting;
+		# match low saturation and compatible luminance rather than strict hue.
+		if hsv.y > maxf(0.38, ball_hsv.y + 0.22):
+			return false
+		if absf(hsv.z - ball_hsv.z) > 0.45:
+			return false
+		return hsv.z >= maxf(0.28, ball_hsv.z - 0.42)
+
+	# Colored ball (yellow, orange, red, pink, lime, etc.)
+	# Allow specular highlight core on a colored ball (bright & low-sat) unless it matches the background
+	if hsv.y <= 0.22 and hsv.z >= maxf(0.75, ball_hsv.z) and not matches_background(hsv):
+		return true
+
 	var hue_diff = minf(absf(hsv.x - ball_hsv.x), 360.0 - absf(hsv.x - ball_hsv.x))
 	if hue_diff > ball_hue_tolerance:
 		return false
-	if absf(hsv.y - ball_hsv.y) > 0.35:
+	if absf(hsv.y - ball_hsv.y) > 0.48:
 		return false
-	if absf(hsv.z - ball_hsv.z) > 0.35:
+	if absf(hsv.z - ball_hsv.z) > 0.48:
 		return false
 	return true
 
-## Check if a given HSV color matches the background profile
+## Check if a given HSV color matches the configured background/mat profile
 func matches_background(hsv: Vector3) -> bool:
 	if not bg_configured:
-		return true
+		return false
+	if bg_hsv.y < 0.20:
+		# Achromatic background (dark/gray/black mat or floor): hue is noisy, compare S & V
+		return hsv.y <= maxf(0.32, bg_hsv.y + 0.18) and absf(hsv.z - bg_hsv.z) <= 0.28
 	var hue_diff = minf(absf(hsv.x - bg_hsv.x), 360.0 - absf(hsv.x - bg_hsv.x))
-	return hue_diff < 45.0 and absf(hsv.y - bg_hsv.y) < 0.35 and absf(hsv.z - bg_hsv.z) < 0.35
+	var bg_hue_tol = maxf(40.0, ball_hue_tolerance)
+	return hue_diff <= bg_hue_tol and absf(hsv.y - bg_hsv.y) <= 0.40 and absf(hsv.z - bg_hsv.z) <= 0.40
+
+## Normalized perceptual distance between two HSV colors (0.0 = identical)
+static func hsv_distance(a: Vector3, b: Vector3) -> float:
+	var hue_diff = minf(absf(a.x - b.x), 360.0 - absf(a.x - b.x)) / 180.0
+	var min_sat = minf(a.y, b.y)
+	# Weight hue difference by saturation so low-sat colors compare primarily by S and V
+	var hue_weight = clampf(min_sat * 2.5, 0.0, 1.0)
+	return (hue_diff * hue_weight * 1.4) + absf(a.y - b.y) + absf(a.z - b.z)
+
+## Returns true if this pixel should be excluded as configured mat/background
+func should_exclude_background(hsv: Vector3) -> bool:
+	if not bg_configured:
+		return false
+	if not matches_background(hsv):
+		return false
+	# If both ball and background are configured, never exclude pixels clearly closer to the ball color
+	if ball_configured and matches_ball(hsv):
+		return hsv_distance(hsv, bg_hsv) < hsv_distance(hsv, ball_hsv)
+	return true

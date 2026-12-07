@@ -3,17 +3,18 @@ extends RefCounted
 
 ## Geometry and movement thresholds (normalized coordinates)
 const MOVEMENT_THRESHOLD_NORM: float = 0.035          # Min distance from anchor to consider ball moved
-const REST_FRAMES_REQUIRED: int = 6                   # Consecutive frames at rest (~200ms) to confirm READY
+const REST_FRAMES_REQUIRED: int = 5                   # Consecutive frames at rest (~165ms) to confirm READY
 const JITTER_DEADBAND_NORM: float = 0.010             # Ignore sub-pixel noise under this threshold (~1.2px)
 
 ## Color & Contrast parameters
 const MAX_BALL_SATURATION: float = 0.35               # White ball under warm/cool lights has saturation < 0.35
-const MIN_BALL_CONTRAST: float = 0.14                 # Minimum brightness contrast above mat surface
-const MIN_PEAK_LUMINANCE: float = 0.44                # Minimum peak brightness for a white ball in indoor lighting
+const MIN_BALL_CONTRAST: float = 0.12                 # Minimum brightness contrast above mat surface
+const MIN_PEAK_LUMINANCE: float = 0.30                # Minimum peak brightness for a white ball in indoor lighting
 
 ## Blob constraints at downsampled scale
-const MIN_BLOB_PIXELS: int = 6                        # Min pixels for ball blob
-const MAX_BLOB_PIXELS: int = 400                      # Max pixels (reject whole surfaces/walls/shoes/putters)
+const MIN_BLOB_PIXELS: int = 4                        # Min pixels for ball blob at rest
+const MIN_TRACKING_BLOB_PIXELS: int = 3               # Min pixels while in motion / receding perspective
+const MAX_BLOB_PIXELS: int = 500                      # Max pixels (reject whole surfaces/walls/shoes/putters)
 
 ## Optional configured color profile
 var color_profile: PuttingColorProfile = null
@@ -31,6 +32,7 @@ var _rest_frame_count: int = 0
 var _prev_center: Vector2 = Vector2.ZERO
 var _smoothed_center: Vector2 = Vector2.ZERO
 var _resting_anchor: Vector2 = Vector2.ZERO
+var _last_image_aspect: float = 1.0
 var is_tracking: bool = false                         # Set to true when ball has launched
 
 
@@ -64,10 +66,10 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 	var orig_h: int = image.get_height()
 
 	# Downsample preserving exact aspect ratio (no non-uniform squashing/distortion)
-	var max_dim: float = 128.0
+	var max_dim: float = 160.0
 	var scale: float = minf(max_dim / float(orig_w), max_dim / float(orig_h))
-	var target_w: int = clampi(int(float(orig_w) * scale), 16, 128)
-	var target_h: int = clampi(int(float(orig_h) * scale), 16, 128)
+	var target_w: int = clampi(int(float(orig_w) * scale), 16, 160)
+	var target_h: int = clampi(int(float(orig_h) * scale), 16, 160)
 
 	var scaled_img: Image
 	if orig_w != target_w or orig_h != target_h:
@@ -78,6 +80,7 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 
 	var w: int = scaled_img.get_width()
 	var h: int = scaled_img.get_height()
+	_last_image_aspect = float(w) / maxf(float(h), 1.0)
 
 	# 1. Determine Search Region (ROI)
 	# When looking for the ball in IDLE/READY, search the placement circle and forward departure zone
@@ -89,16 +92,18 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 
 	if is_tracking:
 		if _prev_center != Vector2.ZERO:
-			# Follow the ball forward: do NOT scan behind the ball's last known position!
+			# Follow the ball forward: do NOT scan far behind the ball's last known position,
+			# while keeping enough lower margin so the ball's bottom half isn't clipped on frame 1.
+			var back_margin: float = maxf(ball_radius_norm * 2.2, 0.06)
 			roi_min_x = clampi(int((_prev_center.x - 0.28) * float(w)), 0, w - 1)
 			roi_max_x = clampi(int((_prev_center.x + 0.28) * float(w)), 0, w - 1)
 			roi_min_y = 0
-			roi_max_y = clampi(int((_prev_center.y + 0.03) * float(h)), 0, h - 1)
+			roi_max_y = clampi(int((_prev_center.y + back_margin) * float(h)), 0, h - 1)
 		else:
 			roi_min_x = clampi(int((circle_center_norm.x - 0.35) * float(w)), 0, w - 1)
 			roi_max_x = clampi(int((circle_center_norm.x + 0.35) * float(w)), 0, w - 1)
 			roi_min_y = 0
-			roi_max_y = clampi(int((circle_center_norm.y + 0.05) * float(h)), 0, h - 1)
+			roi_max_y = clampi(int((circle_center_norm.y + 0.07) * float(h)), 0, h - 1)
 	else:
 		var search_r = maxf(circle_radius_norm * 2.2, 0.28)
 		roi_min_x = clampi(int((circle_center_norm.x - search_r) * float(w)), 0, w - 1)
@@ -111,11 +116,19 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 		roi_min_x = 0; roi_max_x = w - 1; roi_min_y = 0; roi_max_y = h - 1
 
 	# 2. Adaptive Contrast Analysis of the Mat & Potential Ball in the ROI
+	# Sample mat brightness near the placement zone so bright lamps/walls at the top of frame
+	# cannot skew the contrast threshold for the ball on the mat.
 	var sum_lum: float = 0.0
 	var max_lum: float = 0.0
 	var roi_pixel_count: int = 0
+	var local_sum_lum: float = 0.0
+	var local_max_lum: float = 0.0
+	var local_pixel_count: int = 0
+	var local_y_min: int = maxi(roi_min_y, int((circle_center_norm.y - circle_radius_norm * 2.0) * float(h)))
+	var local_y_max: int = mini(roi_max_y, int((circle_center_norm.y + circle_radius_norm * 1.5) * float(h)))
 
 	for y in range(roi_min_y, roi_max_y + 1):
+		var in_local_band: bool = (y >= local_y_min and y <= local_y_max)
 		for x in range(roi_min_x, roi_max_x + 1):
 			var c: Color = scaled_img.get_pixel(x, y)
 			var lum: float = (c.r + c.g + c.b) / 3.0
@@ -123,56 +136,75 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 			if lum > max_lum:
 				max_lum = lum
 			roi_pixel_count += 1
+			if in_local_band:
+				local_sum_lum += lum
+				if lum > local_max_lum:
+					local_max_lum = lum
+				local_pixel_count += 1
 
 	if roi_pixel_count == 0:
 		return _not_found()
 
-	var avg_mat_lum: float = sum_lum / float(roi_pixel_count)
-	var contrast: float = max_lum - avg_mat_lum
+	var avg_mat_lum: float = (local_sum_lum / float(local_pixel_count)) if (not is_tracking and local_pixel_count > 0) else (sum_lum / float(roi_pixel_count))
+	var ref_max_lum: float = local_max_lum if (not is_tracking and local_pixel_count > 0) else max_lum
+	var contrast: float = ref_max_lum - avg_mat_lum
 
 	var use_color_filter: bool = color_profile != null and color_profile.ball_configured
+	var use_bg_filter: bool = color_profile != null and color_profile.bg_configured
 
 	# If there is no bright object contrasting against the surface, no ball is present
 	# (Only enforce strict white-ball luminance gates when not using a custom ball color profile)
 	if not use_color_filter:
-		var min_contrast = 0.10 if is_tracking else MIN_BALL_CONTRAST
-		var min_peak = 0.38 if is_tracking else MIN_PEAK_LUMINANCE
-		if contrast < min_contrast or max_lum < min_peak:
+		var min_contrast = 0.09 if is_tracking else MIN_BALL_CONTRAST
+		var min_peak = 0.25 if is_tracking else MIN_PEAK_LUMINANCE
+		if contrast < min_contrast or ref_max_lum < min_peak:
 			return _not_found()
 
-	# Adaptive brightness threshold: ball sits above the mat brightness
-	var ball_lum_threshold: float = avg_mat_lum + contrast * (0.45 if is_tracking else 0.52)
-	ball_lum_threshold = clampf(ball_lum_threshold, 0.42, 0.95)
+	# Adaptive brightness threshold: ball sits above the mat brightness, capped so distant glare
+	# doesn't push the threshold above the actual golf ball luminance.
+	var raw_threshold: float = avg_mat_lum + contrast * (0.42 if is_tracking else 0.48)
+	var capped_threshold: float = minf(raw_threshold, avg_mat_lum + 0.30)
+	var ball_lum_threshold: float = clampf(maxf(capped_threshold, avg_mat_lum + 0.08), 0.26, 0.90)
 
 	# 3. Label Candidate Pixels in the ROI
 	var candidate_grid: PackedByteArray = PackedByteArray()
 	candidate_grid.resize(w * h)
+	var active_hue_tol: float = color_profile.ball_hue_tolerance if color_profile != null else 35.0
 
 	for y in range(roi_min_y, roi_max_y + 1):
 		var row_offset: int = y * w
 		for x in range(roi_min_x, roi_max_x + 1):
 			var c: Color = scaled_img.get_pixel(x, y)
 			var lum: float = (c.r + c.g + c.b) / 3.0
+			var need_hsv: bool = is_tracking or use_color_filter or use_bg_filter
+			var pixel_hsv: Vector3 = _rgb_to_hsv(c) if need_hsv else Vector3.ZERO
 
-			# Path 1: Active tracking with a locked reference color signature
-			if is_tracking and _reference_color_valid:
-				var pixel_hsv = _rgb_to_hsv(c)
-				var hue_diff = minf(absf(pixel_hsv.x - _reference_color_hsv.x), 360.0 - absf(pixel_hsv.x - _reference_color_hsv.x))
-				if _reference_color_hsv.y < 0.18:
-					# Ball is white/off-white: low saturation and adequate brightness
-					if pixel_hsv.y <= 0.32 and pixel_hsv.z >= maxf(0.35, _reference_color_hsv.z - 0.30):
-						candidate_grid[row_offset + x] = 1
-				else:
-					# Colored ball: check hue match and moderate sat/val tolerances
-					if hue_diff <= 35.0 and absf(pixel_hsv.y - _reference_color_hsv.y) <= 0.30 and absf(pixel_hsv.z - _reference_color_hsv.z) <= 0.35:
-						candidate_grid[row_offset + x] = 1
-			# Path 2: User-configured color profile
+			# Exclude user-selected mat/background color across all detection modes
+			if use_bg_filter and color_profile.should_exclude_background(pixel_hsv):
+				continue
+
+			# Path 1: Active tracking (honor configured color_profile when set, plus locked reference color)
+			if is_tracking and (_reference_color_valid or use_color_filter):
+				var matched: bool = false
+				if use_color_filter and color_profile.matches_ball(pixel_hsv):
+					matched = true
+				elif _reference_color_valid:
+					if _reference_color_hsv.y < 0.22:
+						# Ball is white/off-white: low saturation and adequate brightness
+						if pixel_hsv.y <= 0.38 and pixel_hsv.z >= maxf(0.26, _reference_color_hsv.z - 0.38):
+							matched = true
+					else:
+						# Colored ball: check hue match and moderate sat/val tolerances
+						var hue_diff = minf(absf(pixel_hsv.x - _reference_color_hsv.x), 360.0 - absf(pixel_hsv.x - _reference_color_hsv.x))
+						var track_hue_tol = maxf(35.0, active_hue_tol)
+						if hue_diff <= track_hue_tol and absf(pixel_hsv.y - _reference_color_hsv.y) <= 0.45 and absf(pixel_hsv.z - _reference_color_hsv.z) <= 0.45:
+							matched = true
+				if matched:
+					candidate_grid[row_offset + x] = 1
+			# Path 2: User-configured ball color profile
 			elif use_color_filter:
-				var pixel_hsv = _rgb_to_hsv(c)
 				if color_profile.matches_ball(pixel_hsv):
-					var bg_val = color_profile.bg_hsv.z if color_profile.bg_configured else avg_mat_lum
-					if absf(lum - bg_val) > 0.05 or lum >= ball_lum_threshold * 0.65:
-						candidate_grid[row_offset + x] = 1
+					candidate_grid[row_offset + x] = 1
 			# Path 3: Standard white-ball detector
 			else:
 				if lum < ball_lum_threshold:
@@ -183,7 +215,30 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 				if sat <= MAX_BALL_SATURATION:
 					candidate_grid[row_offset + x] = 1
 
-	# 4. Connected Component (Blob) Clustering
+	# 3b. Bridge narrow 1-2px internal gaps (alignment stripes, logos, dimple shadows)
+	# Only fills pixels bounded on opposite sides by candidate pixels so outer silhouettes never bloat.
+	var bridged_grid: PackedByteArray = candidate_grid.duplicate()
+	for y in range(roi_min_y, roi_max_y + 1):
+		var row_offset: int = y * w
+		for x in range(roi_min_x, roi_max_x + 1):
+			var idx: int = row_offset + x
+			if candidate_grid[idx] == 1:
+				continue
+			var h_bridge: bool = (x > roi_min_x and x < roi_max_x and candidate_grid[idx - 1] == 1 and candidate_grid[idx + 1] == 1)
+			if not h_bridge and x > roi_min_x + 1 and x < roi_max_x:
+				h_bridge = (candidate_grid[idx - 2] == 1 and candidate_grid[idx + 1] == 1)
+			if not h_bridge and x > roi_min_x and x < roi_max_x - 1:
+				h_bridge = (candidate_grid[idx - 1] == 1 and candidate_grid[idx + 2] == 1)
+			var v_bridge: bool = (y > roi_min_y and y < roi_max_y and candidate_grid[idx - w] == 1 and candidate_grid[idx + w] == 1)
+			if not v_bridge and y > roi_min_y + 1 and y < roi_max_y:
+				v_bridge = (candidate_grid[idx - 2 * w] == 1 and candidate_grid[idx + w] == 1)
+			if not v_bridge and y > roi_min_y and y < roi_max_y - 1:
+				v_bridge = (candidate_grid[idx - w] == 1 and candidate_grid[idx + 2 * w] == 1)
+			if h_bridge or v_bridge:
+				bridged_grid[idx] = 1
+	candidate_grid = bridged_grid
+
+	# 4. Connected Component (Blob) Clustering (8-connected)
 	var visited: PackedByteArray = PackedByteArray()
 	visited.resize(w * h)
 	var blobs: Array[Dictionary] = []
@@ -229,26 +284,19 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 				if cy < b_min_y: b_min_y = cy
 				if cy > b_max_y: b_max_y = cy
 
-				# Neighbors
-				if cx > roi_min_x:
-					var left = cur_idx - 1
-					if candidate_grid[left] == 1 and visited[left] == 0:
-						visited[left] = 1; queue[q_tail] = left; q_tail += 1
-				if cx < roi_max_x:
-					var right = cur_idx + 1
-					if candidate_grid[right] == 1 and visited[right] == 0:
-						visited[right] = 1; queue[q_tail] = right; q_tail += 1
-				if cy > roi_min_y:
-					var up = cur_idx - w
-					if candidate_grid[up] == 1 and visited[up] == 0:
-						visited[up] = 1; queue[q_tail] = up; q_tail += 1
-				if cy < roi_max_y:
-					var down = cur_idx + w
-					if candidate_grid[down] == 1 and visited[down] == 0:
-						visited[down] = 1; queue[q_tail] = down; q_tail += 1
+				# 8-connected neighbors
+				for ny in range(maxi(roi_min_y, cy - 1), mini(roi_max_y, cy + 1) + 1):
+					var nrow: int = ny * w
+					for nx in range(maxi(roi_min_x, cx - 1), mini(roi_max_x, cx + 1) + 1):
+						var n_idx: int = nrow + nx
+						if candidate_grid[n_idx] == 1 and visited[n_idx] == 0:
+							visited[n_idx] = 1
+							queue[q_tail] = n_idx
+							q_tail += 1
 
 			# Size filter
-			if b_count < MIN_BLOB_PIXELS or b_count > MAX_BLOB_PIXELS:
+			var min_pixels: int = MIN_TRACKING_BLOB_PIXELS if is_tracking else MIN_BLOB_PIXELS
+			if b_count < min_pixels or b_count > MAX_BLOB_PIXELS:
 				continue
 
 			var bw: int = b_max_x - b_min_x + 1
@@ -259,29 +307,35 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 			var roundness: float = min_dim / max_dim_b
 
 			# Motion-blur tolerance: allow elongated streaks when in motion
-			var min_aspect = 0.25 if is_tracking else 0.48
+			var min_aspect = 0.25 if is_tracking else 0.45
 			if roundness < min_aspect:
 				continue
 
 			# Fill factor check (solidity)
 			var fill: float = float(b_count) / float(bw * bh)
-			var min_fill = 0.22 if is_tracking else 0.38
+			var min_fill = 0.22 if is_tracking else 0.36
 			if fill < min_fill:
 				continue
 
 			var blob_cx: float = b_sum_x / float(b_count)
 			var blob_cy: float = b_sum_y / float(b_count)
 
-			# Sample blob center color and HSV
+			# Sample blob center color and HSV (use brightest core pixel in 3x3 to ignore logos/alignment lines)
 			var core_x: int = clampi(int(round(blob_cx)), 0, w - 1)
 			var core_y: int = clampi(int(round(blob_cy)), 0, h - 1)
 			var core_c: Color = scaled_img.get_pixel(core_x, core_y)
+			var peak_core_lum: float = (core_c.r + core_c.g + core_c.b) / 3.0
+			for sy in range(maxi(0, core_y - 1), mini(h, core_y + 2)):
+				for sx in range(maxi(0, core_x - 1), mini(w, core_x + 2)):
+					var sc: Color = scaled_img.get_pixel(sx, sy)
+					var slum: float = (sc.r + sc.g + sc.b) / 3.0
+					if slum > peak_core_lum:
+						peak_core_lum = slum
+						core_c = sc
 			var core_hsv: Vector3 = _rgb_to_hsv(core_c)
 
 			# 3D Spherical Profile Check (only enforced for white balls when stationary / entering READY)
 			if not is_tracking and not use_color_filter:
-				var core_lum: float = (core_c.r + core_c.g + core_c.b) / 3.0
-
 				var border_lum_sum: float = 0.0
 				var test_pts = [
 					Vector2i(b_min_x, int(blob_cy)),
@@ -294,9 +348,9 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 					border_lum_sum += (pc.r + pc.g + pc.b) / 3.0
 				var border_lum_avg: float = border_lum_sum / 4.0
 
-				var radial_gradient: float = core_lum - border_lum_avg
+				var radial_gradient: float = peak_core_lum - border_lum_avg
 				# Flat reflections / tape markings are rejected
-				if radial_gradient < -0.06:
+				if radial_gradient < -0.10:
 					continue
 
 			blobs.append({
@@ -330,29 +384,26 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 
 		var score: float = proximity_score * 4.0 + round_score * 2.0 + size_score
 
-		# Color match score against reference or configured color profile
-		if _reference_color_valid:
+		# Color match score against configured profile or locked reference color
+		if use_color_filter:
 			var blob_hsv: Vector3 = b.get("hsv", Vector3.ZERO)
-			var hue_diff = minf(absf(blob_hsv.x - _reference_color_hsv.x), 360.0 - absf(blob_hsv.x - _reference_color_hsv.x)) / 180.0
-			var sat_diff = absf(blob_hsv.y - _reference_color_hsv.y)
-			var val_diff = absf(blob_hsv.z - _reference_color_hsv.z)
-			var color_match = 1.0 - clampf((hue_diff * 0.5) + sat_diff + val_diff, 0.0, 1.0)
-			score += color_match * 3.5
-		elif use_color_filter:
+			var color_dist: float = PuttingColorProfile.hsv_distance(blob_hsv, color_profile.ball_hsv)
+			score += (1.0 - clampf(color_dist, 0.0, 1.0)) * 3.5
+		elif _reference_color_valid:
 			var blob_hsv: Vector3 = b.get("hsv", Vector3.ZERO)
-			var hue_diff = minf(absf(blob_hsv.x - color_profile.ball_hsv.x), 360.0 - absf(blob_hsv.x - color_profile.ball_hsv.x)) / 180.0
-			var sat_diff = absf(blob_hsv.y - color_profile.ball_hsv.y)
-			var val_diff = absf(blob_hsv.z - color_profile.ball_hsv.z)
-			var color_match = 1.0 - clampf((hue_diff * 0.5) + sat_diff + val_diff, 0.0, 1.0)
-			score += color_match * 3.0
+			var color_dist: float = PuttingColorProfile.hsv_distance(blob_hsv, _reference_color_hsv)
+			score += (1.0 - clampf(color_dist, 0.0, 1.0)) * 3.5
 
 		# Extra weight if inside the target placement circle (when looking for ball)
-		if not is_tracking and is_ball_in_circle(c_norm, circle_center_norm, circle_radius_norm):
+		if not is_tracking and is_ball_in_circle(c_norm, circle_center_norm, circle_radius_norm, _last_image_aspect):
 			score += 3.0
 
-		# Extra weight for forward progress when tracking
-		if is_tracking and c_norm.y < target_anchor.y:
-			score += 2.0
+		# During active tracking, strongly favor forward progress and penalize backward/static distractors
+		if is_tracking:
+			if c_norm.y < target_anchor.y - 0.005:
+				score += 2.5
+			elif c_norm.y > target_anchor.y + 0.025:
+				score -= 4.0
 
 		if score > best_score:
 			best_score = score
@@ -361,7 +412,7 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 	var raw_center: Vector2 = best_blob["center"]
 	var approx_radius: float = best_blob["radius"]
 
-	# 6. Anti-Jitter Smoothing with Deadband (bypassed during active tracking to prevent lag)
+	# 6. Anti-Jitter Smoothing with Deadband (bypassed on real movement & active tracking to prevent lag)
 	if is_tracking:
 		_smoothed_center = raw_center
 	elif _smoothed_center == Vector2.ZERO or not ball_found:
@@ -373,12 +424,12 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 		if jitter_dist < JITTER_DEADBAND_NORM:
 			# Sub-pixel noise: freeze position to prevent shaking/jumping
 			_smoothed_center = _smoothed_center.lerp(raw_center, 0.05)
-		elif jitter_dist < MOVEMENT_THRESHOLD_NORM:
-			# Minor position adjustment
-			_smoothed_center = _smoothed_center.lerp(raw_center, 0.25)
+		elif jitter_dist < 0.015:
+			# Minor settling adjustment
+			_smoothed_center = _smoothed_center.lerp(raw_center, 0.35)
 		else:
-			# True movement: track smoothly
-			_smoothed_center = _smoothed_center.lerp(raw_center, 0.85)
+			# True movement / launch: report raw center immediately with zero lag
+			_smoothed_center = raw_center
 
 	ball_found = true
 	ball_center_norm = _smoothed_center
@@ -395,7 +446,7 @@ func detect_ball(image: Image, circle_center_norm: Vector2, circle_radius_norm: 
 	else:
 		_resting_anchor = _resting_anchor.lerp(ball_center_norm, 0.08)
 		# Only count towards at_rest if the ball is inside the designated target circle!
-		if is_ball_in_circle(ball_center_norm, circle_center_norm, circle_radius_norm):
+		if is_ball_in_circle(ball_center_norm, circle_center_norm, circle_radius_norm, _last_image_aspect):
 			_rest_frame_count += 1
 		else:
 			_rest_frame_count = 0
@@ -423,14 +474,82 @@ func _not_found() -> Dictionary:
 	}
 
 
-## Check if ball center is inside the target circle overlay
-func is_ball_in_circle(ball_center: Vector2, circle_center: Vector2, circle_radius: float) -> bool:
-	return ball_center.distance_to(circle_center) <= circle_radius
+## Check if ball center is inside the target circle overlay (aspect-ratio aware)
+func is_ball_in_circle(ball_center: Vector2, circle_center: Vector2, circle_radius: float, aspect_ratio: float = -1.0) -> bool:
+	var aspect: float = aspect_ratio if aspect_ratio > 0.0 else _last_image_aspect
+	if aspect <= 0.0:
+		aspect = 1.0
+	var dx: float = ball_center.x - circle_center.x
+	var dy: float = (ball_center.y - circle_center.y) / aspect
+	return Vector2(dx, dy).length() <= circle_radius
 
 
 ## Calculate lateral offset in pixels/normalized units relative to the midline arrow
 func calculate_lateral_offset(ball_center: Vector2, midline_x: float) -> float:
 	return ball_center.x - midline_x
+
+
+## Sample median/circular-mean HSV over a square patch (safe across 0/360 hue wraparound)
+static func sample_patch_hsv(image: Image, center_px: Vector2i, radius_px: int = 3, ignore_dark_outliers: bool = false) -> Vector3:
+	if image == null:
+		return Vector3(-1, -1, -1)
+	var w: int = image.get_width()
+	var h: int = image.get_height()
+	if w <= 0 or h <= 0:
+		return Vector3(-1, -1, -1)
+
+	var samples: Array[Vector3] = []
+	var v_list: Array[float] = []
+	for py in range(maxi(0, center_px.y - radius_px), mini(h, center_px.y + radius_px + 1)):
+		for px in range(maxi(0, center_px.x - radius_px), mini(w, center_px.x + radius_px + 1)):
+			var hsv: Vector3 = _rgb_to_hsv(image.get_pixel(px, py))
+			samples.append(hsv)
+			v_list.append(hsv.z)
+
+	if samples.is_empty():
+		return Vector3(-1, -1, -1)
+
+	var min_v: float = -1.0
+	if ignore_dark_outliers and v_list.size() >= 4:
+		v_list.sort()
+		min_v = v_list[v_list.size() / 2] * 0.85
+
+	var s_list: Array[float] = []
+	var filtered_v: Array[float] = []
+	var sum_cos: float = 0.0
+	var sum_sin: float = 0.0
+	var hue_weight_sum: float = 0.0
+	var fallback_cos: float = 0.0
+	var fallback_sin: float = 0.0
+
+	for hsv in samples:
+		if min_v >= 0.0 and hsv.z < min_v:
+			continue
+		s_list.append(hsv.y)
+		filtered_v.append(hsv.z)
+		var rad: float = deg_to_rad(hsv.x)
+		var w_hue: float = maxf(hsv.y, 0.01)
+		sum_cos += cos(rad) * w_hue
+		sum_sin += sin(rad) * w_hue
+		hue_weight_sum += w_hue
+		fallback_cos += cos(rad)
+		fallback_sin += sin(rad)
+
+	if s_list.is_empty():
+		return Vector3(-1, -1, -1)
+
+	s_list.sort()
+	filtered_v.sort()
+	var mid: int = s_list.size() / 2
+	var avg_h: float = 0.0
+	if hue_weight_sum > 0.001 and (absf(sum_cos) > 1e-5 or absf(sum_sin) > 1e-5):
+		avg_h = rad_to_deg(atan2(sum_sin, sum_cos))
+	elif absf(fallback_cos) > 1e-5 or absf(fallback_sin) > 1e-5:
+		avg_h = rad_to_deg(atan2(fallback_sin, fallback_cos))
+	if avg_h < 0.0:
+		avg_h += 360.0
+
+	return Vector3(avg_h, s_list[mid], filtered_v[mid])
 
 
 ## Sample reference color from the resting ball to lock onto its identity
@@ -441,26 +560,10 @@ func sample_reference_color(image: Image, center_norm: Vector2) -> void:
 	var h: int = image.get_height()
 	var cx: int = clampi(int(center_norm.x * float(w)), 0, w - 1)
 	var cy: int = clampi(int(center_norm.y * float(h)), 0, h - 1)
-
-	var h_list: Array[float] = []
-	var s_list: Array[float] = []
-	var v_list: Array[float] = []
-
-	var sample_rad: int = 2
-	for y in range(maxi(0, cy - sample_rad), mini(h, cy + sample_rad + 1)):
-		for x in range(maxi(0, cx - sample_rad), mini(w, cx + sample_rad + 1)):
-			var c: Color = image.get_pixel(x, y)
-			var hsv: Vector3 = _rgb_to_hsv(c)
-			h_list.append(hsv.x)
-			s_list.append(hsv.y)
-			v_list.append(hsv.z)
-
-	if h_list.size() > 0:
-		h_list.sort()
-		s_list.sort()
-		v_list.sort()
-		var mid: int = h_list.size() / 2
-		_reference_color_hsv = Vector3(h_list[mid], s_list[mid], v_list[mid])
+	var sample_rad: int = clampi(int(maxf(ball_radius_norm, 0.02) * float(w) * 0.5), 2, 12)
+	var sampled: Vector3 = sample_patch_hsv(image, Vector2i(cx, cy), sample_rad, true)
+	if sampled.x >= 0.0:
+		_reference_color_hsv = sampled
 		_reference_color_valid = true
 
 

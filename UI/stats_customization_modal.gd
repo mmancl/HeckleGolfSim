@@ -1,6 +1,9 @@
 class_name StatsCustomizationModal
 extends CanvasLayer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+
 signal modal_closed
 
 var _stats_count_label: Label = null
@@ -13,6 +16,8 @@ var _reset_btn: Button = null
 var _done_btn: Button = null
 var _scroll: ScrollContainer = null
 var _modal_panel: PanelContainer = null
+var _preview_flow: HFlowContainer = null
+var _focus_locked: bool = false
 
 func _init() -> void:
 	layer = 110
@@ -24,7 +29,15 @@ func _ready() -> void:
 	var vp = get_viewport()
 	if vp != null:
 		vp.size_changed.connect(_update_responsive_layout)
+	if has_node("/root/UIFocusGuard"):
+		get_node("/root/UIFocusGuard").push_lock(self)
+		_focus_locked = true
 	call_deferred("_grab_initial_focus")
+
+func _exit_tree() -> void:
+	if _focus_locked and has_node("/root/UIFocusGuard"):
+		get_node("/root/UIFocusGuard").pop_lock(self, true)
+	_focus_locked = false
 
 func _update_responsive_layout() -> void:
 	if _modal_panel == null or not is_instance_valid(_modal_panel):
@@ -66,11 +79,24 @@ func _build_ui() -> void:
 	modal_panel.name = "ModalPanel"
 	var is_mob: bool = MobilePerformance.is_mobile()
 	var vp_size = get_viewport().get_visible_rect().size if get_viewport() != null else Vector2(1728, 972)
-	var target_w = clamp(vp_size.x * (0.92 if is_mob else 0.80), 520.0, 780.0)
-	var target_h = clamp(vp_size.y * (0.92 if is_mob else 0.85), 440.0, 680.0)
+	var target_w = clamp(vp_size.x * (0.92 if is_mob else 0.80), 520.0, 820.0)
+	var target_h = clamp(vp_size.y * (0.92 if is_mob else 0.85), 440.0, 720.0)
 	modal_panel.custom_minimum_size = Vector2(target_w, target_h)
 	modal_panel.mouse_filter = Control.MOUSE_FILTER_STOP
-	ThemeManager.apply_modal_style(modal_panel, 14)
+	modal_panel.clip_contents = true
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.055, 0.086, 0.133, 0.98)
+	card_style.border_color = Color(0.58, 0.64, 0.72, 0.28)
+	card_style.set_border_width_all(1)
+	card_style.border_width_top = 4
+	card_style.set_corner_radius_all(14)
+	card_style.content_margin_left = 22
+	card_style.content_margin_right = 22
+	card_style.content_margin_top = 18
+	card_style.content_margin_bottom = 18
+	card_style.shadow_color = Color(0, 0, 0, 0.65)
+	card_style.shadow_size = 24
+	modal_panel.add_theme_stylebox_override("panel", card_style)
 	center.add_child(modal_panel)
 	_modal_panel = modal_panel
 
@@ -82,74 +108,87 @@ func _build_ui() -> void:
 
 	# Top Header Bar: Title + Close Button
 	var header_hbox := HBoxContainer.new()
-	header_hbox.add_theme_constant_override("separation", 12)
+	header_hbox.add_theme_constant_override("separation", 10)
+
+	header_hbox.add_child(_UIIcons.create_icon_rect("target_reticle", 22, ThemeManager.COLOR_ACCENT_CYAN))
 
 	var title_lbl := Label.new()
-	title_lbl.text = "🎯 Customize Displayed Statistics"
-	title_lbl.add_theme_font_size_override("font_size", 22)
-	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	title_lbl.text = "CUSTOMIZE DISPLAYED STATISTICS"
+	ThemeManager.apply_display_font(title_lbl, 24, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_hbox.add_child(title_lbl)
 
 	var close_btn := Button.new()
-	close_btn.text = "✕"
-	close_btn.custom_minimum_size = Vector2(40, 40)
+	close_btn.text = ""
+	close_btn.custom_minimum_size = Vector2(44, 44)
+	close_btn.focus_mode = Control.FOCUS_ALL
 	close_btn.tooltip_text = "Close (Esc)"
-	ThemeManager.apply_nav_button_style(close_btn, 8)
+	ThemeManager.apply_icon_button_style(close_btn, 999, 10)
+	_UIIcons.apply_button_icon(close_btn, "close", 18, ThemeManager.COLOR_TEXT_SECONDARY)
 	close_btn.pressed.connect(close)
 	header_hbox.add_child(close_btn)
 
 	main_vbox.add_child(header_hbox)
 
-	# Header Info & Active Count Card
+	# Header Info & Active Count Card + Presets
 	var info_card := PanelContainer.new()
-	ThemeManager.apply_card_panel_style(info_card, true, 8, 14, 10, 14, 10)
-	
+	ThemeManager.apply_broadcast_card_style(info_card, ThemeManager.COLOR_ACCENT_CYAN, false, 10, 12)
+
 	var info_vbox := VBoxContainer.new()
-	info_vbox.add_theme_constant_override("separation", 6)
+	info_vbox.add_theme_constant_override("separation", 8)
 
 	var info_top_hbox := HBoxContainer.new()
 	info_top_hbox.add_theme_constant_override("separation", 12)
 
 	var info_desc := Label.new()
-	info_desc.text = "Select up to %d metrics to display on screen during play. The Add/Remove button is always shown as the last stat box (bottom right when %d stats are active)." % [StatDefinitions.MAX_DISPLAYED_STATS, StatDefinitions.MAX_DISPLAYED_STATS]
+	info_desc.text = "Select up to %d metrics to display on screen during play. Quick Presets:" % StatDefinitions.MAX_DISPLAYED_STATS
 	info_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	info_desc.add_theme_font_size_override("font_size", 14)
+	ThemeManager.apply_ui_font(info_desc, 13, "regular")
 	info_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	info_top_hbox.add_child(info_desc)
 
 	_stats_count_label = Label.new()
-	_stats_count_label.add_theme_font_size_override("font_size", 17)
+	ThemeManager.apply_mono_font(_stats_count_label, 15, "bold")
 	info_top_hbox.add_child(_stats_count_label)
 	info_vbox.add_child(info_top_hbox)
+
+	# Quick Presets Row
+	var presets_hbox := HBoxContainer.new()
+	presets_hbox.add_theme_constant_override("separation", 8)
+	var preset_defs := [
+		{"label": "Pro Tour", "ids": ["Distance", "Carry", "BallSpeed", "ClubSpeed", "SmashFactor", "VLA", "BackSpin", "SpinAxis", "Apex", "Offline", "ClubPath", "FaceAngle"]},
+		{"label": "Basic Sim", "ids": ["Distance", "Carry", "BallSpeed", "VLA", "BackSpin", "Offline"]},
+		{"label": "Club Fitter", "ids": ["Carry", "BallSpeed", "ClubSpeed", "SmashFactor", "VLA", "BackSpin", "SideSpin", "AttackAngle", "DynamicLoft", "ClubPath", "FaceAngle", "DescentAngle"]},
+	]
+	for pdef in preset_defs:
+		var p_btn := Button.new()
+		p_btn.text = pdef["label"]
+		p_btn.custom_minimum_size = Vector2(110, 34)
+		p_btn.focus_mode = Control.FOCUS_ALL
+		ThemeManager.apply_secondary_button_style(p_btn, 999)
+		var p_ids: Array = pdef["ids"]
+		p_btn.pressed.connect(func(): _apply_stat_preset(p_ids))
+		presets_hbox.add_child(p_btn)
+	info_vbox.add_child(presets_hbox)
 
 	# Warning banner when limit reached
 	_warning_banner = PanelContainer.new()
 	_warning_banner.visible = false
-	var warn_style := StyleBoxFlat.new()
-	warn_style.bg_color = Color(0.40, 0.15, 0.15, 0.85)
-	warn_style.border_color = Color(0.95, 0.40, 0.40, 0.90)
-	warn_style.border_width_left = 1
-	warn_style.border_width_top = 1
-	warn_style.border_width_right = 1
-	warn_style.border_width_bottom = 1
-	warn_style.corner_radius_top_left = 6
-	warn_style.corner_radius_top_right = 6
-	warn_style.corner_radius_bottom_right = 6
-	warn_style.corner_radius_bottom_left = 6
-	warn_style.content_margin_left = 12
-	warn_style.content_margin_top = 6
-	warn_style.content_margin_right = 12
-	warn_style.content_margin_bottom = 6
-	_warning_banner.add_theme_stylebox_override("panel", warn_style)
+	ThemeManager.apply_broadcast_card_style(_warning_banner, ThemeManager.COLOR_ACCENT_CRIMSON, false, 8, 8)
+
+	var warn_row := HBoxContainer.new()
+	warn_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	warn_row.add_theme_constant_override("separation", 8)
+	warn_row.add_child(_UIIcons.create_icon_rect("warning", 16, ThemeManager.COLOR_ACCENT_CRIMSON))
 
 	_warning_label = Label.new()
-	_warning_label.text = "⚠️ Maximum limit of %d stats reached. Disable an enabled stat before adding another." % StatDefinitions.MAX_DISPLAYED_STATS
-	_warning_label.add_theme_font_size_override("font_size", 14)
-	_warning_label.add_theme_color_override("font_color", Color(1.0, 0.9, 0.9))
-	_warning_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_warning_banner.add_child(_warning_label)
+	_warning_label.text = "Maximum limit of %d stats reached. Disable an enabled stat before adding another." % StatDefinitions.MAX_DISPLAYED_STATS
+	ThemeManager.apply_ui_font(_warning_label, 13, "semibold")
+	_warning_label.add_theme_color_override("font_color", Color("#FCA5A5"))
+	warn_row.add_child(_warning_label)
+	_warning_banner.add_child(warn_row)
 	info_vbox.add_child(_warning_banner)
 
 	info_card.add_child(info_vbox)
@@ -165,6 +204,7 @@ func _build_ui() -> void:
 	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
 	scroll.follow_focus = true
 	ThemeManager.apply_scroll_container_style(scroll, 20)
+	TouchScrollHelper.attach_to(scroll)
 
 	var scroll_margin := MarginContainer.new()
 	scroll_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -178,7 +218,7 @@ func _build_ui() -> void:
 
 	var stats_list_vbox := VBoxContainer.new()
 	stats_list_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stats_list_vbox.add_theme_constant_override("separation", 12)
+	stats_list_vbox.add_theme_constant_override("separation", 10)
 	scroll_margin.add_child(stats_list_vbox)
 
 	var is_imperial: bool = GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL if has_node("/root/GlobalSettings") else true
@@ -189,8 +229,8 @@ func _build_ui() -> void:
 	for cat in categories:
 		var cat_lbl := Label.new()
 		cat_lbl.text = cat.to_upper() + " METRICS"
-		cat_lbl.add_theme_font_size_override("font_size", 16)
-		cat_lbl.add_theme_color_override("font_color", Color(0.4, 0.8, 1.0))
+		ThemeManager.apply_display_font(cat_lbl, 16, "bold")
+		cat_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 		stats_list_vbox.add_child(cat_lbl)
 
 		for stat in StatDefinitions.STATS:
@@ -204,6 +244,27 @@ func _build_ui() -> void:
 
 	main_vbox.add_child(scroll)
 	_scroll = scroll
+
+	# Live DataPanel Preview Strip
+	var preview_card := PanelContainer.new()
+	preview_card.name = "LivePreviewStrip"
+	ThemeManager.apply_card_panel_style(preview_card, false, 10, 12, 8, 12, 8)
+	var preview_vbox := VBoxContainer.new()
+	preview_vbox.add_theme_constant_override("separation", 6)
+	var preview_hdr := Label.new()
+	preview_hdr.text = "LIVE TELEMETRY STRIP PREVIEW"
+	ThemeManager.apply_ui_font(preview_hdr, 11, "bold")
+	preview_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+	preview_vbox.add_child(preview_hdr)
+	_preview_flow = HFlowContainer.new()
+	_preview_flow.add_theme_constant_override("h_separation", 8)
+	_preview_flow.add_theme_constant_override("v_separation", 6)
+	preview_vbox.add_child(_preview_flow)
+	preview_card.add_child(preview_vbox)
+	main_vbox.add_child(preview_card)
+	_refresh_live_preview_strip()
+
+	_UIMotion.fade_slide_in(modal_panel, 12.0, 0.16)
 
 	# Footer Actions: Reset to Defaults + Done Button
 	var footer_hbox := HBoxContainer.new()
@@ -361,6 +422,60 @@ func _on_stat_toggled(stat_id: String, toggled_on: bool, btn: CheckButton) -> vo
 	GlobalSettings.range_settings.displayed_stats.set_value(active_stats)
 	GlobalSettings.save_settings()
 	_update_count_label()
+	_refresh_live_preview_strip()
+
+func _apply_stat_preset(preset_ids: Array) -> void:
+	if not has_node("/root/GlobalSettings"):
+		return
+	var capped: Array = []
+	for sid in preset_ids:
+		if capped.size() >= StatDefinitions.MAX_DISPLAYED_STATS:
+			break
+		if _checkboxes_by_stat_id.has(sid):
+			capped.append(sid)
+	GlobalSettings.range_settings.displayed_stats.set_value(capped)
+	GlobalSettings.save_settings()
+	if _warning_banner != null:
+		_warning_banner.visible = false
+	for stat_id in _checkboxes_by_stat_id:
+		var cb: CheckButton = _checkboxes_by_stat_id[stat_id]
+		if is_instance_valid(cb):
+			cb.set_pressed_no_signal(capped.has(stat_id))
+	_update_count_label()
+	_refresh_live_preview_strip()
+
+func _refresh_live_preview_strip() -> void:
+	if _preview_flow == null or not is_instance_valid(_preview_flow):
+		return
+	for ch in _preview_flow.get_children():
+		ch.queue_free()
+	var active_stats: Array = GlobalSettings.range_settings.displayed_stats.value if has_node("/root/GlobalSettings") else StatDefinitions.DEFAULT_ENABLED_STAT_IDS
+	var is_imperial: bool = GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL if has_node("/root/GlobalSettings") else true
+	for sid in active_stats:
+		var short_lbl := str(sid)
+		var unit_str := ""
+		for sdef in StatDefinitions.STATS:
+			if str(sdef.get("id", "")) == str(sid):
+				short_lbl = str(sdef.get("short_label", sid))
+				unit_str = str(sdef.get("units_imperial" if is_imperial else "units_metric", ""))
+				break
+		var tile := PanelContainer.new()
+		tile.custom_minimum_size = Vector2(88, 44)
+		ThemeManager.apply_data_panel_style(tile, false)
+		var tv := VBoxContainer.new()
+		tv.add_theme_constant_override("separation", 1)
+		var l1 := Label.new()
+		l1.text = short_lbl.to_upper()
+		ThemeManager.apply_ui_font(l1, 10, "bold")
+		l1.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
+		tv.add_child(l1)
+		var l2 := Label.new()
+		l2.text = ("-- " + unit_str).strip_edges()
+		ThemeManager.apply_mono_font(l2, 13, "bold")
+		l2.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+		tv.add_child(l2)
+		tile.add_child(tv)
+		_preview_flow.add_child(tile)
 
 func _update_count_label() -> void:
 	if _stats_count_label == null or not has_node("/root/GlobalSettings"):
@@ -387,6 +502,7 @@ func _on_reset_to_defaults_pressed() -> void:
 		var cb: CheckButton = _checkboxes_by_stat_id[stat_id]
 		if is_instance_valid(cb):
 			cb.set_pressed_no_signal(default_stats.has(stat_id))
+	_refresh_live_preview_strip()
 
 func _unhandled_input(event: InputEvent) -> void:
 	if not is_inside_tree() or not visible:
@@ -418,6 +534,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 func close() -> void:
+	if _focus_locked and has_node("/root/UIFocusGuard"):
+		get_node("/root/UIFocusGuard").pop_lock(self, true)
+	_focus_locked = false
 	modal_closed.emit()
 	var vp = get_viewport()
 	if vp != null:

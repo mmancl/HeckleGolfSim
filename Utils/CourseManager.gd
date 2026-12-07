@@ -24,6 +24,8 @@ var course_info: Dictionary = {}
 var hole_info: Dictionary = {}
 var course_graphics_version: int = 1
 var _current_config_path: String = ""
+var _is_initializing: bool = false
+var _initialized: bool = false
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -33,6 +35,10 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func initialize(scene_path: String, config_path: String) -> bool:
+	if _is_initializing or _initialized:
+		push_warning("[CourseManager] Ignoring duplicate initialize() call for %s" % scene_path)
+		return true
+	_is_initializing = true
 	# 0% - 4%: Reading course configuration
 	if SceneManager != null and SceneManager.has_method("set_loading_stage"):
 		SceneManager.set_loading_stage(0.0, "Reading course configuration...", 4.0)
@@ -60,6 +66,7 @@ func initialize(scene_path: String, config_path: String) -> bool:
 	if packed == null:
 		push_error("[CourseManager] Could not load course scene: %s" % scene_path)
 		_show_load_error(scene_path, "Corrupted scene file or parse error")
+		_is_initializing = false
 		return false
 
 	if SceneManager != null and SceneManager.has_method("set_loading_stage"):
@@ -70,6 +77,7 @@ func initialize(scene_path: String, config_path: String) -> bool:
 	if course_scene == null:
 		push_error("[CourseManager] Could not instantiate course scene: %s" % target_scene)
 		_show_load_error(target_scene, "Could not instantiate course scene")
+		_is_initializing = false
 		return false
 
 	# 41% - 75%: Mounting objects & physics colliders...
@@ -93,6 +101,8 @@ func initialize(scene_path: String, config_path: String) -> bool:
 	if SceneManager != null and SceneManager.has_method("set_loading_stage"):
 		SceneManager.set_loading_stage(99.0, "Finalizing terrain & graphics quality...", 99.0)
 	await get_tree().process_frame
+	_is_initializing = false
+	_initialized = true
 	return true
 
 

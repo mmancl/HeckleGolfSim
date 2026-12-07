@@ -25,6 +25,7 @@ var _terrain_min_xz: Vector2 = Vector2(-500.0, -500.0)
 var _terrain_size_xz: Vector2 = Vector2(1000.0, 1000.0)
 var _splat_tex: Texture2D = null
 var _is_driving_range: bool = false
+var _is_putting_minigame: bool = false
 ## Deep-rough blade field LOD (18 m / 0.45 m = 6,400 instances with smooth radial edge fade)
 var deep_radius: float = 18.0
 var deep_cell: float = 0.45
@@ -46,8 +47,9 @@ func setup(scene_root: Node) -> void:
 		return
 
 	_is_driving_range = _check_is_driving_range()
+	_is_putting_minigame = _check_is_putting_minigame()
 	_discover_terrain()
-	if not _is_driving_range:
+	if not _is_driving_range and not _is_putting_minigame:
 		_build_deep_rough_multimesh()
 	if is_inside_tree():
 		_refresh_anchor(true)
@@ -64,6 +66,19 @@ func _check_is_driving_range() -> bool:
 			return true
 		var root = get_tree().root
 		if root != null and MobilePerformance.is_driving_range_node(root):
+			return true
+	return false
+
+
+func _check_is_putting_minigame() -> bool:
+	if _scene_root != null and MobilePerformance.is_putting_minigame_node(_scene_root):
+		return true
+	if is_inside_tree():
+		var cur_scene = get_tree().current_scene
+		if cur_scene != null and MobilePerformance.is_putting_minigame_node(cur_scene):
+			return true
+		var root = get_tree().root
+		if root != null and MobilePerformance.is_putting_minigame_node(root):
 			return true
 	return false
 
@@ -85,6 +100,8 @@ func _is_ball_moving() -> bool:
 
 
 func _process(_delta: float) -> void:
+	if _is_driving_range or _is_putting_minigame:
+		return
 	var ball_moving := _is_ball_moving()
 	if _was_ball_moving and not ball_moving:
 		_was_ball_moving = false
@@ -463,13 +480,16 @@ func _refresh_anchor(force: bool) -> void:
 		return
 
 	_is_driving_range = _check_is_driving_range()
-	if _is_driving_range:
+	_is_putting_minigame = _check_is_putting_minigame()
+	var suppress_grass := _is_driving_range or _is_putting_minigame
+	if suppress_grass:
 		if _address_mmi != null:
 			_address_mmi.visible = false
 		if _rough_mmi != null:
 			_rough_mmi.visible = false
 		if _deep_mmi != null:
 			_deep_mmi.visible = false
+		return
 
 	var anchor := Vector3.ZERO
 	var ball := _find_ball()

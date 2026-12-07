@@ -140,6 +140,7 @@ public partial class OsmMapLoader : Node
     private TerrainGridSampler? _unifiedTerrainSampler;
     private double[]? _downloadedSatelliteImageBounds;
     private byte[]? _downloadedCoursePhotoBytes;
+    private string _lastLoadedPrepackagedGeometryPath = "";
     private double _refLat;
     private double _refLon;
     private const double SatelliteImageAspectRatio = 1.0;
@@ -158,6 +159,8 @@ public partial class OsmMapLoader : Node
     public bool GenerateCartPaths { get; set; } = true;
     public bool Generate3dBunkers { get; set; } = true;
     public bool GenerateRoadsAndBuildings { get; set; } = true;
+    public bool GenerateUltraFescueWildflowers { get; set; } = false;
+    public bool GenerateUltraMountainScenery { get; set; } = false;
     public bool HasCustomGenerationSettings { get; set; } = false;
     public Godot.Collections.Dictionary? GraphicPresetSettings { get; set; }
     public bool IsCachedCourse { get; set; } = false;
@@ -183,6 +186,8 @@ public partial class OsmMapLoader : Node
                     GenerateCartPaths = (bool)cfg.GetValue("course_generation", "generate_cart_paths", true);
                     Generate3dBunkers = (bool)cfg.GetValue("course_generation", "generate_3d_bunkers", true);
                     GenerateRoadsAndBuildings = (bool)cfg.GetValue("course_generation", "generate_roads_buildings", true);
+                    GenerateUltraFescueWildflowers = (bool)cfg.GetValue("course_generation", "generate_ultra_fescue_wildflowers", false);
+                    GenerateUltraMountainScenery = (bool)cfg.GetValue("course_generation", "generate_ultra_mountain_scenery", false);
                     HasCustomGenerationSettings = true;
                     GD.Print($"{LogPrefix} Loaded course generation settings from user config: MaxTrees={MaxTrees}, WaterLongGrass={GenerateWaterLongGrass}, 18HolePermutations={Create18HolePermutations}, Bushes={GenerateBushes}, CartPaths={GenerateCartPaths}, 3dBunkers={Generate3dBunkers}, RoadsBuildings={GenerateRoadsAndBuildings}.");
                 }
@@ -247,29 +252,80 @@ public partial class OsmMapLoader : Node
         }
 
         _downloadedCoursePhotoBytes = null;
-        ReportProgress("Downloading course photo...");
-        _downloadedCoursePhotoBytes = await DownloadCoursePhotoAsync(courseName, location, lat, lon);
+        if (!isCached)
+        {
+            ReportProgress("Downloading course photo...");
+            _downloadedCoursePhotoBytes = await DownloadCoursePhotoAsync(courseName, location, lat, lon);
+        }
 
         byte[]? satImageBytes = null;
         _downloadedSatelliteImageBounds = null;
         var bbox = CalculateBBoxFromOsmJson(osmJson, lat, lon, courseName);
         if (bbox != null)
         {
-            bool isMobilePlatform = OS.GetName() == "Android" || OS.GetName() == "iOS";
-            int satResolution = isMobilePlatform ? 1024 : 2048;
-            int satWidth = satResolution;
-            int satHeight = satResolution;
-            var satelliteBbox = GetSatelliteBBoxForAspectRatio(bbox, SatelliteImageAspectRatio);
-            ReportProgress("Downloading satellite imagery...");
-            var satelliteResult = await DownloadSatelliteImageAsync(satelliteBbox, satWidth, satHeight);
-            if (satelliteResult != null)
+            var cachedAssets = TryLoadPrepackagedAssets(courseName, lat, lon, _lastLoadedPrepackagedGeometryPath);
+            CachedCourseAssets.AerialPayload? downloadedAerialForCache = null;
+            CachedCourseAssets.ElevationPayload? downloadedElevForCache = null;
+
+            if (cachedAssets?.HasAerial == true && cachedAssets.Aerial != null)
             {
-                satImageBytes = satelliteResult.ImageBytes;
-                _downloadedSatelliteImageBounds = satelliteResult.LocalBounds;
+                ReportProgress("Loading cached aerial imagery...");
+                var aerial = cachedAssets.Aerial;
+                satImageBytes = aerial.ImageBytes;
+                _downloadedSatelliteImageBounds = new[]
+                {
+                    (aerial.LonMin - bbox.RefLon) * bbox.MetersPerLon,
+                    -(aerial.LatMax - bbox.RefLat) * bbox.MetersPerLat,
+                    (aerial.LonMax - bbox.RefLon) * bbox.MetersPerLon,
+                    -(aerial.LatMin - bbox.RefLat) * bbox.MetersPerLat
+                };
+                GD.Print($"{LogPrefix} Loaded pre-cached aerial imagery for '{courseName}' ({satImageBytes.Length} bytes, 0 API calls).");
             }
-            
-            ReportProgress("Downloading terrain elevation data...");
-            await DownloadElevationDataAsync(bbox, globalCourseDir);
+            else
+            {
+                bool isMobilePlatform = OS.GetName() == "Android" || OS.GetName() == "iOS";
+                int satResolution = isMobilePlatform ? 1024 : 2048;
+                int satWidth = satResolution;
+                int satHeight = satResolution;
+                var satelliteBbox = GetSatelliteBBoxForAspectRatio(bbox, SatelliteImageAspectRatio);
+                ReportProgress("Downloading satellite imagery...");
+                var satelliteResult = await DownloadSatelliteImageAsync(satelliteBbox, satWidth, satHeight);
+                if (satelliteResult != null)
+                {
+                    satImageBytes = satelliteResult.ImageBytes;
+                    _downloadedSatelliteImageBounds = satelliteResult.LocalBounds;
+                    downloadedAerialForCache = new CachedCourseAssets.AerialPayload
+                    {
+                        LonMin = satelliteResult.LonMin,
+                        LatMin = satelliteResult.LatMin,
+                        LonMax = satelliteResult.LonMax,
+                        LatMax = satelliteResult.LatMax,
+                        ImageFormat = CachedCourseAssets.DetectImageFormat(satelliteResult.ImageBytes),
+                        ImageBytes = satelliteResult.ImageBytes
+                    };
+                }
+            }
+
+            if (cachedAssets?.HasElevation == true && cachedAssets.Elevation != null)
+            {
+                ReportProgress("Loading cached terrain elevation data...");
+                string elevationPath = Path.Combine(globalCourseDir, "elevation.dat");
+                WriteElevationDatFromGrid(elevationPath, bbox, cachedAssets.Elevation);
+                GD.Print($"{LogPrefix} Loaded pre-cached elevation data for '{courseName}' ({cachedAssets.Elevation.Width}x{cachedAssets.Elevation.Height}, 0 API calls).");
+            }
+            else
+            {
+                ReportProgress("Downloading terrain elevation data...");
+                downloadedElevForCache = await DownloadElevationDataAsync(bbox, globalCourseDir);
+            }
+
+            if (downloadedElevForCache != null || downloadedAerialForCache != null)
+            {
+                TrySaveUserCachedAssets(
+                    courseName,
+                    cachedAssets?.Elevation ?? downloadedElevForCache,
+                    cachedAssets?.Aerial ?? downloadedAerialForCache);
+            }
         }
         else
         {
@@ -876,11 +932,11 @@ public partial class OsmMapLoader : Node
         return TryLoadPrepackagedGeometryAsync(courseName, 0, 0);
     }
 
-    private static async Task<string> TryLoadPrepackagedGeometryAsync(string courseName, double targetLat, double targetLon)
+    private static async Task<(string Json, string LoadedPath)> TryLoadPrepackagedGeometryWithPathAsync(string courseName, double targetLat, double targetLon)
     {
         var slugs = GetCourseGeometryCandidateSlugs(courseName);
         if (slugs.Count == 0)
-            return "";
+            return ("", "");
 
         var candidatePaths = new List<string>();
         foreach (var slug in slugs)
@@ -948,7 +1004,7 @@ public partial class OsmMapLoader : Node
                     }
 
                     GD.Print($"{LogPrefix} Successfully loaded pre-packaged geometry for '{courseName}' from {path} (0 API calls)!");
-                    return decompressed;
+                    return (decompressed, path);
                 }
             }
             catch (Exception ex)
@@ -957,7 +1013,290 @@ public partial class OsmMapLoader : Node
             }
         }
 
-        return "";
+        return ("", "");
+    }
+
+    private static async Task<string> TryLoadPrepackagedGeometryAsync(string courseName, double targetLat, double targetLon)
+    {
+        var (json, _) = await TryLoadPrepackagedGeometryWithPathAsync(courseName, targetLat, targetLon);
+        return json;
+    }
+
+    private static CachedCourseAssets? TryLoadPrepackagedAssets(string courseName, double targetLat, double targetLon, string preferredGeometryPath)
+    {
+        var candidateAssetPaths = new List<string>();
+        if (!string.IsNullOrWhiteSpace(preferredGeometryPath))
+        {
+            string directPath = CachedCourseAssets.GetAssetsPathFromGeometryPath(preferredGeometryPath);
+            if (!string.IsNullOrWhiteSpace(directPath))
+                candidateAssetPaths.Add(directPath);
+        }
+
+        var slugs = GetCourseGeometryCandidateSlugs(courseName);
+        foreach (var slug in slugs)
+        {
+            string userAssetPath = $"user://cached_geometry/{slug}.assets";
+            if (!candidateAssetPaths.Contains(userAssetPath))
+                candidateAssetPaths.Add(userAssetPath);
+
+            bool skipResForDistance = false;
+            if (targetLat != 0 || targetLon != 0)
+            {
+                if (TryGetCachedCourseCoordinates(slug, out var coordsList) &&
+                    !coordsList.Any(c => HaversineDistanceMeters(targetLat, targetLon, c.Lat, c.Lon) <= 25000.0))
+                {
+                    skipResForDistance = true;
+                }
+            }
+
+            if (!skipResForDistance)
+            {
+                string resAssetPath = $"res://Courses/CachedGeometry/{slug}.assets";
+                if (!candidateAssetPaths.Contains(resAssetPath))
+                    candidateAssetPaths.Add(resAssetPath);
+            }
+        }
+
+        foreach (var assetPath in candidateAssetPaths)
+        {
+            if (!Godot.FileAccess.FileExists(assetPath))
+                continue;
+            try
+            {
+                using var fa = Godot.FileAccess.Open(assetPath, Godot.FileAccess.ModeFlags.Read);
+                if (fa == null) continue;
+                byte[] raw = fa.GetBuffer((long)fa.GetLength());
+                var decoded = CachedCourseAssets.Decode(raw);
+                if (decoded != null && (decoded.HasElevation || decoded.HasAerial))
+                {
+                    GD.Print($"{LogPrefix} Loaded cached course assets from {assetPath} (elev={decoded.HasElevation}, aerial={decoded.HasAerial}).");
+                    return decoded;
+                }
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"{LogPrefix} Error reading cached course assets at {assetPath}: {ex.Message}");
+            }
+        }
+
+        return null;
+    }
+
+    private static void TrySaveUserCachedAssets(
+        string courseName,
+        CachedCourseAssets.ElevationPayload? elevation,
+        CachedCourseAssets.AerialPayload? aerial)
+    {
+        if (elevation == null && aerial == null)
+            return;
+
+        try
+        {
+            var slugs = GetCourseGeometryCandidateSlugs(courseName);
+            if (slugs.Count == 0)
+                return;
+
+            string userCacheDir = "user://cached_geometry";
+            string globalDir = ProjectSettings.GlobalizePath(userCacheDir);
+            if (!Directory.Exists(globalDir))
+                Directory.CreateDirectory(globalDir);
+
+            // Downsample large elevation grids to 128x128 for compact local storage
+            CachedCourseAssets.ElevationPayload? compactElev = elevation;
+            if (elevation != null && (elevation.Width > 128 || elevation.Height > 128))
+            {
+                compactElev = DownsampleElevationPayload(elevation, 128, 128);
+            }
+
+            // Re-encode large PNG aerial imagery to compact 512x512 WebP if needed
+            CachedCourseAssets.AerialPayload? compactAerial = aerial;
+            if (aerial != null && aerial.ImageBytes.Length > 0 &&
+                CachedCourseAssets.DetectImageFormat(aerial.ImageBytes) != CachedCourseAssets.ImageFormatWebP)
+            {
+                var img = DecodeSatelliteImageBytes(aerial.ImageBytes);
+                if (img != null && !img.IsEmpty())
+                {
+                    if (img.GetWidth() > 512 || img.GetHeight() > 512)
+                        img.Resize(512, 512, Image.Interpolation.Lanczos);
+                    byte[] webpBytes = img.SaveWebpToBuffer(true, 0.65f);
+                    if (webpBytes != null && webpBytes.Length > 0)
+                    {
+                        compactAerial = new CachedCourseAssets.AerialPayload
+                        {
+                            LonMin = aerial.LonMin,
+                            LatMin = aerial.LatMin,
+                            LonMax = aerial.LonMax,
+                            LatMax = aerial.LatMax,
+                            ImageFormat = CachedCourseAssets.ImageFormatWebP,
+                            ImageBytes = webpBytes
+                        };
+                    }
+                }
+            }
+
+            byte[] encoded = CachedCourseAssets.Encode(compactElev, compactAerial);
+            string globalAssetPath = Path.Combine(globalDir, $"{slugs[0]}.assets");
+            File.WriteAllBytes(globalAssetPath, encoded);
+            GD.Print($"{LogPrefix} Saved compressed cached assets for '{courseName}' to {globalAssetPath} ({encoded.Length / 1024.0:F1} KB).");
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"{LogPrefix} Failed to save user cached assets for '{courseName}': {ex.Message}");
+        }
+    }
+
+    private static CachedCourseAssets.ElevationPayload DownsampleElevationPayload(
+        CachedCourseAssets.ElevationPayload src, int targetWidth, int targetHeight)
+    {
+        float[] dst = new float[targetWidth * targetHeight];
+        for (int y = 0; y < targetHeight; y++)
+        {
+            double v = targetHeight > 1 ? y / (double)(targetHeight - 1) : 0.0;
+            double sy = v * (src.Height - 1);
+            int y0 = Math.Clamp((int)Math.Floor(sy), 0, src.Height - 1);
+            int y1 = Math.Clamp(y0 + 1, 0, src.Height - 1);
+            float fy = (float)(sy - y0);
+
+            for (int x = 0; x < targetWidth; x++)
+            {
+                double u = targetWidth > 1 ? x / (double)(targetWidth - 1) : 0.0;
+                double sx = u * (src.Width - 1);
+                int x0 = Math.Clamp((int)Math.Floor(sx), 0, src.Width - 1);
+                int x1 = Math.Clamp(x0 + 1, 0, src.Width - 1);
+                float fx = (float)(sx - x0);
+
+                float h00 = src.Heights[y0 * src.Width + x0];
+                float h10 = src.Heights[y0 * src.Width + x1];
+                float h01 = src.Heights[y1 * src.Width + x0];
+                float h11 = src.Heights[y1 * src.Width + x1];
+
+                float top = h00 + (h10 - h00) * fx;
+                float bot = h01 + (h11 - h01) * fx;
+                dst[y * targetWidth + x] = top + (bot - top) * fy;
+            }
+        }
+
+        return new CachedCourseAssets.ElevationPayload
+        {
+            Width = targetWidth,
+            Height = targetHeight,
+            LeftLon = src.LeftLon,
+            RightLon = src.RightLon,
+            TopLat = src.TopLat,
+            BottomLat = src.BottomLat,
+            Heights = dst
+        };
+    }
+
+    private static Image? DecodeSatelliteImageBytes(byte[] imageBytes)
+    {
+        if (imageBytes == null || imageBytes.Length == 0)
+            return null;
+
+        var img = new Image();
+        byte fmt = CachedCourseAssets.DetectImageFormat(imageBytes);
+        Error err = fmt switch
+        {
+            CachedCourseAssets.ImageFormatWebP => img.LoadWebpFromBuffer(imageBytes),
+            CachedCourseAssets.ImageFormatJpeg => img.LoadJpgFromBuffer(imageBytes),
+            CachedCourseAssets.ImageFormatPng => img.LoadPngFromBuffer(imageBytes),
+            _ => img.LoadPngFromBuffer(imageBytes)
+        };
+        if (err != Error.Ok && fmt == 0)
+        {
+            err = img.LoadWebpFromBuffer(imageBytes);
+            if (err != Error.Ok)
+                err = img.LoadJpgFromBuffer(imageBytes);
+        }
+        return err == Error.Ok ? img : null;
+    }
+
+    /// <summary>
+    /// Helper for automated tests to verify HGCA v1 cached asset encoding, decoding, and compression.
+    /// </summary>
+    public Godot.Collections.Dictionary VerifyCachedAssetsRoundTrip(int width, int height)
+    {
+        var result = new Godot.Collections.Dictionary();
+        float[] heights = new float[width * height];
+        for (int y = 0; y < height; y++)
+        {
+            for (int x = 0; x < width; x++)
+            {
+                heights[y * width + x] = 120.5f + 18.0f * MathF.Sin(x * 0.1f) + 9.0f * MathF.Cos(y * 0.12f);
+            }
+        }
+
+        var elevIn = new CachedCourseAssets.ElevationPayload
+        {
+            Width = width,
+            Height = height,
+            LeftLon = -121.96,
+            RightLon = -121.93,
+            TopLat = 36.58,
+            BottomLat = 36.56,
+            Heights = heights
+        };
+
+        var testImg = Image.CreateEmpty(32, 32, false, Image.Format.Rgb8);
+        testImg.Fill(new Color(0.2f, 0.5f, 0.2f));
+        byte[] webpBytes = testImg.SaveWebpToBuffer(true, 0.65f);
+
+        var aerialIn = new CachedCourseAssets.AerialPayload
+        {
+            LonMin = -121.96,
+            LatMin = 36.56,
+            LonMax = -121.93,
+            LatMax = 36.58,
+            ImageFormat = CachedCourseAssets.ImageFormatWebP,
+            ImageBytes = webpBytes
+        };
+
+        byte[] encoded = CachedCourseAssets.Encode(elevIn, aerialIn);
+        var decoded = CachedCourseAssets.Decode(encoded);
+        float maxError = -1.0f;
+        bool decodedImgOk = false;
+        if (decoded != null && decoded.HasElevation && decoded.Elevation != null)
+        {
+            maxError = 0.0f;
+            for (int i = 0; i < heights.Length; i++)
+            {
+                float diff = MathF.Abs(heights[i] - decoded.Elevation.Heights[i]);
+                if (diff > maxError) maxError = diff;
+            }
+        }
+        if (decoded != null && decoded.HasAerial && decoded.Aerial != null)
+        {
+            var imgOut = DecodeSatelliteImageBytes(decoded.Aerial.ImageBytes);
+            decodedImgOk = imgOut != null && imgOut.GetWidth() == 32 && imgOut.GetHeight() == 32;
+        }
+
+        result["encoded_bytes"] = encoded.Length;
+        result["raw_elev_bytes"] = width * height * 4;
+        result["has_elevation"] = decoded?.HasElevation ?? false;
+        result["has_aerial"] = decoded?.HasAerial ?? false;
+        result["max_elev_error_m"] = maxError;
+        result["aerial_decoded_ok"] = decodedImgOk;
+        return result;
+    }
+
+    public Godot.Collections.Dictionary InspectCachedAssetsForCourse(string courseName, double lat = 0.0, double lon = 0.0)
+    {
+        var result = new Godot.Collections.Dictionary();
+        var assets = TryLoadPrepackagedAssets(courseName, lat, lon, "");
+        result["found"] = assets != null;
+        result["has_elevation"] = assets?.HasElevation ?? false;
+        result["has_aerial"] = assets?.HasAerial ?? false;
+        if (assets?.Elevation != null)
+        {
+            result["elev_width"] = assets.Elevation.Width;
+            result["elev_height"] = assets.Elevation.Height;
+        }
+        if (assets?.Aerial != null)
+        {
+            result["aerial_bytes"] = assets.Aerial.ImageBytes.Length;
+            result["aerial_format"] = (int)assets.Aerial.ImageFormat;
+        }
+        return result;
     }
 
     public string LoadPrepackagedGeometry(string courseName)
@@ -1282,6 +1621,16 @@ public partial class OsmMapLoader : Node
                 TrySaveUserCachedGeometry(courseName, merged);
                 return merged;
             }
+            catch (HttpRequestException ex)
+            {
+                GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt}/{maxAttempts} ({endpoint}) network error: {ex.Message}");
+                if (IsCachedCourse)
+                {
+                    GD.Print($"{LogPrefix} Offline/network unreachable while loading cached course '{courseName}'; skipping remaining supplemental mirrors.");
+                    break;
+                }
+                if (attempt < maxAttempts) await Task.Delay(500);
+            }
             catch (Exception ex)
             {
                 GD.Print($"{LogPrefix} Supplemental road/building query attempt {attempt}/{maxAttempts} ({endpoint}) skipped: {ex.Message}");
@@ -1296,9 +1645,11 @@ public partial class OsmMapLoader : Node
     private async Task<string> DownloadOsmDataAsync(double lat, double lon, string courseName, bool isCached = false)
     {
         // 1. Check if pre-packaged or locally cached geometry exists near requested coordinates
-        string prepackaged = await TryLoadPrepackagedGeometryAsync(courseName, lat, lon);
+        _lastLoadedPrepackagedGeometryPath = "";
+        var (prepackaged, loadedPath) = await TryLoadPrepackagedGeometryWithPathAsync(courseName, lat, lon);
         if (!string.IsNullOrWhiteSpace(prepackaged))
         {
+            _lastLoadedPrepackagedGeometryPath = loadedPath;
             ReportProgress($"Loaded pre-packaged map data for '{courseName}'...");
             if (lat != 0 || lon != 0)
             {
@@ -1436,27 +1787,32 @@ public partial class OsmMapLoader : Node
         Image? satImage = null;
         if (satImageBytes != null && satImageBytes.Length > 0)
         {
-            try
+            satImage = DecodeSatelliteImageBytes(satImageBytes);
+            if (satImage == null || satImage.IsEmpty())
             {
-                string satPath = Path.Combine(globalCourseDir, "satellite.png");
-                File.WriteAllBytes(satPath, satImageBytes);
-                GD.Print($"{LogPrefix} Saved satellite image to: {satPath}");
-            }
-            catch (Exception ex)
-            {
-                GD.PrintErr($"{LogPrefix} Failed to save satellite.png: {ex}");
-            }
-
-            satImage = new Image();
-            var err = satImage.LoadPngFromBuffer(satImageBytes);
-            if (err != Error.Ok)
-            {
-                GD.PrintErr($"{LogPrefix} Failed to parse satellite PNG image: {err}");
+                GD.PrintErr($"{LogPrefix} Failed to decode satellite image bytes ({satImageBytes.Length} bytes).");
                 satImage = null;
             }
             else
             {
                 GD.Print($"{LogPrefix} Successfully loaded satellite image for tree detection ({satImage.GetWidth()}x{satImage.GetHeight()}).");
+                try
+                {
+                    string satPath = Path.Combine(globalCourseDir, "satellite.png");
+                    if (CachedCourseAssets.DetectImageFormat(satImageBytes) == CachedCourseAssets.ImageFormatPng)
+                    {
+                        File.WriteAllBytes(satPath, satImageBytes);
+                    }
+                    else
+                    {
+                        satImage.SavePng(satPath);
+                    }
+                    GD.Print($"{LogPrefix} Saved satellite image to: {satPath}");
+                }
+                catch (Exception ex)
+                {
+                    GD.PrintErr($"{LogPrefix} Failed to save satellite.png: {ex}");
+                }
             }
         }
 
@@ -2928,6 +3284,8 @@ public partial class OsmMapLoader : Node
                 courseMaxX,
                 courseMinZ,
                 courseMaxZ);
+            preparedRoads = MergePreparedRoads(preparedRoads, 5.0f, 2.2f);
+            SnapAndDetectRoadJunctions(preparedRoads, out var roadJunctions);
 
             var buildingExclusionPolygons = new List<Vector2[]>();
             var preparedBuildings = FilterAndPrepareBuildings(
@@ -3680,8 +4038,8 @@ public partial class OsmMapLoader : Node
 
             if (GenerateCartPaths)
             {
-                cartPaths = MergeCartPaths(cartPaths, 4.5f, 2.0f);
-                cartPaths = SnapCartPathTJunctions(cartPaths, waterPolygons, 3.5f);
+                cartPaths = MergeCartPaths(cartPaths, 5.5f, 2.2f);
+                cartPaths = SnapCartPathTJunctions(cartPaths, waterPolygons, 5.5f);
                 // Join path pieces that end at one shore and resume on the opposite shore so a bridge can span the water.
                 cartPaths = BridgeCartPathWaterGaps(cartPaths, waterPolygons);
                 for (int pathIndex = 0; pathIndex < cartPaths.Count; pathIndex++)
@@ -3694,9 +4052,9 @@ public partial class OsmMapLoader : Node
             {
                 for (int roadIndex = 0; roadIndex < preparedRoads.Count; roadIndex++)
                 {
-                    CreateConcreteRoad(rootNode, preparedRoads[roadIndex], roadIndex, exclusionPolygons);
+                    CreateConcreteRoad(rootNode, preparedRoads[roadIndex], roadIndex, exclusionPolygons, roadJunctions);
                 }
-                GD.Print($"{LogPrefix} Generated {preparedRoads.Count} gray concrete roads inside and surrounding the course.");
+                GD.Print($"{LogPrefix} Generated {preparedRoads.Count} gray concrete roads inside and surrounding the course ({roadJunctions.Count} smooth junctions).");
             }
 
             if (preparedBuildings.Count > 0)
@@ -4304,6 +4662,8 @@ public partial class OsmMapLoader : Node
             rootNode.SetMeta("generate_bushes", GenerateBushes);
             rootNode.SetMeta("generate_cart_paths", GenerateCartPaths);
             rootNode.SetMeta("generate_3d_bunkers", Generate3dBunkers);
+            rootNode.SetMeta("generate_ultra_fescue_wildflowers", GenerateUltraFescueWildflowers);
+            rootNode.SetMeta("generate_ultra_mountain_scenery", GenerateUltraMountainScenery);
             rootNode.SetMeta("max_trees", MaxTrees);
             rootNode.SetMeta("create_18_hole_permutations", Create18HolePermutations);
 
@@ -4327,7 +4687,9 @@ public partial class OsmMapLoader : Node
                     { "generate_bushes", false },
                     { "generate_cart_paths", false },
                     { "generate_3d_bunkers", Generate3dBunkers },
-                    { "generate_roads_buildings", false }
+                    { "generate_roads_buildings", false },
+                    { "generate_ultra_fescue_wildflowers", false },
+                    { "generate_ultra_mountain_scenery", false }
                 };
                 var defaultMed = new Godot.Collections.Dictionary
                 {
@@ -4336,22 +4698,38 @@ public partial class OsmMapLoader : Node
                     { "generate_bushes", GenerateBushes },
                     { "generate_cart_paths", GenerateCartPaths },
                     { "generate_3d_bunkers", Generate3dBunkers },
-                    { "generate_roads_buildings", GenerateRoadsAndBuildings }
+                    { "generate_roads_buildings", GenerateRoadsAndBuildings },
+                    { "generate_ultra_fescue_wildflowers", false },
+                    { "generate_ultra_mountain_scenery", false }
                 };
                 var defaultHigh = new Godot.Collections.Dictionary
                 {
-                    { "max_trees", MaxTrees },
+                    { "max_trees", Math.Min(MaxTrees, 6000) },
                     { "generate_water_long_grass", GenerateWaterLongGrass },
                     { "generate_bushes", GenerateBushes },
                     { "generate_cart_paths", GenerateCartPaths },
                     { "generate_3d_bunkers", Generate3dBunkers },
-                    { "generate_roads_buildings", GenerateRoadsAndBuildings }
+                    { "generate_roads_buildings", GenerateRoadsAndBuildings },
+                    { "generate_ultra_fescue_wildflowers", false },
+                    { "generate_ultra_mountain_scenery", false }
+                };
+                var defaultUltra = new Godot.Collections.Dictionary
+                {
+                    { "max_trees", Math.Max(MaxTrees, 9000) },
+                    { "generate_water_long_grass", GenerateWaterLongGrass },
+                    { "generate_bushes", GenerateBushes },
+                    { "generate_cart_paths", GenerateCartPaths },
+                    { "generate_3d_bunkers", Generate3dBunkers },
+                    { "generate_roads_buildings", GenerateRoadsAndBuildings },
+                    { "generate_ultra_fescue_wildflowers", true },
+                    { "generate_ultra_mountain_scenery", true }
                 };
                 GraphicPresetSettings = new Godot.Collections.Dictionary
                 {
                     { "low", defaultLow },
                     { "medium", defaultMed },
-                    { "high", defaultHigh }
+                    { "high", defaultHigh },
+                    { "ultra", defaultUltra }
                 };
             }
             rootNode.SetMeta("graphic_settings", GraphicPresetSettings);
@@ -6204,7 +6582,7 @@ public partial class OsmMapLoader : Node
         }
     }
 
-    private async Task DownloadElevationDataAsync(BBox bbox, string globalCourseDir)
+    private async Task<CachedCourseAssets.ElevationPayload?> DownloadElevationDataAsync(BBox bbox, string globalCourseDir)
     {
         string elevationPath = Path.Combine(globalCourseDir, "elevation.dat");
         GD.Print($"{LogPrefix} Downloading elevation data for bbox: Lon[{bbox.LonMin}, {bbox.LonMax}], Lat[{bbox.LatMin}, {bbox.LatMax}]");
@@ -6221,7 +6599,7 @@ public partial class OsmMapLoader : Node
         if (numTilesX > 10 || numTilesY > 10)
         {
             GD.PrintErr($"{LogPrefix} Elevation bbox spans too many tiles ({numTilesX}x{numTilesY}). Aborting.");
-            return;
+            return null;
         }
 
         int widthPixels = numTilesX * 256;
@@ -6243,8 +6621,9 @@ public partial class OsmMapLoader : Node
         {
             GD.Print($"{LogPrefix} USGS 3DEP and Open-Meteo not available or failed. Falling back to S3 Terrain Tiles.");
             elevationData = new float[widthPixels * heightPixels];
+            bool networkUnreachable = false;
 
-            for (int ty = minTileY; ty <= maxTileY; ty++)
+            for (int ty = minTileY; ty <= maxTileY && !networkUnreachable; ty++)
             {
                 for (int tx = minTileX; tx <= maxTileX; tx++)
                 {
@@ -6286,6 +6665,12 @@ public partial class OsmMapLoader : Node
                             }
                         }
                     }
+                    catch (HttpRequestException ex)
+                    {
+                        GD.PrintErr($"{LogPrefix} Network error downloading elevation tile {tx},{ty}: {ex.Message}. Falling back to procedural elevation.");
+                        networkUnreachable = true;
+                        break;
+                    }
                     catch (Exception ex)
                     {
                         GD.PrintErr($"{LogPrefix} Exception downloading elevation tile {tx},{ty}: {ex.Message}");
@@ -6303,7 +6688,8 @@ public partial class OsmMapLoader : Node
             if (elevationData[i] > maxVal) maxVal = elevationData[i];
         }
 
-        if (maxVal - minVal < 0.5f)
+        bool usedRealElevation = maxVal - minVal >= 0.5f;
+        if (!usedRealElevation)
         {
             GD.Print($"{LogPrefix} Downloaded elevation data is flat (range: {maxVal - minVal:F2}m). Generating procedural golf course elevation.");
             for (int destY = 0; destY < heightPixels; destY++)
@@ -6319,29 +6705,49 @@ public partial class OsmMapLoader : Node
             }
         }
 
+        var payload = new CachedCourseAssets.ElevationPayload
+        {
+            Width = widthPixels,
+            Height = heightPixels,
+            LeftLon = leftLon,
+            RightLon = rightLon,
+            TopLat = topLat,
+            BottomLat = bottomLat,
+            Heights = elevationData
+        };
+
+        WriteElevationDatFromGrid(elevationPath, bbox, payload);
+        return usedRealElevation ? payload : null;
+    }
+
+    private void WriteElevationDatFromGrid(string elevationPath, BBox bbox, CachedCourseAssets.ElevationPayload payload)
+    {
         try
         {
-            using (var stream = File.OpenWrite(elevationPath))
+            using (var stream = File.Open(elevationPath, FileMode.Create, System.IO.FileAccess.Write))
             using (var writer = new BinaryWriter(stream))
             {
                 writer.Write(2); // Version 2
-                writer.Write(widthPixels);
-                writer.Write(heightPixels);
-                writer.Write(leftLon);
-                writer.Write(rightLon);
-                writer.Write(topLat);
-                writer.Write(bottomLat);
+                writer.Write(payload.Width);
+                writer.Write(payload.Height);
+                writer.Write(payload.LeftLon);
+                writer.Write(payload.RightLon);
+                writer.Write(payload.TopLat);
+                writer.Write(payload.BottomLat);
                 writer.Write(bbox.RefLat);
                 writer.Write(bbox.RefLon);
                 writer.Write(bbox.MetersPerLat);
                 writer.Write(bbox.MetersPerLon);
-                
-                float rawCenterHeight = SampleRawHeightFromGrid(bbox.RefLat, bbox.RefLon, leftLon, rightLon, topLat, bottomLat, elevationData, widthPixels, heightPixels);
+
+                float rawCenterHeight = SampleRawHeightFromGrid(
+                    bbox.RefLat, bbox.RefLon,
+                    payload.LeftLon, payload.RightLon, payload.TopLat, payload.BottomLat,
+                    payload.Heights, payload.Width, payload.Height);
                 writer.Write(rawCenterHeight); // Offset
 
-                for (int i = 0; i < elevationData.Length; i++)
+                for (int i = 0; i < payload.Heights.Length; i++)
                 {
-                    writer.Write(elevationData[i]);
+                    writer.Write(payload.Heights[i]);
                 }
             }
             GD.Print($"{LogPrefix} Successfully saved elevation data to: {elevationPath}");
@@ -8390,7 +8796,7 @@ public partial class OsmMapLoader : Node
         return new Color(rSum / count, gSum / count, bSum / count);
     }
 
-    private sealed record SatelliteImageResult(byte[] ImageBytes, double[] LocalBounds);
+    private sealed record SatelliteImageResult(byte[] ImageBytes, double[] LocalBounds, double LonMin, double LatMin, double LonMax, double LatMax);
 
     /// <summary>
     /// Downloads a representative photo of the course (the one Google shows when searching the address).
@@ -8652,7 +9058,7 @@ public partial class OsmMapLoader : Node
                 (lonMax - bbox.RefLon) * bbox.MetersPerLon,
                 -(latMin - bbox.RefLat) * bbox.MetersPerLat
             };
-            return new SatelliteImageResult(await imageResponse.Content.ReadAsByteArrayAsync(), localBounds);
+            return new SatelliteImageResult(await imageResponse.Content.ReadAsByteArrayAsync(), localBounds, lonMin, latMin, lonMax, latMax);
         }
         catch (JsonException ex)
         {
@@ -9017,6 +9423,108 @@ public partial class OsmMapLoader : Node
         return current;
     }
 
+    /// <summary>
+    /// Rounds sharp interior bends along an open polyline (cart paths and roads) into smooth,
+    /// sweeping curves while keeping long straightaways true to OSM alignment and locking both
+    /// endpoints exactly in place so junctions and bridges stay anchored.
+    /// </summary>
+    private static List<Vector2> SmoothPolylineCurves(List<Vector2> path, float cornerRadius, int iterations = 2)
+    {
+        if (path == null || path.Count < 3)
+        {
+            return path != null ? new List<Vector2>(path) : new List<Vector2>();
+        }
+
+        // 1. Insert bounded shoulder points before & after sharp interior vertices so long
+        //    straightaways stay straight while corners fillet smoothly over `cornerRadius` meters.
+        var anchored = new List<Vector2>(path.Count * 2) { path[0] };
+        for (int i = 1; i < path.Count - 1; i++)
+        {
+            Vector2 prev = path[i - 1];
+            Vector2 curr = path[i];
+            Vector2 next = path[i + 1];
+            Vector2 vIn = curr - prev;
+            Vector2 vOut = next - curr;
+            float lenIn = vIn.Length();
+            float lenOut = vOut.Length();
+            if (lenIn < 0.05f || lenOut < 0.05f)
+            {
+                if (anchored[^1].DistanceSquaredTo(curr) > 0.0025f) anchored.Add(curr);
+                continue;
+            }
+
+            float dot = Mathf.Clamp(vIn.Normalized().Dot(vOut.Normalized()), -1f, 1f);
+            // If bend is >= ~8 degrees, insert corner-fillet shoulder anchors
+            if (dot < 0.990f)
+            {
+                float dIn = Mathf.Min(cornerRadius, lenIn * 0.42f);
+                float dOut = Mathf.Min(cornerRadius, lenOut * 0.42f);
+                Vector2 shoulderIn = curr - vIn.Normalized() * dIn;
+                Vector2 shoulderOut = curr + vOut.Normalized() * dOut;
+
+                if (anchored[^1].DistanceSquaredTo(shoulderIn) > 0.04f)
+                {
+                    anchored.Add(shoulderIn);
+                }
+                anchored.Add(curr);
+                if (shoulderOut.DistanceSquaredTo(next) > 0.04f)
+                {
+                    anchored.Add(shoulderOut);
+                }
+            }
+            else
+            {
+                anchored.Add(curr);
+            }
+        }
+        if (anchored[^1].DistanceSquaredTo(path[^1]) > 0.0025f)
+        {
+            anchored.Add(path[^1]);
+        }
+
+        // 2. Endpoint-preserving Chaikin corner-cutting passes
+        var current = anchored;
+        for (int iter = 0; iter < iterations; iter++)
+        {
+            if (current.Count < 3) break;
+            var nextList = new List<Vector2>(current.Count * 2) { current[0] };
+            for (int i = 0; i < current.Count - 1; i++)
+            {
+                Vector2 p0 = current[i];
+                Vector2 p1 = current[i + 1];
+                float segLen = p0.DistanceTo(p1);
+                if (segLen < 0.25f)
+                {
+                    if (i > 0 && nextList[^1].DistanceSquaredTo(p0) > 0.0025f) nextList.Add(p0);
+                    continue;
+                }
+                Vector2 q = p0 * 0.75f + p1 * 0.25f;
+                Vector2 r = p0 * 0.25f + p1 * 0.75f;
+                if (i == 0)
+                {
+                    // Keep approach to start endpoint smooth without double-stacking near endpoints
+                    if (nextList[^1].DistanceSquaredTo(r) > 0.01f) nextList.Add(r);
+                }
+                else if (i == current.Count - 2)
+                {
+                    if (nextList[^1].DistanceSquaredTo(q) > 0.01f) nextList.Add(q);
+                }
+                else
+                {
+                    if (nextList[^1].DistanceSquaredTo(q) > 0.01f) nextList.Add(q);
+                    if (nextList[^1].DistanceSquaredTo(r) > 0.01f) nextList.Add(r);
+                }
+            }
+            if (nextList[^1].DistanceSquaredTo(current[^1]) > 0.0025f)
+            {
+                nextList.Add(current[^1]);
+            }
+            current = nextList;
+        }
+
+        return current;
+    }
+
     private void CreateGolfSurfaceMesh(Node3D rootNode, Vector2[] uniquePoints, string golfType, string idSuffix, List<ExclusionPolygon> exclusionPolygons)
     {
         exclusionPolygons.Add(new ExclusionPolygon(uniquePoints, golfType, this));
@@ -9161,7 +9669,8 @@ public partial class OsmMapLoader : Node
                         float dist = pt.DistanceTo(proj);
                         if (dist <= 0.05f || dist >= bestDist) continue;
                         Vector2 toProj = (proj - pt) / dist;
-                        if (dirNorm.Dot(toProj) <= 0.10f) continue;
+                        float minAlign = dist <= 3.2f ? -0.15f : 0.08f;
+                        if (dirNorm.Dot(toProj) <= minAlign) continue;
                         if (IsWetPoint(pt.Lerp(proj, 0.5f))) continue;
 
                         bestDist = dist;
@@ -9656,6 +10165,9 @@ public partial class OsmMapLoader : Node
             return;
         }
 
+        // Smooth sharp interior bends into natural sweeping golf cart path curves while locking endpoints
+        cleanPoints = SmoothPolylineCurves(cleanPoints, 3.0f, 2);
+
         var sampledPoints = new List<Vector2> { cleanPoints[0] };
         for (int pointIndex = 1; pointIndex < cleanPoints.Count; pointIndex++)
         {
@@ -9823,6 +10335,56 @@ public partial class OsmMapLoader : Node
                 indexList.Add(rowB + c + 1);
             }
         }
+        var vertList = new List<Vector3>(vertices);
+        var normList = new List<Vector3>(normals);
+        var uvList = new List<Vector2>(uvs);
+
+        // Add smooth rounded semicircular end-caps at open cart path termini (eliminates flat square cuts & T-junction notches)
+        void AddCartPathRoundedCap(int rowIdx, Vector2 outDir, float vCoord)
+        {
+            const int capSegs = 5;
+            Vector2 center2 = cleanPoints[rowIdx];
+            Vector2 rightDir = new Vector2(-outDir.Y, outDir.X);
+            float centerY = vertices[rowIdx * columns + 2].Y;
+            Vector3 centerN = normals[rowIdx * columns + 2];
+            int centerVertIdx = vertList.Count;
+            vertList.Add(new Vector3(center2.X, centerY, center2.Y));
+            normList.Add(centerN);
+            uvList.Add(new Vector2(0.5f, vCoord));
+
+            int firstRingIdx = vertList.Count;
+            for (int s = 0; s <= capSegs; s++)
+            {
+                float angle = -Mathf.Pi * 0.5f + Mathf.Pi * (s / (float)capSegs);
+                Vector2 dir2 = outDir * Mathf.Cos(angle) + rightDir * Mathf.Sin(angle);
+                Vector2 pt2 = center2 + dir2 * halfWidth;
+                float py = SampleTerrainHeight(pt2.X, pt2.Y, exclusions) + colOffsets[0];
+                vertList.Add(new Vector3(pt2.X, py, pt2.Y));
+                normList.Add(SampleTerrainNormal(pt2.X, pt2.Y, exclusions));
+                uvList.Add(new Vector2(0.0f, vCoord));
+            }
+            for (int s = 0; s < capSegs; s++)
+            {
+                indexList.Add(centerVertIdx);
+                indexList.Add(firstRingIdx + s);
+                indexList.Add(firstRingIdx + s + 1);
+            }
+        }
+
+        if (cleanPoints.Count >= 2)
+        {
+            if (!bridgeSegments[0])
+            {
+                Vector2 startOut = (cleanPoints[0] - cleanPoints[1]).Normalized();
+                if (startOut.LengthSquared() > 0.001f) AddCartPathRoundedCap(0, startOut, 0f);
+            }
+            if (!bridgeSegments[cleanPoints.Count - 2])
+            {
+                Vector2 endOut = (cleanPoints[^1] - cleanPoints[^2]).Normalized();
+                if (endOut.LengthSquared() > 0.001f) AddCartPathRoundedCap(cleanPoints.Count - 1, endOut, accumulatedDistance * 0.25f);
+            }
+        }
+
         var indices = indexList.ToArray();
 
         foreach (var run in bridgeRuns)
@@ -9836,9 +10398,9 @@ public partial class OsmMapLoader : Node
 
         var meshArrays = new Godot.Collections.Array();
         meshArrays.Resize((int)Mesh.ArrayType.Max);
-        meshArrays[(int)Mesh.ArrayType.Vertex] = vertices;
-        meshArrays[(int)Mesh.ArrayType.Normal] = normals;
-        meshArrays[(int)Mesh.ArrayType.TexUV] = uvs;
+        meshArrays[(int)Mesh.ArrayType.Vertex] = vertList.ToArray();
+        meshArrays[(int)Mesh.ArrayType.Normal] = normList.ToArray();
+        meshArrays[(int)Mesh.ArrayType.TexUV] = uvList.ToArray();
         meshArrays[(int)Mesh.ArrayType.Index] = indices;
         var mesh = new ArrayMesh();
         mesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, meshArrays);
@@ -12642,6 +13204,274 @@ public partial class OsmMapLoader : Node
         });
     }
 
+    private readonly struct RoadJunction
+    {
+        public readonly Vector2 Center;
+        public readonly float Radius;
+        public RoadJunction(Vector2 center, float radius)
+        {
+            Center = center;
+            Radius = radius;
+        }
+    }
+
+    /// <summary>
+    /// Merges consecutive OSM road segments whose endpoints meet cleanly into single continuous
+    /// roadways so there are no artificial gaps, height steps, or rectangular curb seams.
+    /// </summary>
+    private static List<PreparedRoad> MergePreparedRoads(
+        List<PreparedRoad> roads,
+        float maxJoinDistance = 5.0f,
+        float unconditionalJoinDistance = 2.2f)
+    {
+        if (roads == null || roads.Count <= 1)
+        {
+            return roads ?? new List<PreparedRoad>();
+        }
+
+        var merged = roads
+            .Where(r => r.Points != null && r.Points.Count >= 2)
+            .Select(r => new PreparedRoad
+            {
+                Points = new List<Vector2>(r.Points),
+                HalfWidth = r.HalfWidth,
+                HighwayType = r.HighwayType,
+                MinX = r.MinX,
+                MaxX = r.MaxX,
+                MinY = r.MinY,
+                MaxY = r.MaxY
+            })
+            .ToList();
+
+        bool didMerge = true;
+        while (didMerge)
+        {
+            didMerge = false;
+            for (int i = 0; i < merged.Count && !didMerge; i++)
+            {
+                for (int j = i + 1; j < merged.Count; j++)
+                {
+                    var rA = merged[i];
+                    var rB = merged[j];
+                    if (Mathf.Abs(rA.HalfWidth - rB.HalfWidth) > 0.75f) continue;
+
+                    var first = rA.Points;
+                    var second = rB.Points;
+                    var pairs = new[]
+                    {
+                        (First: first[^1], PrevFirst: first[^2], Second: second[0], NextSecond: second[1], RevFirst: false, RevSecond: false),
+                        (First: first[^1], PrevFirst: first[^2], Second: second[^1], NextSecond: second[^2], RevFirst: false, RevSecond: true),
+                        (First: first[0], PrevFirst: first[1], Second: second[0], NextSecond: second[1], RevFirst: true, RevSecond: false),
+                        (First: first[0], PrevFirst: first[1], Second: second[^1], NextSecond: second[^2], RevFirst: true, RevSecond: true)
+                    };
+
+                    var best = pairs
+                        .Select(c => (Cand: c, Dist: c.First.DistanceTo(c.Second)))
+                        .OrderBy(c => c.Dist)
+                        .First();
+
+                    if (best.Dist > maxJoinDistance) continue;
+
+                    // Prevent merging two perpendicular roads into a sharp 90-degree L-corner if they are a T-junction
+                    Vector2 dirA = best.Cand.First - best.Cand.PrevFirst;
+                    Vector2 dirB = best.Cand.NextSecond - best.Cand.Second;
+                    if (dirA.LengthSquared() < 0.0001f || dirB.LengthSquared() < 0.0001f) continue;
+                    Vector2 dirANorm = dirA.Normalized();
+                    Vector2 dirBNorm = dirB.Normalized();
+
+                    if (best.Dist > unconditionalJoinDistance)
+                    {
+                        Vector2 across = (best.Cand.Second - best.Cand.First) / best.Dist;
+                        if (dirANorm.Dot(across) < 0.45f || (-dirBNorm).Dot(-across) < 0.45f)
+                        {
+                            continue;
+                        }
+                    }
+                    else
+                    {
+                        // Even when endpoints touch, only chain segments that continue smoothly (<= ~105 deg bend)
+                        if (dirANorm.Dot(dirBNorm) < -0.25f)
+                        {
+                            continue;
+                        }
+                    }
+
+                    if (best.Cand.RevFirst) first.Reverse();
+                    if (best.Cand.RevSecond) second.Reverse();
+                    if (first[^1].DistanceTo(second[0]) > 0.05f)
+                    {
+                        first.Add((first[^1] + second[0]) * 0.5f);
+                    }
+                    first.AddRange(second.Skip(1));
+
+                    rA.HalfWidth = Mathf.Max(rA.HalfWidth, rB.HalfWidth);
+                    rA.MinX = Mathf.Min(rA.MinX, rB.MinX);
+                    rA.MaxX = Mathf.Max(rA.MaxX, rB.MaxX);
+                    rA.MinY = Mathf.Min(rA.MinY, rB.MinY);
+                    rA.MaxY = Mathf.Max(rA.MaxY, rB.MaxY);
+
+                    merged.RemoveAt(j);
+                    didMerge = true;
+                    break;
+                }
+            }
+        }
+
+        return merged;
+    }
+
+    private static bool TrySegmentIntersection2D(Vector2 p1, Vector2 p2, Vector2 p3, Vector2 p4, out Vector2 hit)
+    {
+        hit = Vector2.Zero;
+        Vector2 d1 = p2 - p1;
+        Vector2 d2 = p4 - p3;
+        float denom = d1.X * d2.Y - d1.Y * d2.X;
+        if (Mathf.Abs(denom) < 0.0001f) return false;
+        Vector2 diff = p3 - p1;
+        float t = (diff.X * d2.Y - diff.Y * d2.X) / denom;
+        float u = (diff.X * d1.Y - diff.Y * d1.X) / denom;
+        if (t >= 0.0f && t <= 1.0f && u >= 0.0f && u <= 1.0f)
+        {
+            hit = p1 + d1 * t;
+            return true;
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Snaps road T-junction endpoints cleanly onto the intersecting road's centerline (closing
+    /// gaps) and records all T-junction and 4-way crossing zones so curbs smoothly drop flush
+    /// across intersections instead of building concrete walls across roadways.
+    /// </summary>
+    private static void SnapAndDetectRoadJunctions(List<PreparedRoad> roads, out List<RoadJunction> junctions)
+    {
+        junctions = new List<RoadJunction>();
+        if (roads == null || roads.Count < 2) return;
+
+        var rawJunctions = new List<RoadJunction>();
+
+        // 1. Snap dangling road endpoints onto nearby interior segments of other roads (T-junctions)
+        for (int a = 0; a < roads.Count; a++)
+        {
+            var rA = roads[a];
+            if (rA.Points == null || rA.Points.Count < 2) continue;
+
+            for (int endIdx = 0; endIdx < 2; endIdx++)
+            {
+                bool atEnd = endIdx == 1;
+                Vector2 pt = atEnd ? rA.Points[^1] : rA.Points[0];
+                Vector2 dir = atEnd ? (rA.Points[^1] - rA.Points[^2]) : (rA.Points[0] - rA.Points[1]);
+                if (dir.LengthSquared() < 0.0001f) continue;
+                Vector2 dirNorm = dir.Normalized();
+
+                float bestDist = float.MaxValue;
+                Vector2 bestProj = Vector2.Zero;
+                float bestRadius = 0f;
+                bool found = false;
+
+                for (int b = 0; b < roads.Count; b++)
+                {
+                    if (b == a) continue;
+                    var rB = roads[b];
+                    if (rB.Points == null || rB.Points.Count < 2) continue;
+
+                    float maxSnap = rA.HalfWidth + rB.HalfWidth + 4.5f;
+                    if (pt.X < rB.MinX - maxSnap || pt.X > rB.MaxX + maxSnap || pt.Y < rB.MinY - maxSnap || pt.Y > rB.MaxY + maxSnap)
+                    {
+                        continue;
+                    }
+
+                    for (int j = 0; j < rB.Points.Count - 1; j++)
+                    {
+                        Vector2 s0 = rB.Points[j];
+                        Vector2 s1 = rB.Points[j + 1];
+                        Vector2 seg = s1 - s0;
+                        float segLenSq = seg.LengthSquared();
+                        if (segLenSq < 0.0001f) continue;
+                        float t = Mathf.Clamp((pt - s0).Dot(seg) / segLenSq, 0f, 1f);
+                        Vector2 proj = s0 + seg * t;
+                        float dist = pt.DistanceTo(proj);
+                        if (dist > maxSnap || dist >= bestDist) continue;
+
+                        if (dist > 0.25f)
+                        {
+                            Vector2 toProj = (proj - pt) / dist;
+                            float minAlign = dist <= (rA.HalfWidth + rB.HalfWidth + 1.0f) ? -0.25f : 0.15f;
+                            if (dirNorm.Dot(toProj) <= minAlign) continue;
+                        }
+
+                        bestDist = dist;
+                        bestProj = proj;
+                        bestRadius = Mathf.Max(rA.HalfWidth, rB.HalfWidth) + 2.8f;
+                        found = true;
+                    }
+                }
+
+                if (found)
+                {
+                    if (bestDist > 0.15f)
+                    {
+                        if (atEnd) rA.Points.Add(bestProj);
+                        else rA.Points.Insert(0, bestProj);
+                        rA.MinX = Mathf.Min(rA.MinX, bestProj.X);
+                        rA.MaxX = Mathf.Max(rA.MaxX, bestProj.X);
+                        rA.MinY = Mathf.Min(rA.MinY, bestProj.Y);
+                        rA.MaxY = Mathf.Max(rA.MaxY, bestProj.Y);
+                    }
+                    rawJunctions.Add(new RoadJunction(bestProj, bestRadius));
+                }
+            }
+        }
+
+        // 2. Detect direct road-to-road segment crossings (4-way intersections)
+        for (int a = 0; a < roads.Count; a++)
+        {
+            var rA = roads[a];
+            if (rA.Points == null || rA.Points.Count < 2) continue;
+            for (int b = a + 1; b < roads.Count; b++)
+            {
+                var rB = roads[b];
+                if (rB.Points == null || rB.Points.Count < 2) continue;
+                float pad = rA.HalfWidth + rB.HalfWidth + 2.0f;
+                if (rA.MaxX + pad < rB.MinX || rB.MaxX + pad < rA.MinX || rA.MaxY + pad < rB.MinY || rB.MaxY + pad < rA.MinY)
+                {
+                    continue;
+                }
+                for (int i = 0; i < rA.Points.Count - 1; i++)
+                {
+                    for (int j = 0; j < rB.Points.Count - 1; j++)
+                    {
+                        if (TrySegmentIntersection2D(rA.Points[i], rA.Points[i + 1], rB.Points[j], rB.Points[j + 1], out var hit))
+                        {
+                            rawJunctions.Add(new RoadJunction(hit, Mathf.Max(rA.HalfWidth, rB.HalfWidth) + 2.8f));
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Deduplicate / cluster overlapping junction zones within 4.0m
+        foreach (var rj in rawJunctions)
+        {
+            bool mergedExisting = false;
+            for (int k = 0; k < junctions.Count; k++)
+            {
+                if (junctions[k].Center.DistanceTo(rj.Center) <= 4.0f)
+                {
+                    junctions[k] = new RoadJunction(
+                        (junctions[k].Center + rj.Center) * 0.5f,
+                        Mathf.Max(junctions[k].Radius, rj.Radius));
+                    mergedExisting = true;
+                    break;
+                }
+            }
+            if (!mergedExisting)
+            {
+                junctions.Add(rj);
+            }
+        }
+    }
+
     private static void ComputeMinimumAreaObb(
         Vector2[] poly,
         out Vector2 obbCenter,
@@ -13047,7 +13877,7 @@ public partial class OsmMapLoader : Node
         return GetConcreteRoadMaterial();
     }
 
-    private void CreateConcreteRoad(Node3D rootNode, PreparedRoad road, int index, List<ExclusionPolygon> exclusions)
+    private void CreateConcreteRoad(Node3D rootNode, PreparedRoad road, int index, List<ExclusionPolygon> exclusions, List<RoadJunction>? junctions = null)
     {
         var points = road.Points;
         if (points == null || points.Count < 2) return;
@@ -13061,6 +13891,10 @@ public partial class OsmMapLoader : Node
             }
         }
         if (cleanPts.Count < 2) return;
+
+        // Smooth sharp 45-90 degree OSM corners into sweeping roadway curves while keeping junctions anchored
+        float roadCornerRadius = Mathf.Clamp(road.HalfWidth * 1.6f, 4.0f, 7.5f);
+        cleanPts = SmoothPolylineCurves(cleanPts, roadCornerRadius, 2);
 
         var smoothPts = new List<Vector2> { cleanPts[0] };
         const float maxRoadPointSpacing = 0.75f;
@@ -13110,6 +13944,25 @@ public partial class OsmMapLoader : Node
         var leftCurbFaceNormals = new Vector3[n];
         var rightCurbFaceNormals = new Vector3[n];
         var arcLengths = new float[n];
+        var junctionBlends = new float[n];
+
+        // Helper: 0 = normal roadway with raised concrete curb, 1 = flush asphalt inside intersection
+        float SampleJunctionBlend(Vector2 pt2)
+        {
+            if (junctions == null || junctions.Count == 0) return 0f;
+            float maxBlend = 0f;
+            for (int j = 0; j < junctions.Count; j++)
+            {
+                float d = pt2.DistanceTo(junctions[j].Center);
+                float rOuter = junctions[j].Radius + 2.2f;
+                if (d >= rOuter) continue;
+                float rInner = Mathf.Max(junctions[j].Radius - 0.35f, 0.5f);
+                float t = Mathf.Clamp((rOuter - d) / Mathf.Max(rOuter - rInner, 0.01f), 0f, 1f);
+                float s = t * t * (3f - 2f * t);
+                if (s > maxBlend) maxBlend = s;
+            }
+            return maxBlend;
+        }
 
         float distAccum = 0f;
         for (int i = 0; i < n; i++)
@@ -13117,30 +13970,32 @@ public partial class OsmMapLoader : Node
             if (i > 0) distAccum += smoothPts[i - 1].DistanceTo(smoothPts[i]);
             arcLengths[i] = distAccum;
 
-            Vector2 tangent;
-            if (i == 0) tangent = (smoothPts[1] - smoothPts[0]).Normalized();
-            else if (i == n - 1) tangent = (smoothPts[n - 1] - smoothPts[n - 2]).Normalized();
-            else
-            {
-                var t1 = (smoothPts[i] - smoothPts[i - 1]).Normalized();
-                var t2 = (smoothPts[i + 1] - smoothPts[i]).Normalized();
-                tangent = (t1 + t2).Normalized();
-                if (tangent.LengthSquared() < 0.001f) tangent = t1;
-            }
-            var normal2D = new Vector2(-tangent.Y, tangent.X); // pointing to the right
+            Vector2 prevDir = i > 0 ? (smoothPts[i] - smoothPts[i - 1]).Normalized() : (smoothPts[1] - smoothPts[0]).Normalized();
+            Vector2 nextDir = i < n - 1 ? (smoothPts[i + 1] - smoothPts[i]).Normalized() : prevDir;
+            Vector2 prevNorm = new Vector2(-prevDir.Y, prevDir.X);
+            Vector2 nextNorm = new Vector2(-nextDir.Y, nextDir.X);
+            Vector2 miterSum = prevNorm + nextNorm;
+            Vector2 normal2D = miterSum.LengthSquared() > 0.001f ? miterSum.Normalized() : nextNorm;
+            float miterScale = Mathf.Min(1.0f / Mathf.Max(Mathf.Abs(normal2D.Dot(nextNorm)), 0.45f), 1.45f);
+            Vector2 offsetNorm = normal2D * miterScale;
             var normal3D = new Vector3(normal2D.X, 0f, normal2D.Y);
 
             Vector2 c2 = smoothPts[i];
-            Vector2 lGutter2 = c2 - normal2D * halfW;
-            Vector2 rGutter2 = c2 + normal2D * halfW;
-            Vector2 lTop2 = c2 - normal2D * (halfW + 0.03f);
-            Vector2 rTop2 = c2 + normal2D * (halfW + 0.03f);
-            Vector2 lBack2 = c2 - normal2D * (halfW + curbWidth);
-            Vector2 rBack2 = c2 + normal2D * (halfW + curbWidth);
-            Vector2 lEdge2 = c2 - normal2D * (halfW - 0.35f);
-            Vector2 rEdge2 = c2 + normal2D * (halfW - 0.35f);
-            Vector2 lSkirt2 = c2 - normal2D * (halfW + curbWidth + skirtWidth);
-            Vector2 rSkirt2 = c2 + normal2D * (halfW + curbWidth + skirtWidth);
+            float jBlend = SampleJunctionBlend(c2);
+            junctionBlends[i] = jBlend;
+            float effCurbLift = Mathf.Lerp(curbLift, edgeLift, jBlend);
+            float effSkirtDrop = Mathf.Lerp(skirtDrop, 0.005f, jBlend);
+
+            Vector2 lGutter2 = c2 - offsetNorm * halfW;
+            Vector2 rGutter2 = c2 + offsetNorm * halfW;
+            Vector2 lTop2 = c2 - offsetNorm * (halfW + 0.03f);
+            Vector2 rTop2 = c2 + offsetNorm * (halfW + 0.03f);
+            Vector2 lBack2 = c2 - offsetNorm * (halfW + curbWidth);
+            Vector2 rBack2 = c2 + offsetNorm * (halfW + curbWidth);
+            Vector2 lEdge2 = c2 - offsetNorm * (halfW - 0.35f);
+            Vector2 rEdge2 = c2 + offsetNorm * (halfW - 0.35f);
+            Vector2 lSkirt2 = c2 - offsetNorm * (halfW + curbWidth + skirtWidth);
+            Vector2 rSkirt2 = c2 + offsetNorm * (halfW + curbWidth + skirtWidth);
 
             float hc = GetHeightWithFeatures(c2.X, c2.Y, exclusions);
             float hl = GetHeightWithFeatures(lGutter2.X, lGutter2.Y, exclusions);
@@ -13152,16 +14007,16 @@ public partial class OsmMapLoader : Node
             rightEdge[i] = new Vector3(rEdge2.X, baseH + edgeLift, rEdge2.Y);
             leftCurbGutter[i] = new Vector3(lGutter2.X, baseH + gutterLift, lGutter2.Y);
             rightCurbGutter[i] = new Vector3(rGutter2.X, baseH + gutterLift, rGutter2.Y);
-            leftCurbTop[i] = new Vector3(lTop2.X, baseH + curbLift, lTop2.Y);
-            rightCurbTop[i] = new Vector3(rTop2.X, baseH + curbLift, rTop2.Y);
-            leftCurbBack[i] = new Vector3(lBack2.X, baseH + curbLift, lBack2.Y);
-            rightCurbBack[i] = new Vector3(rBack2.X, baseH + curbLift, rBack2.Y);
-            leftSkirt[i] = new Vector3(lSkirt2.X, GetHeightWithFeatures(lSkirt2.X, lSkirt2.Y, exclusions) + skirtDrop, lSkirt2.Y);
-            rightSkirt[i] = new Vector3(rSkirt2.X, GetHeightWithFeatures(rSkirt2.X, rSkirt2.Y, exclusions) + skirtDrop, rSkirt2.Y);
+            leftCurbTop[i] = new Vector3(lTop2.X, baseH + effCurbLift, lTop2.Y);
+            rightCurbTop[i] = new Vector3(rTop2.X, baseH + effCurbLift, rTop2.Y);
+            leftCurbBack[i] = new Vector3(lBack2.X, baseH + effCurbLift, lBack2.Y);
+            rightCurbBack[i] = new Vector3(rBack2.X, baseH + effCurbLift, rBack2.Y);
+            leftSkirt[i] = new Vector3(lSkirt2.X, Mathf.Lerp(GetHeightWithFeatures(lSkirt2.X, lSkirt2.Y, exclusions) + effSkirtDrop, baseH + gutterLift, jBlend), lSkirt2.Y);
+            rightSkirt[i] = new Vector3(rSkirt2.X, Mathf.Lerp(GetHeightWithFeatures(rSkirt2.X, rSkirt2.Y, exclusions) + effSkirtDrop, baseH + gutterLift, jBlend), rSkirt2.Y);
 
-            // Inward-facing curb face normals catch sunlight and shadows realistically
-            leftCurbFaceNormals[i] = (normal3D + Vector3.Up * 0.15f).Normalized();
-            rightCurbFaceNormals[i] = (-normal3D + Vector3.Up * 0.15f).Normalized();
+            // Inward-facing curb face normals smoothly flatten to upward asphalt normal inside intersections
+            leftCurbFaceNormals[i] = (normal3D + Vector3.Up * 0.15f).Normalized().Lerp(Vector3.Up, jBlend).Normalized();
+            rightCurbFaceNormals[i] = (-normal3D + Vector3.Up * 0.15f).Normalized().Lerp(Vector3.Up, jBlend).Normalized();
         }
 
         Action<Vector3, Color, Vector2, Vector3, Vector3, Color, Vector2, Vector3, Vector3, Color, Vector2, Vector3> addRoadTri =
@@ -13210,18 +14065,28 @@ public partial class OsmMapLoader : Node
         {
             float v0 = arcLengths[i];
             float v1 = arcLengths[i + 1];
+            float jb = Mathf.Max(junctionBlends[i], junctionBlends[i + 1]);
+            bool inJunction = jb > 0.55f;
+            Color curbCol = curbConcrete.Lerp(asphaltDark, jb);
+            float effUTopL = inJunction ? uGutterL : uTopL;
+            float effUBackL = inJunction ? uGutterL : uBackL;
+            float effUTopR = inJunction ? uGutterR : uTopR;
+            float effUBackR = inJunction ? uGutterR : uBackR;
 
-            // 1. Left skirt transition
-            addStripQuad(leftSkirt[i], leftCurbBack[i], leftSkirt[i + 1], leftCurbBack[i + 1],
-                skirtGrass, curbConcrete, uSkirtL, uBackL, Vector3.Up, Vector3.Up, v0, v1);
+            // 1. Left skirt transition (omitted inside intersections so intersecting asphalt stays seamless)
+            if (!inJunction)
+            {
+                addStripQuad(leftSkirt[i], leftCurbBack[i], leftSkirt[i + 1], leftCurbBack[i + 1],
+                    skirtGrass, curbCol, uSkirtL, effUBackL, Vector3.Up, Vector3.Up, v0, v1);
+            }
 
-            // 2. Left curb flat top
+            // 2. Left curb flat top (flattens to flush asphalt inside intersections)
             addStripQuad(leftCurbBack[i], leftCurbTop[i], leftCurbBack[i + 1], leftCurbTop[i + 1],
-                curbConcrete, curbConcrete, uBackL, uTopL, Vector3.Up, Vector3.Up, v0, v1);
+                curbCol, curbCol, effUBackL, effUTopL, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 3. Left curb vertical face (14cm step down into gutter)
+            // 3. Left curb vertical face (14cm step down into gutter, flush at intersections)
             addStripQuad(leftCurbTop[i], leftCurbGutter[i], leftCurbTop[i + 1], leftCurbGutter[i + 1],
-                curbConcrete, curbConcrete, uTopL, uGutterL, leftCurbFaceNormals[i], leftCurbFaceNormals[i], v0, v1);
+                curbCol, curbCol, effUTopL, uGutterL, leftCurbFaceNormals[i], leftCurbFaceNormals[i + 1], v0, v1);
 
             // 4. Left asphalt gutter to white lane edge line
             addStripQuad(leftCurbGutter[i], leftEdge[i], leftCurbGutter[i + 1], leftEdge[i + 1],
@@ -13239,23 +14104,59 @@ public partial class OsmMapLoader : Node
             addStripQuad(rightEdge[i], rightCurbGutter[i], rightEdge[i + 1], rightCurbGutter[i + 1],
                 asphaltLane, asphaltDark, uEdgeR, uGutterR, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 8. Right curb vertical face (14cm rise from gutter to curb top)
+            // 8. Right curb vertical face (14cm rise from gutter to curb top, flush at intersections)
             addStripQuad(rightCurbGutter[i], rightCurbTop[i], rightCurbGutter[i + 1], rightCurbTop[i + 1],
-                curbConcrete, curbConcrete, uGutterR, uTopR, rightCurbFaceNormals[i], rightCurbFaceNormals[i], v0, v1);
+                curbCol, curbCol, uGutterR, effUTopR, rightCurbFaceNormals[i], rightCurbFaceNormals[i + 1], v0, v1);
 
             // 9. Right curb flat top
             addStripQuad(rightCurbTop[i], rightCurbBack[i], rightCurbTop[i + 1], rightCurbBack[i + 1],
-                curbConcrete, curbConcrete, uTopR, uBackR, Vector3.Up, Vector3.Up, v0, v1);
+                curbCol, curbCol, effUTopR, effUBackR, Vector3.Up, Vector3.Up, v0, v1);
 
             // 10. Right skirt transition
-            addStripQuad(rightCurbBack[i], rightSkirt[i], rightCurbBack[i + 1], rightSkirt[i + 1],
-                curbConcrete, skirtGrass, uBackR, uSkirtR, Vector3.Up, Vector3.Up, v0, v1);
+            if (!inJunction)
+            {
+                addStripQuad(rightCurbBack[i], rightSkirt[i], rightCurbBack[i + 1], rightSkirt[i + 1],
+                    curbCol, skirtGrass, effUBackR, uSkirtR, Vector3.Up, Vector3.Up, v0, v1);
+            }
 
             // Collision geometry covers the entire road surface and curb decks
             addCollisionQuad(leftCurbBack[i], leftCurbTop[i], leftCurbBack[i + 1], leftCurbTop[i + 1]);
             addCollisionQuad(leftCurbTop[i], centerVerts[i], leftCurbTop[i + 1], centerVerts[i + 1]);
             addCollisionQuad(centerVerts[i], rightCurbTop[i], centerVerts[i + 1], rightCurbTop[i + 1]);
             addCollisionQuad(rightCurbTop[i], rightCurbBack[i], rightCurbTop[i + 1], rightCurbBack[i + 1]);
+        }
+
+        // Add smooth rounded asphalt end-caps at road termini/junctions so T-junctions & dead-ends never chop flat
+        void AddRoadRoundedApron(int endRow, Vector2 outDir, float vCoord)
+        {
+            const int capSegs = 6;
+            Vector2 c2 = smoothPts[endRow];
+            Vector2 rDir = new Vector2(-outDir.Y, outDir.X);
+            Vector3 cVert = centerVerts[endRow];
+            float rimY = (leftCurbGutter[endRow].Y + rightCurbGutter[endRow].Y) * 0.5f;
+            float capR = halfW + 0.02f;
+
+            for (int s = 0; s < capSegs; s++)
+            {
+                float a0 = -Mathf.Pi * 0.5f + Mathf.Pi * (s / (float)capSegs);
+                float a1 = -Mathf.Pi * 0.5f + Mathf.Pi * ((s + 1) / (float)capSegs);
+                Vector2 p0 = c2 + (outDir * Mathf.Cos(a0) + rDir * Mathf.Sin(a0)) * capR;
+                Vector2 p1 = c2 + (outDir * Mathf.Cos(a1) + rDir * Mathf.Sin(a1)) * capR;
+                Vector3 v0p = new Vector3(p0.X, rimY, p0.Y);
+                Vector3 v1p = new Vector3(p1.X, rimY, p1.Y);
+                addRoadTri(cVert, asphaltDark, new Vector2(uCenter, vCoord), Vector3.Up,
+                    v0p, asphaltDark, new Vector2(uEdgeR * 0.9f, vCoord), Vector3.Up,
+                    v1p, asphaltDark, new Vector2(uEdgeR * 0.9f, vCoord), Vector3.Up);
+                collisionTriangles.Add(cVert); collisionTriangles.Add(v0p); collisionTriangles.Add(v1p);
+            }
+        }
+
+        if (n >= 2)
+        {
+            Vector2 startOut = (smoothPts[0] - smoothPts[1]).Normalized();
+            if (startOut.LengthSquared() > 0.001f) AddRoadRoundedApron(0, startOut, arcLengths[0]);
+            Vector2 endOut = (smoothPts[^1] - smoothPts[^2]).Normalized();
+            if (endOut.LengthSquared() > 0.001f) AddRoadRoundedApron(n - 1, endOut, arcLengths[^1]);
         }
 
         var mesh = st.Commit();
@@ -14124,6 +15025,71 @@ public partial class OsmMapLoader : Node
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// GDScript-callable helper to test cart path merging, T-junction snapping, curve smoothing,
+    /// and rounded end-caps across all graphics qualities.
+    /// </summary>
+    public Godot.Collections.Dictionary BuildCartPathNetworkForTest(Node3D rootNode, Godot.Collections.Array rawPolylines)
+    {
+        var paths = new List<List<Vector2>>();
+        foreach (var item in rawPolylines)
+        {
+            var arr = item.AsVector2Array();
+            if (arr != null && arr.Length >= 2) paths.Add(new List<Vector2>(arr));
+        }
+        paths = MergeCartPaths(paths, 5.5f, 2.2f);
+        paths = SnapCartPathTJunctions(paths, new List<Vector2[]>(), 5.5f);
+        var emptyExcl = new List<ExclusionPolygon>();
+        var smoothedPolylines = new Godot.Collections.Array();
+        for (int i = 0; i < paths.Count; i++)
+        {
+            var smoothed = SmoothPolylineCurves(paths[i], 3.0f, 2);
+            smoothedPolylines.Add(smoothed.ToArray());
+            CreateCartPath(rootNode, paths[i], i, emptyExcl);
+        }
+        return new Godot.Collections.Dictionary
+        {
+            ["path_count"] = paths.Count,
+            ["smoothed_polylines"] = smoothedPolylines
+        };
+    }
+
+    /// <summary>
+    /// GDScript-callable helper to test road merging, T-junction/4-way intersection detection,
+    /// curve smoothing, and flush intersection curb suppression across all graphics qualities.
+    /// </summary>
+    public Godot.Collections.Dictionary BuildRoadNetworkForTest(Node3D rootNode, Godot.Collections.Array rawRoadPolylines, float halfWidth = 3.5f)
+    {
+        var roads = new List<PreparedRoad>();
+        foreach (var item in rawRoadPolylines)
+        {
+            var arr = item.AsVector2Array();
+            if (arr != null && arr.Length >= 2)
+            {
+                AddPreparedRoadIfValid(roads, new List<Vector2>(arr), halfWidth, "residential");
+            }
+        }
+        roads = MergePreparedRoads(roads, 5.0f, 2.2f);
+        SnapAndDetectRoadJunctions(roads, out var junctions);
+        var emptyExcl = new List<ExclusionPolygon>();
+        var smoothedPolylines = new Godot.Collections.Array();
+        for (int i = 0; i < roads.Count; i++)
+        {
+            var smoothed = SmoothPolylineCurves(roads[i].Points, Mathf.Clamp(halfWidth * 1.6f, 4.0f, 7.5f), 2);
+            smoothedPolylines.Add(smoothed.ToArray());
+            CreateConcreteRoad(rootNode, roads[i], i, emptyExcl, junctions);
+        }
+        var jCenters = new Godot.Collections.Array();
+        foreach (var j in junctions) jCenters.Add(j.Center);
+        return new Godot.Collections.Dictionary
+        {
+            ["road_count"] = roads.Count,
+            ["junction_count"] = junctions.Count,
+            ["junction_centers"] = jCenters,
+            ["smoothed_polylines"] = smoothedPolylines
+        };
     }
 
     private StandardMaterial3D? _rockMaterial;

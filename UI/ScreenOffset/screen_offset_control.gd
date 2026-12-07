@@ -1,6 +1,8 @@
 class_name ScreenOffsetControl
 extends VBoxContainer
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+
 ## Reusable Screen Offset control widget.
 ## Contains a toggle button and expandable slider(s) (Left/Right) for lateral address offset.
 ## In Course Play mode (show_putter_slider = true, is_course_play = true),
@@ -81,10 +83,12 @@ func _build_ui() -> void:
 	# 1. Main Toggle Button
 	_toggle_btn = Button.new()
 	_toggle_btn.name = "ScreenOffsetToggleButton"
-	_toggle_btn.text = "↔ Screen Offset: OFF"
+	_toggle_btn.text = "Screen Offset: OFF"
 	_toggle_btn.tooltip_text = "Offset address camera for off-center golf bay hitting strips"
-	_toggle_btn.custom_minimum_size = Vector2(180, 56)
+	_toggle_btn.custom_minimum_size = Vector2(180, 52)
 	_toggle_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_nav_button_style(_toggle_btn, 8)
+	_UIIcons.apply_button_icon(_toggle_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	_toggle_btn.pressed.connect(_on_toggle_pressed)
 	_toggle_btn.gui_input.connect(_on_toggle_gui_input)
 	_toggle_btn.gui_input.connect(on_cancel_input)
@@ -139,9 +143,9 @@ func _build_sliders_ui() -> void:
 	if show_putter_slider:
 		_general_header = Label.new()
 		_general_header.name = "GeneralHeader"
-		_general_header.text = "General Offset:"
-		_general_header.add_theme_font_size_override("font_size", 13)
-		_general_header.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+		_general_header.text = "GENERAL OFFSET"
+		ThemeManager.apply_ui_font(_general_header, 11, "bold")
+		_general_header.add_theme_color_override("font_color", Color("#94A3B8"))
 		_slider_container.add_child(_general_header)
 
 	# Standard Slider row with L / Slider / R
@@ -154,8 +158,8 @@ func _build_sliders_ui() -> void:
 
 	var l_lbl = Label.new()
 	l_lbl.text = "L"
-	l_lbl.add_theme_font_size_override("font_size", 14)
-	l_lbl.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	ThemeManager.apply_mono_font(l_lbl, 12, "bold")
+	l_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 	slider_row.add_child(l_lbl)
 
 	_slider = HSlider.new()
@@ -167,6 +171,7 @@ func _build_sliders_ui() -> void:
 	_slider.custom_minimum_size = Vector2(120, 44)
 	_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	ThemeManager.apply_slider_style(_slider, 36, 100)
 	_slider.value_changed.connect(_on_slider_value_changed)
 	_slider.drag_ended.connect(_on_slider_drag_ended)
 	_slider.add_theme_stylebox_override("focus", slider_focus)
@@ -175,8 +180,8 @@ func _build_sliders_ui() -> void:
 
 	var r_lbl = Label.new()
 	r_lbl.text = "R"
-	r_lbl.add_theme_font_size_override("font_size", 14)
-	r_lbl.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	ThemeManager.apply_mono_font(r_lbl, 12, "bold")
+	r_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 	slider_row.add_child(r_lbl)
 
 	# Details row for standard slider
@@ -190,16 +195,18 @@ func _build_sliders_ui() -> void:
 	_value_label = Label.new()
 	_value_label.name = "GeneralValueLabel"
 	_value_label.text = "Center"
-	_value_label.add_theme_font_size_override("font_size", 13)
-	_value_label.add_theme_color_override("font_color", Color(0.9, 0.9, 0.9))
+	ThemeManager.apply_mono_font(_value_label, 12, "medium")
+	_value_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	info_row.add_child(_value_label)
 
 	_center_btn = Button.new()
 	_center_btn.name = "CenterButton"
-	_center_btn.text = "⟲ Center"
-	_center_btn.custom_minimum_size = Vector2(76, 32)
+	_center_btn.text = "Center"
+	_center_btn.custom_minimum_size = Vector2(88, 36)
+	ThemeManager.apply_nav_button_style(_center_btn, 8)
 	_center_btn.add_theme_font_size_override("font_size", 12)
+	_UIIcons.apply_button_icon(_center_btn, "refresh", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 	_center_btn.pressed.connect(_on_center_pressed)
 	_center_btn.gui_input.connect(on_cancel_input)
 	info_row.add_child(_center_btn)
@@ -208,9 +215,9 @@ func _build_sliders_ui() -> void:
 	if show_putter_slider:
 		_putter_header = Label.new()
 		_putter_header.name = "PutterHeader"
-		_putter_header.text = "Putter Offset:"
-		_putter_header.add_theme_font_size_override("font_size", 13)
-		_putter_header.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+		_putter_header.text = "PUTTER OFFSET"
+		ThemeManager.apply_ui_font(_putter_header, 11, "bold")
+		_putter_header.add_theme_color_override("font_color", Color("#94A3B8"))
 		_slider_container.add_child(_putter_header)
 
 		var putter_row = HBoxContainer.new()
@@ -222,8 +229,8 @@ func _build_sliders_ui() -> void:
 
 		var p_l_lbl = Label.new()
 		p_l_lbl.text = "L"
-		p_l_lbl.add_theme_font_size_override("font_size", 14)
-		p_l_lbl.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+		ThemeManager.apply_mono_font(p_l_lbl, 12, "bold")
+		p_l_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 		putter_row.add_child(p_l_lbl)
 
 		_putter_slider = HSlider.new()
@@ -235,6 +242,7 @@ func _build_sliders_ui() -> void:
 		_putter_slider.custom_minimum_size = Vector2(120, 44)
 		_putter_slider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_putter_slider.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		ThemeManager.apply_slider_style(_putter_slider, 36, 100)
 		_putter_slider.value_changed.connect(_on_putter_slider_value_changed)
 		_putter_slider.drag_ended.connect(_on_slider_drag_ended)
 		_putter_slider.add_theme_stylebox_override("focus", slider_focus)
@@ -243,8 +251,8 @@ func _build_sliders_ui() -> void:
 
 		var p_r_lbl = Label.new()
 		p_r_lbl.text = "R"
-		p_r_lbl.add_theme_font_size_override("font_size", 14)
-		p_r_lbl.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+		ThemeManager.apply_mono_font(p_r_lbl, 12, "bold")
+		p_r_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 		putter_row.add_child(p_r_lbl)
 
 		var p_info_row = HBoxContainer.new()
@@ -257,16 +265,18 @@ func _build_sliders_ui() -> void:
 		_putter_value_label = Label.new()
 		_putter_value_label.name = "PutterValueLabel"
 		_putter_value_label.text = "Center"
-		_putter_value_label.add_theme_font_size_override("font_size", 13)
-		_putter_value_label.add_theme_color_override("font_color", Color(0.9, 0.9, 0.9))
+		ThemeManager.apply_mono_font(_putter_value_label, 12, "medium")
+		_putter_value_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 		_putter_value_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		p_info_row.add_child(_putter_value_label)
 
 		_putter_center_btn = Button.new()
 		_putter_center_btn.name = "PutterCenterButton"
-		_putter_center_btn.text = "⟲ Center"
-		_putter_center_btn.custom_minimum_size = Vector2(76, 32)
+		_putter_center_btn.text = "Center"
+		_putter_center_btn.custom_minimum_size = Vector2(88, 36)
+		ThemeManager.apply_nav_button_style(_putter_center_btn, 8)
 		_putter_center_btn.add_theme_font_size_override("font_size", 12)
+		_UIIcons.apply_button_icon(_putter_center_btn, "refresh", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 		_putter_center_btn.pressed.connect(_on_putter_center_pressed)
 		_putter_center_btn.gui_input.connect(on_cancel_input)
 		p_info_row.add_child(_putter_center_btn)
@@ -420,9 +430,10 @@ func _sync_from_manager() -> void:
 	var putter_mode: bool = (som != null and som.is_putter_active())
 
 	if _toggle_btn != null:
-		_toggle_btn.text = "↔ Screen Offset: ON" if is_on else "↔ Screen Offset: OFF"
+		_toggle_btn.text = "Screen Offset: ON" if is_on else "Screen Offset: OFF"
 		if style_button.is_valid():
 			style_button.call(_toggle_btn, is_on)
+		_UIIcons.apply_button_icon(_toggle_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_EMERALD if is_on else ThemeManager.COLOR_TEXT_SECONDARY)
 
 	if _slider_container != null:
 		_slider_container.visible = is_on
@@ -553,11 +564,14 @@ func get_focusables() -> Array[Control]:
 static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply_style_fn: Callable) -> Button:
 	var launcher_btn = Button.new()
 	launcher_btn.name = "ScreenOffsetLauncherButton"
-	launcher_btn.text = "↔ Offset"
-	launcher_btn.custom_minimum_size = Vector2(100, 52)
+	launcher_btn.text = "Offset"
+	launcher_btn.custom_minimum_size = Vector2(108, 52)
 	launcher_btn.add_theme_font_size_override("font_size", 15)
 	if apply_style_fn.is_valid():
 		apply_style_fn.call(launcher_btn, Color(0.20, 0.25, 0.35), Color(0.28, 0.35, 0.48))
+	else:
+		ThemeManager.apply_nav_button_style(launcher_btn, 8)
+	_UIIcons.apply_button_icon(launcher_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
 	ctrl_hbox.add_child(launcher_btn)
 
 	# Find canvas or root control to attach floating popup panel
@@ -570,31 +584,18 @@ static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply
 	var popup_panel = PanelContainer.new()
 	popup_panel.name = "ScreenOffsetPopupPanel"
 	popup_panel.visible = false
-	popup_panel.custom_minimum_size = Vector2(250, 160)
-	
-	# Style the popup container
-	var sbox = StyleBoxFlat.new()
-	sbox.bg_color = Color(0.12, 0.15, 0.20, 0.96)
-	sbox.border_width_left = 1
-	sbox.border_width_top = 1
-	sbox.border_width_right = 1
-	sbox.border_width_bottom = 1
-	sbox.border_color = Color(0.4, 0.6, 0.9, 0.4)
-	sbox.corner_radius_top_left = 8
-	sbox.corner_radius_top_right = 8
-	sbox.corner_radius_bottom_right = 8
-	sbox.corner_radius_bottom_left = 8
-	popup_panel.add_theme_stylebox_override("panel", sbox)
+	popup_panel.custom_minimum_size = Vector2(260, 160)
+	ThemeManager.apply_broadcast_card_style(popup_panel, ThemeManager.COLOR_ACCENT_CYAN, true, 12, 0)
 
 	var margin = MarginContainer.new()
-	margin.add_theme_constant_override("margin_left", 12)
-	margin.add_theme_constant_override("margin_right", 12)
-	margin.add_theme_constant_override("margin_top", 10)
-	margin.add_theme_constant_override("margin_bottom", 10)
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
 	popup_panel.add_child(margin)
 
 	var content_vbox = VBoxContainer.new()
-	content_vbox.add_theme_constant_override("separation", 6)
+	content_vbox.add_theme_constant_override("separation", 8)
 	margin.add_child(content_vbox)
 
 	# Header with title and close button
@@ -603,20 +604,22 @@ static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply
 	content_vbox.add_child(header_hbox)
 
 	var title_lbl = Label.new()
-	title_lbl.text = "Screen Offset"
-	title_lbl.add_theme_font_size_override("font_size", 13)
-	title_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.95))
+	title_lbl.text = "SCREEN OFFSET"
+	ThemeManager.apply_ui_font(title_lbl, 12, "bold")
+	title_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	header_hbox.add_child(title_lbl)
 
 	var close_btn = Button.new()
 	close_btn.name = "ScreenOffsetCloseButton"
-	close_btn.text = "✕"
-	close_btn.custom_minimum_size = Vector2(30, 26)
-	close_btn.add_theme_font_size_override("font_size", 12)
+	close_btn.text = ""
+	close_btn.custom_minimum_size = Vector2(36, 36)
 	close_btn.tooltip_text = "Close (B / Esc)"
 	if apply_style_fn.is_valid():
 		apply_style_fn.call(close_btn, Color(0.28, 0.16, 0.16), Color(0.42, 0.22, 0.22))
+	else:
+		ThemeManager.apply_icon_button_style(close_btn, 999, 6)
+	_UIIcons.apply_button_icon(close_btn, "close", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 	header_hbox.add_child(close_btn)
 
 	var so_ctrl = new()
@@ -637,7 +640,7 @@ static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply
 	var close_popup = func():
 		if popup_panel.visible:
 			popup_panel.visible = false
-			launcher_btn.text = "↔ Offset"
+			launcher_btn.text = "Offset"
 			launcher_btn.focus_neighbor_top = NodePath()
 			launcher_btn.grab_focus()
 
@@ -679,7 +682,7 @@ static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply
 				clampf(btn_rect.position.x - 70, 10, host.get_viewport().get_visible_rect().size.x - 270),
 				btn_rect.position.y - popup_height - 10
 			)
-			launcher_btn.text = "↔ Offset: ▲"
+			launcher_btn.text = "Offset: OPEN"
 			wire_nav.call()
 			so_ctrl._update_external_focus_wiring()
 			launcher_btn.focus_neighbor_top = so_ctrl.get_bottom_focusable().get_path()
@@ -694,7 +697,7 @@ static func create_minigame_launcher(host: Node, ctrl_hbox: HBoxContainer, apply
 			elif so_ctrl._toggle_btn != null:
 				so_ctrl._toggle_btn.grab_focus()
 		else:
-			launcher_btn.text = "↔ Offset"
+			launcher_btn.text = "Offset"
 			launcher_btn.focus_neighbor_top = NodePath()
 	)
 

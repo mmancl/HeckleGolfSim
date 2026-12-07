@@ -96,6 +96,13 @@ var _cached_scene_ref: WeakRef = null
 var _cached_is_course_play: bool = false
 var _cached_practice_mode: bool = false
 var _cached_players_empty: bool = true
+var _career_putt_leverage_active: bool = false
+var _career_putt_leverage_reason: String = ""
+
+
+func set_career_putt_leverage(is_high_stakes: bool, reason: String = "") -> void:
+	_career_putt_leverage_active = is_high_stakes
+	_career_putt_leverage_reason = reason
 
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
@@ -719,7 +726,7 @@ func check_ball_proximity(
 	var ball_pos_2d = Vector2(ball_pos.x, ball_pos.z)
 	var hole_pos_2d = Vector2(target_pos.x, target_pos.z)
 	var dist_2d = ball_pos_2d.distance_to(hole_pos_2d)
-	var threshold = PUTT_THRESHOLD_METERS if is_putt else CHIP_THRESHOLD_METERS
+	var threshold = (PUTT_THRESHOLD_METERS * (1.35 if _career_putt_leverage_active else 1.0)) if is_putt else CHIP_THRESHOLD_METERS
 
 	# ========================================================
 	# STATE: IDLE / READY -> ACTIVE (Predictive Activation)
@@ -927,7 +934,7 @@ func start_tension(mode: String = "putt", initial_closeness: float = 0.40) -> vo
 		pulse_timer = 0.0
 		current_intensity = 1.0
 		if sfx_player != null and _heartbeat_stream != null:
-			sfx_player.volume_db = 4.0 # Loud, punchy, clearly audible baseline
+			sfx_player.volume_db = 6.0 if _career_putt_leverage_active else 4.0 # Loud, punchy, clearly audible baseline
 			sfx_player.pitch_scale = 1.0
 			sfx_player.play()
 		emit_signal("tension_started", mode)

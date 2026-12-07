@@ -1,0 +1,62 @@
+[
+  {
+    "id": "01_intro",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\01_intro.wav",
+    "duration": 13.2,
+    "text": "Welcome to Heckle Golf Simulator. Today, we're taking an inside look at our biggest update yet: Virtual Career Mode \u2014 Chasing Legends. Built from the ground up for real launch monitor play, with a full TV-broadcast presentation."
+  },
+  {
+    "id": "02_vault",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\02_vault.wav",
+    "duration": 31.66,
+    "text": "Everything starts in the Career Passport Vault. You can manage multiple careers side by side, customize your golfer passport, and launch a new Tour Card in three simple steps. There are zero artificial RPG stat boosts here \u2014 one hundred percent pure simulator physics driven by your real swings. Calibrate tour scoring and cut lines directly to your handicap, or automatically from your recorded shot stats. Want to compete with friends? Add local profiles on the same simulator, or share a six-character Join Code to play a shared career at your own pace."
+  },
+  {
+    "id": "03_tour_central",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\03_tour_central.wav",
+    "duration": 22.27,
+    "text": "Step into Tour Central \u2014 your sports-poster command center. You'll climb a three-tier Career Pyramid: starting on the Amateur Circuit, earning promotion to the Challenger Semi-Pro Tour, and fighting for a card on the Premier Pro Tour. Compete across four Majors, Tour Cup Playoffs, midway cuts, battlefield promotions, and Q-School qualifiers \u2014 all tracked live in your Season Pulse and Tour Wire."
+  },
+  {
+    "id": "04_schedule",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\04_schedule.wav",
+    "duration": 23.98,
+    "text": "Navigating the Career Hub feels effortless and snappy. In the Schedule Timeline, Career Mode builds your season using your installed real-world courses first, and fills remaining stops from pre-cached venues with one-click preparation. Every active tournament now features a Live Standings button, while completed events permanently save full Results leaderboards \u2014 complete with finishing position, score to par, and Tour points earned."
+  },
+  {
+    "id": "05_owgr",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\05_owgr.wav",
+    "duration": 19.73,
+    "text": "You're competing inside a living tour universe of one hundred and eighty persistent golfers, each with their own skill profiles, career arcs, and shifting seasons. Track your climb up the Official World Golf Rankings from outside the top one hundred all the way to World Number One, scout any contender's strengths, and compare your season progress head-to-head on the Shared Friends ledger."
+  },
+  {
+    "id": "06_rivals",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\06_rivals.wav",
+    "duration": 19.46,
+    "text": "Great careers are defined by rivalries. Face twenty-four handcrafted Tier Rivals across Amateur, Semi-Pro, and Pro tours in Best-of-Five Showdowns. Compare Driving, Approach, Short Game, and Putting head-to-head on the fight-night split screen, track rivalry heat, and spark emergent rivalries when you finish within a stroke of a contender."
+  },
+  {
+    "id": "07_caddie_lab",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\07_caddie_lab.wav",
+    "duration": 20.38,
+    "text": "Between events, head into the Caddie and Swing Lab. Measure your game against five Tour Benchmark pillars, review your career highs and streaks, and see how you hold up under closing-stretch pressure on holes fifteen through eighteen. Even better, your Caddie prescribes targeted practice drills that launch directly into the Training Arena \u2014 with one-click return right back to the Career Hub."
+  },
+  {
+    "id": "08_legacy",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\08_legacy.wav",
+    "duration": 15.84,
+    "text": "Every win leaves a permanent mark in the Legacy Trophy Room. Chase all-time GOAT milestones \u2014 eighty-two career wins, fifteen Major titles, and a one hundred forty-two cut streak \u2014 while illuminating all four Grand Slam trophy pedestals and engraving your hardware in the Trophy Case."
+  },
+  {
+    "id": "09_broadcast",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\09_broadcast.wav",
+    "duration": 22.54,
+    "text": "And when you tee it up, Career Mode transforms Course Play into a live television broadcast. Play paired head-to-head with an AI contender \u2014 switchable between Full Broadcast, Quick Trace, and Solo Pace \u2014 with a collapsible live leaderboard tower, broadcast stinger alerts, behind-the-tee flight views, Hole-Eighteen sudden-death playoffs, and crash-safe mid-round resume after every single shot."
+  },
+  {
+    "id": "10_outro",
+    "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\career_showcase_assets\\audio\\10_outro.wav",
+    "duration": 9.31,
+    "text": "Virtual Career Mode \u2014 Chasing Legends \u2014 is live in Heckle Golf Simulator. Connect your launch monitor, sign your Tour Card, and start chasing history today."
+  }
+]

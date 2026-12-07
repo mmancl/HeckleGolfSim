@@ -11,6 +11,7 @@ class_name CourseDetailEnhancer
 
 const ProceduralTreeGeneratorScript = preload("res://HighFidelity/Foliage/procedural_tree_generator.gd")
 const HighFidelityGrassScript = preload("res://HighFidelity/Foliage/high_fidelity_grass.gd")
+const UltraCourseEnhancerScript = preload("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
 
 
 static func enhance_course_scene(scene_root: Node, persist_for_save: bool = false, options: Dictionary = {}) -> Dictionary:
@@ -97,6 +98,12 @@ static func enhance_course_scene(scene_root: Node, persist_for_save: bool = fals
 		result["thick_rough_bushes"] = 0
 
 	ensure_deep_rough_map(scene_root)
+	var gen_ultra_fescue := bool(options.get("generate_ultra_fescue_wildflowers", scene_root.get_meta("generate_ultra_fescue_wildflowers", false)))
+	if gen_ultra_fescue:
+		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, persist_for_save)
+	var gen_ultra_mtn := bool(options.get("generate_ultra_mountain_scenery", scene_root.get_meta("generate_ultra_mountain_scenery", false)))
+	if gen_ultra_mtn:
+		UltraCourseEnhancerScript.ensure_ultra_mountain_backdrop(scene_root, persist_for_save)
 	_upgrade_water_materials(scene_root)
 	if persist_for_save:
 		scene_root.set_meta("course_details_baked", true)
@@ -2940,12 +2947,17 @@ static func ensure_deep_rough_map(scene_root: Node, terrain_node: MeshInstance3D
 			if tree != null and tree.root != null and tree.root.has_node("GlobalSettings"):
 				var gs = tree.root.get_node("GlobalSettings")
 				if gs != null and gs.has_method("get_graphics_quality"):
-					is_high_graphics = (gs.get_graphics_quality() == "High")
+					var cur_gq: String = str(gs.get_graphics_quality())
+					is_high_graphics = (cur_gq == "High" or cur_gq == "Ultra")
 
 		for m in mats:
 			m.set_shader_parameter("deep_rough_map", deep_tex)
 			m.set_shader_parameter("has_deep_rough_map", is_high_graphics)
 	return deep_tex
+
+
+static func ensure_ultra_rough_zones_map(scene_root: Node, terrain_node: MeshInstance3D = null) -> Texture2D:
+	return UltraCourseEnhancerScript.ensure_ultra_rough_zones_map(scene_root, terrain_node)
 
 
 static func _build_deep_rough_map(scene_root: Node, terrain: MeshInstance3D) -> ImageTexture:
@@ -3336,7 +3348,8 @@ static func _build_thick_rough_bushes(scene_root: Node, height_info: Dictionary,
 		if tree != null and tree.root != null and tree.root.has_node("GlobalSettings"):
 			var gs = tree.root.get_node("GlobalSettings")
 			if gs != null and gs.has_method("get_graphics_quality"):
-				is_high_bushes = (gs.get_graphics_quality() == "High")
+				var cur_bq: String = str(gs.get_graphics_quality())
+				is_high_bushes = (cur_bq == "High" or cur_bq == "Ultra")
 	container.visible = is_high_bushes
 	scene_root.add_child(container)
 	if persist_for_save:

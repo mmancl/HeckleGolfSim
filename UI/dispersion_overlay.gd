@@ -37,23 +37,32 @@ func _draw() -> void:
 	if w < 20 or h < 20:
 		return
 
-	# 1. Background Panel (Modern dark translucent card matching minimap theme)
-	var bg_rect := Rect2(Vector2.ZERO, size)
-	draw_rect(bg_rect, Color(0.08, 0.10, 0.14, 0.85), true)
-	draw_rect(bg_rect, Color(0.35, 0.55, 0.8, 0.6), false, 1.5)
+	# 1. Background Panel (Rounded Obsidian-Glass card matching revamped HUD)
+	var bg_sb := StyleBoxFlat.new()
+	bg_sb.bg_color = Color(0.04, 0.068, 0.11, 0.88)
+	bg_sb.border_color = Color(0.58, 0.64, 0.72, 0.28)
+	bg_sb.set_border_width_all(1)
+	bg_sb.set_corner_radius_all(12)
+	bg_sb.shadow_color = Color(0, 0, 0, 0.36)
+	bg_sb.shadow_size = 8
+	draw_style_box(bg_sb, Rect2(Vector2.ZERO, size))
 
-	var font = ThemeDB.fallback_font
+	var ui_font: Font = ThemeManager.get_ui_font("bold")
+	var body_font: Font = ThemeManager.get_ui_font("medium")
+	var mono_font: Font = ThemeManager.get_mono_font("bold")
+	var font: Font = mono_font if mono_font != null else ThemeDB.fallback_font
 
 	# 2. Header
 	var title_text = _club_name.to_upper() if not _club_name.is_empty() else "RANGE DISPERSION"
+	if ui_font:
+		draw_string(ui_font, Vector2(12, 20), title_text, HORIZONTAL_ALIGNMENT_LEFT, int(w - 84), 12, Color("#F8FAFC"))
 	if font:
-		draw_string(font, Vector2(10, 18), title_text, HORIZONTAL_ALIGNMENT_LEFT, int(w - 70), 12, Color(0.9, 0.95, 1.0, 0.95))
 		var count_text = "%d SHOTS" % _shots.size() if not _shots.is_empty() else "0 SHOTS"
-		draw_string(font, Vector2(w - 65, 18), count_text, HORIZONTAL_ALIGNMENT_RIGHT, 55, 10, Color(0.65, 0.8, 0.95, 0.85))
+		draw_string(font, Vector2(w - 76, 20), count_text, HORIZONTAL_ALIGNMENT_RIGHT, 64, 11, Color("#38BDF8"))
 
 	if _shots.is_empty():
-		if font:
-			draw_string(font, Vector2(10, h * 0.5), "Hit shots on the range to\nsee landing positions & dispersion.", HORIZONTAL_ALIGNMENT_CENTER, int(w - 20), 10, Color(0.6, 0.65, 0.7, 0.75))
+		if body_font:
+			draw_multiline_string(body_font, Vector2(14, h * 0.44), "Hit shots on the range to\nsee landing positions.", HORIZONTAL_ALIGNMENT_CENTER, w - 28.0, 12, -1, Color("#94A3B8"))
 		return
 
 	# 3. Determine Dynamic Range Distance Scale & Offline Spread

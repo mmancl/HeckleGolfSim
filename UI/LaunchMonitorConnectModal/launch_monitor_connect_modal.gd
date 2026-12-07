@@ -2,12 +2,21 @@ class_name LaunchMonitorConnectModal
 extends Control
 
 const FsxCsvMonitorClass = preload("res://addons/launch_monitors/fsx/fsx_csv_monitor.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+const _UIStatusPill = preload("res://UI/Components/ui_status_pill.gd")
+const _UITabPills = preload("res://UI/Components/ui_tab_pills.gd")
 
 signal closed
 signal skipped
 signal connected_and_continued
 
 @onready var modal_panel: PanelContainer = $CenterContainer/ModalPanel
+@onready var header_icon_slot: CenterContainer = %HeaderIconSlot
+@onready var title_label: Label = %TitleLabel
+@onready var subtitle_label: Label = %SubtitleLabel
+@onready var header_status_slot: CenterContainer = %HeaderStatusSlot
+@onready var tab_pills_slot: HBoxContainer = %TabPillsSlot
 @onready var close_header_button: Button = %CloseHeaderButton
 @onready var tab_container: TabContainer = %TabContainer
 @onready var bluetooth_tab: ScrollContainer = %BluetoothTab
@@ -81,6 +90,8 @@ signal connected_and_continued
 @onready var continue_button: Button = %ContinueButton
 
 var _launch_monitor: Node = null
+var _header_status_pill: _UIStatusPill = null
+var _tab_pills: _UITabPills = null
 
 const OTHER_DEVICE_GUIDES = {
 	"mlm2pro": {
@@ -91,7 +102,7 @@ const OTHER_DEVICE_GUIDES = {
 	"garmin_r10": {
 		"name": "Garmin Approach R10 (Garmin R10 OpenConnect)",
 		"bridge": "Garmin R10 OpenConnect / E6 to GSPro Bridge",
-		"text": "[b]Bridge Software:[/b] [color=#64b5f6]Garmin R10 OpenConnect / E6 Bridge[/color]\n[b]Protocol:[/b] GSPro Open Connect v1 over TCP\n[b]Destination Host / Port:[/b] [color=#81c784]127.0.0.1 : 49152[/color]\n\n[b]Step-by-Step Instructions:[/b]\n1. Turn on your [b]Garmin Approach R10[/b] and pair it with the Garmin Golf app or PC bridge.\n2. In your bridge settings, set the target IP address to [b]127.0.0.1[/b] (or PC local IP) and port to [b]49152[/b].\n3. Make sure your PC and mobile device are on the same Wi-Fi network.\n4. Load into any Range or Course in Heckle Golf Simulator.\n5. Take a swing — radar metrics will trigger real-time ball flight and announcer commentary.\n\n[color=#81c784]💡 [b]Direct Bluetooth Tip:[/b] You can also connect directly via Bluetooth without any third-party bridge app on the [b]Bluetooth[/b] tab![/color]"
+		"text": "[b]Bridge Software:[/b] [color=#64b5f6]Garmin R10 OpenConnect / E6 Bridge[/color]\n[b]Protocol:[/b] GSPro Open Connect v1 over TCP\n[b]Destination Host / Port:[/b] [color=#81c784]127.0.0.1 : 49152[/color]\n\n[b]Step-by-Step Instructions:[/b]\n1. Turn on your [b]Garmin Approach R10[/b] and pair it with the Garmin Golf app or PC bridge.\n2. In your bridge settings, set the target IP address to [b]127.0.0.1[/b] (or PC local IP) and port to [b]49152[/b].\n3. Make sure your PC and mobile device are on the same Wi-Fi network.\n4. Load into any Range or Course in Heckle Golf Simulator.\n5. Take a swing — radar metrics will trigger real-time ball flight and announcer commentary.\n\n[color=#81c784][b]Direct Bluetooth Tip:[/b] You can also connect directly via Bluetooth without any third-party bridge app on the [b]Bluetooth[/b] tab![/color]"
 	},
 	"flightscope": {
 		"name": "FlightScope Mevo+ / X3 (GSPro Bridge)",
@@ -126,81 +137,118 @@ func _ready() -> void:
 	if has_node("/root/UIFocusGuard"):
 		get_node("/root/UIFocusGuard").push_lock(self)
 
-	# Apply Design System
+	# Apply Design System v2
 	if modal_panel != null:
-		ThemeManager.apply_modal_style(modal_panel, 14)
-	if device_card != null:
-		ThemeManager.apply_card_panel_style(device_card, false, 10, 14, 14, 14, 14)
-	if status_card != null:
-		ThemeManager.apply_card_panel_style(status_card, false, 10, 14, 12, 14, 12)
-	if other_selector_card != null:
-		ThemeManager.apply_card_panel_style(other_selector_card, false, 10, 14, 14, 14, 14)
-	if network_config_card != null:
-		ThemeManager.apply_card_panel_style(network_config_card, false, 10, 14, 14, 14, 14)
-	if instructions_card != null:
-		ThemeManager.apply_card_panel_style(instructions_card, false, 10, 14, 14, 14, 14)
-	if encrypted_select_card != null:
-		ThemeManager.apply_card_panel_style(encrypted_select_card, false, 10, 14, 14, 14, 14)
-	if encrypted_form_card != null:
-		ThemeManager.apply_card_panel_style(encrypted_form_card, false, 10, 14, 14, 14, 14)
-	if bushnell_config_card != null:
-		ThemeManager.apply_card_panel_style(bushnell_config_card, false, 10, 14, 14, 14, 14)
-	if bushnell_status_card != null:
-		ThemeManager.apply_card_panel_style(bushnell_status_card, false, 10, 14, 14, 14, 14)
-	if bushnell_instructions_card != null:
-		ThemeManager.apply_card_panel_style(bushnell_instructions_card, false, 10, 14, 14, 14, 14)
+		ThemeManager.apply_broadcast_card_style(modal_panel, ThemeManager.COLOR_ACCENT_CYAN, true, 14, 0)
+		var top_accent := modal_panel.find_child("TopAccentBar", true, false)
+		if top_accent != null:
+			top_accent.visible = false
+	if header_icon_slot != null:
+		for c in header_icon_slot.get_children():
+			c.queue_free()
+		header_icon_slot.add_child(_UIIcons.create_icon_rect("radar_wifi", 24, ThemeManager.COLOR_ACCENT_CYAN))
+	if title_label != null:
+		ThemeManager.apply_display_font(title_label, 24, "bold")
+		title_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	if subtitle_label != null:
+		ThemeManager.apply_ui_font(subtitle_label, 14, "regular")
+		subtitle_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	if header_status_slot != null and _header_status_pill == null:
+		_header_status_pill = _UIStatusPill.new()
+		_header_status_pill.set_status("OFFLINE", ThemeManager.COLOR_TEXT_MUTED, true, "")
+		header_status_slot.add_child(_header_status_pill)
+
+	for card in [device_card, status_card, other_selector_card, network_config_card, instructions_card, encrypted_select_card, encrypted_form_card, bushnell_config_card, bushnell_status_card, bushnell_instructions_card]:
+		if card != null:
+			ThemeManager.apply_broadcast_card_style(card, Color.TRANSPARENT, false, 10, 14)
+	if network_info_card != null:
+		ThemeManager.apply_broadcast_card_style(network_info_card, ThemeManager.COLOR_ACCENT_CYAN, false, 10, 14)
 
 	# Responsive modal sizing
 	var viewport_size = get_viewport().get_visible_rect().size
-	var target_width = clamp(viewport_size.x * 0.82, 620.0, 860.0)
-	var target_height = clamp(viewport_size.y * 0.82, 440.0, 700.0)
+	var target_width = clamp(viewport_size.x * 0.82, 620.0, 880.0)
+	var target_height = clamp(viewport_size.y * 0.84, 460.0, 720.0)
 	modal_panel.custom_minimum_size = Vector2(target_width, target_height)
 
-	# Style TabContainer
+	# Segmented TabPills synced with TabContainer
 	if tab_container != null:
+		tab_container.tabs_visible = false
 		tab_container.clip_tabs = false
-		var tab_bar = tab_container.get_tab_bar()
-		if tab_bar != null:
-			tab_bar.clip_tabs = false
-		tab_container.add_theme_font_size_override("font_size", 15)
-		tab_container.add_theme_constant_override("side_margin", 4)
-		tab_container.add_theme_stylebox_override("tab_selected", _create_tab_style(ThemeManager.COLOR_PRIMARY_NORMAL, ThemeManager.COLOR_PRIMARY_NORMAL.lightened(0.2)))
-		tab_container.add_theme_stylebox_override("tab_unselected", _create_tab_style(ThemeManager.COLOR_NAV_NORMAL, Color(1, 1, 1, 0.15)))
-		tab_container.add_theme_stylebox_override("tab_hovered", _create_tab_style(ThemeManager.COLOR_NAV_HOVER, Color(1, 1, 1, 0.3)))
-		tab_container.set_tab_title(0, "📶 Bluetooth")
-		tab_container.set_tab_title(1, "🌐 Other (GSPro)")
-		tab_container.set_tab_title(2, "🔐 Encrypted BT")
-		tab_container.set_tab_title(3, "⛳ Bushnell (FSX)")
-		tab_container.current_tab = _get_saved_tab()
+		tab_container.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		var saved_tab := _get_saved_tab()
+		tab_container.current_tab = saved_tab
 		tab_container.tab_changed.connect(_on_tab_changed)
+		if tab_pills_slot != null and _tab_pills == null:
+			_tab_pills = _UITabPills.new()
+			_tab_pills.set_accent_color(ThemeManager.COLOR_ACCENT_CYAN)
+			var tab_ids := ["bt", "gspro", "enc", "bushnell"]
+			_tab_pills.set_tabs([
+				{"id": "bt", "label": "Bluetooth", "icon": "bluetooth"},
+				{"id": "gspro", "label": "Other (GSPro)", "icon": "globe"},
+				{"id": "enc", "label": "Encrypted BT", "icon": "lock"},
+				{"id": "bushnell", "label": "Bushnell (FSX)", "icon": "flag_pin"},
+			], tab_ids[saved_tab])
+			_tab_pills.tab_selected.connect(func(tid: String):
+				var idx := tab_ids.find(tid)
+				if idx >= 0 and tab_container != null:
+					tab_container.current_tab = idx
+			)
+			tab_pills_slot.add_child(_tab_pills)
 
-	# Apply touch scroll styling
-	if bluetooth_tab != null:
-		ThemeManager.apply_scroll_container_style(bluetooth_tab, 24)
-	if other_tab != null:
-		ThemeManager.apply_scroll_container_style(other_tab, 24)
-	if encrypted_bt_tab != null:
-		ThemeManager.apply_scroll_container_style(encrypted_bt_tab, 24)
-	if bushnell_tab != null:
-		ThemeManager.apply_scroll_container_style(bushnell_tab, 24)
+	# Apply touch scroll styling & prevent horizontal clipping of rounded cards
+	for tab_scroll in [bluetooth_tab, other_tab, encrypted_bt_tab, bushnell_tab]:
+		if tab_scroll != null:
+			tab_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+			ThemeManager.apply_scroll_container_style(tab_scroll, 14)
+			if tab_scroll.get_child_count() > 0:
+				var inner: Node = tab_scroll.get_child(0)
+				if inner != null and not (inner is MarginContainer):
+					var pad := MarginContainer.new()
+					pad.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+					pad.add_theme_constant_override("margin_left", 4)
+					pad.add_theme_constant_override("margin_right", 14)
+					pad.add_theme_constant_override("margin_top", 4)
+					pad.add_theme_constant_override("margin_bottom", 6)
+					tab_scroll.remove_child(inner)
+					pad.add_child(inner)
+					tab_scroll.add_child(pad)
 
-	# Setup buttons styling
-	ThemeManager.apply_nav_button_style(close_header_button, 6)
+	# Setup buttons styling & vector icons (zero emojis)
+	ThemeManager.apply_icon_button_style(close_header_button, 999, 10)
+	_UIIcons.apply_button_icon(close_header_button, "close", 18, ThemeManager.COLOR_TEXT_SECONDARY)
 	ThemeManager.apply_secondary_button_style(scan_button, 8)
+	_UIIcons.apply_button_icon(scan_button, "search", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_primary_button_style(connect_button, 8)
+	_UIIcons.apply_button_icon(connect_button, "radar_wifi", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_danger_button_style(disconnect_button, 8)
 	ThemeManager.apply_secondary_button_style(skip_button, 8)
 	ThemeManager.apply_primary_button_style(continue_button, 8)
+	_UIIcons.apply_button_icon(continue_button, "play_triangle", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 
 	ThemeManager.apply_secondary_button_style(encrypted_scan_button, 8)
+	_UIIcons.apply_button_icon(encrypted_scan_button, "search", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_primary_button_style(encrypted_connect_button, 8)
+	_UIIcons.apply_button_icon(encrypted_connect_button, "lock", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_danger_button_style(encrypted_disconnect_button, 8)
 
 	ThemeManager.apply_secondary_button_style(bushnell_browse_button, 8)
 	ThemeManager.apply_secondary_button_style(bushnell_autodetect_button, 8)
+	_UIIcons.apply_button_icon(bushnell_autodetect_button, "search", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_secondary_button_style(bushnell_test_shot_button, 8)
+	_UIIcons.apply_button_icon(bushnell_test_shot_button, "golf_ball", 16, ThemeManager.COLOR_ACCENT_EMERALD)
 	ThemeManager.apply_primary_button_style(bushnell_connect_button, 8)
+	_UIIcons.apply_button_icon(bushnell_connect_button, "play_triangle", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	ThemeManager.apply_danger_button_style(bushnell_disconnect_button, 8)
+
+	# Bundled typography on key labels & Mono readouts
+	if status_label != null:
+		ThemeManager.apply_ui_font(status_label, 15, "semibold")
+	if battery_label != null:
+		ThemeManager.apply_mono_font(battery_label, 14, "bold")
+	if hint_label != null:
+		ThemeManager.apply_ui_font(hint_label, 14, "regular")
+	if lan_ip_label != null:
+		ThemeManager.apply_mono_font(lan_ip_label, 13, "medium")
 
 	_setup_touch_option_button(device_type_option)
 	_setup_touch_option_button(device_option)
@@ -210,8 +258,12 @@ func _ready() -> void:
 	_setup_touch_option_button(bushnell_polling_option)
 	if encrypted_code_input != null:
 		ThemeManager.apply_input_style(encrypted_code_input, 8)
+		ThemeManager.apply_mono_font(encrypted_code_input, 16, "bold")
+		encrypted_code_input.virtual_keyboard_enabled = true
 	if bushnell_csv_path_input != null:
 		ThemeManager.apply_input_style(bushnell_csv_path_input, 8)
+		ThemeManager.apply_mono_font(bushnell_csv_path_input, 13, "medium")
+		bushnell_csv_path_input.virtual_keyboard_enabled = true
 
 	# Button signal connections
 	close_header_button.pressed.connect(_on_skip_pressed)
@@ -271,15 +323,16 @@ func _ready() -> void:
 
 	if hint_label != null:
 		if OS.get_name() == "Android":
-			hint_label.text = "💡 Android Tip: The Garmin R10 will NOT show up in phone Bluetooth settings. Do NOT pair it in Android settings. Disconnect PC / Garmin Golf app, hold R10 power button until LED flashes BLUE, and click Scan here in the app."
+			hint_label.text = "Android Tip: The Garmin R10 will NOT show up in phone Bluetooth settings. Do NOT pair it in Android settings. Disconnect PC / Garmin Golf app, hold R10 power button until LED flashes BLUE, and click Scan here in the app."
 		else:
-			hint_label.text = "💡 Power on your launch monitor before scanning. For Garmin Approach R10, hold the power button until the LED flashes blue. On Windows, pair the device in Windows Bluetooth settings first."
+			hint_label.text = "Power on your launch monitor before scanning. For Garmin Approach R10, hold the power button until the LED flashes blue. On Windows, pair the device in Windows Bluetooth settings first."
 
 	_refresh_devices()
 	_update_status_display()
 
 	if _launch_monitor != null and (_launch_monitor.status == "Disconnected" or _launch_monitor.status.contains("No launch monitors found")):
 		_launch_monitor.start_scan()
+	_UIMotion.fade_slide_in(modal_panel, 12.0, 0.16)
 	call_deferred("_grab_initial_focus")
 
 
@@ -333,6 +386,8 @@ func _create_tab_style(bg_color: Color, border_color: Color) -> StyleBoxFlat:
 func _setup_touch_option_button(opt: OptionButton) -> void:
 	if opt == null:
 		return
+	opt.fit_to_longest_item = false
+	opt.clip_text = true
 	ThemeManager.apply_option_button_style(opt, 18, Vector2(220, 52))
 
 
@@ -379,6 +434,10 @@ func _get_saved_tab() -> int:
 
 
 func _on_tab_changed(tab_index: int) -> void:
+	if _tab_pills != null:
+		var tab_ids := ["bt", "gspro", "enc", "bushnell"]
+		if tab_index >= 0 and tab_index < tab_ids.size():
+			_tab_pills.select_tab(tab_ids[tab_index], false)
 	if has_node("/root/GlobalSettings"):
 		var gs = get_node("/root/GlobalSettings")
 		if gs.get("range_settings") != null and "launch_monitor_tab" in gs.range_settings:
@@ -435,6 +494,8 @@ func _setup_network_config() -> void:
 		ip_local_button.pressed.connect(func(): _set_configured_ip("127.0.0.1"))
 	if network_ip_input != null:
 		ThemeManager.apply_input_style(network_ip_input, 6)
+		ThemeManager.apply_mono_font(network_ip_input, 14, "medium")
+		network_ip_input.virtual_keyboard_enabled = true
 		network_ip_input.text = _get_configured_ip()
 		network_ip_input.text_changed.connect(_on_ip_text_changed)
 		network_ip_input.text_submitted.connect(func(new_text: String): _set_configured_ip(new_text))
@@ -475,11 +536,11 @@ func _update_network_display() -> void:
 
 	if host_label != null:
 		var host_display = ip if ip != "0.0.0.0" and ip != "*" else "0.0.0.0 (All Interfaces)"
-		host_label.text = "🖥️ [b]Host:[/b] %s" % host_display
+		host_label.text = "[b]Host:[/b] %s" % host_display
 	if port_label != null:
-		port_label.text = "🔌 [b]Port:[/b] %d (TCP)" % port
+		port_label.text = "[b]Port:[/b] %d (TCP)" % port
 	if lan_ip_label != null:
-		lan_ip_label.text = "💡 Local Network IP: [b]%s[/b] (use this in connector apps on the same Wi-Fi)" % lan_ip
+		lan_ip_label.text = "Local Network IP: [b]%s[/b] (use this in connector apps on the same Wi-Fi)" % lan_ip
 
 	if network_port_spin_box != null and int(network_port_spin_box.value) != port:
 		network_port_spin_box.set_value_no_signal(port)
@@ -706,14 +767,14 @@ func _on_scan_pressed() -> void:
 	if _launch_monitor != null:
 		if _launch_monitor.status == "Scanning":
 			_launch_monitor.stop_scan()
-			scan_button.text = "🔍 Scan"
+			scan_button.text = "Scan"
 			status_label.text = "Status: Disconnected"
 			status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 			return
 		_launch_monitor.start_scan()
-		scan_button.text = "⏹ Stop Scan"
+		scan_button.text = "Stop Scan"
 		status_label.text = "Status: Scanning for devices..."
-		status_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 
 
 func _on_connect_pressed() -> void:
@@ -859,7 +920,7 @@ func _refresh_devices(preferred_device_id: String = "") -> void:
 			var prefix := ""
 			if filter_type == "auto":
 				prefix = "[Garmin R10] " if dev_type == "garmin" else "[Square] "
-			var live_suffix := " 📶" if is_live else " (Offline)"
+			var live_suffix := " [LIVE]" if is_live else " (Offline)"
 			var expected_label := prefix + dev_name + live_suffix
 			if str(device_option.get_item_metadata(i)) != dev_id or device_option.get_item_text(i) != expected_label:
 				already_matches = false
@@ -875,7 +936,7 @@ func _refresh_devices(preferred_device_id: String = "") -> void:
 			var prefix := ""
 			if filter_type == "auto":
 				prefix = "[Garmin R10] " if dev_type == "garmin" else "[Square] "
-			var live_suffix := " 📶" if is_live else " (Offline)"
+			var live_suffix := " [LIVE]" if is_live else " (Offline)"
 			var label := prefix + dev_name + live_suffix
 			var idx := device_option.item_count
 			device_option.add_item(label, idx)
@@ -906,44 +967,58 @@ func _update_status_display() -> void:
 		return
 
 	var current_status: String = str(_launch_monitor.status)
-	scan_button.text = "🔍 Scan"
+	scan_button.text = "Scan"
 	if encrypted_scan_button != null:
-		encrypted_scan_button.text = "🔍 Scan"
+		encrypted_scan_button.text = "Scan"
 
 	var is_dev_connected: bool = (current_status == "Connected" or current_status == "Ready" or current_status.to_lower().contains("detecting") or current_status.begins_with("Monitoring") or current_status.begins_with("Waiting") or bool(_launch_monitor.is_ready))
 	if current_status.to_lower().contains("detecting"):
 		status_label.text = "Status: %s" % current_status
-		status_label.add_theme_color_override("font_color", Color(0.35, 0.85, 0.45))
-		continue_button.text = "Continue to Main Menu ➔"
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+		continue_button.text = "Continue to Main Menu"
+		if _header_status_pill != null:
+			_header_status_pill.set_status("CONNECTED", ThemeManager.COLOR_ACCENT_EMERALD, true, "")
 	elif is_dev_connected:
 		var display_state: String = current_status if (current_status != "Connecting" and not current_status.begins_with("Found")) else "Connected"
 		status_label.text = "Status: Connected (%s)" % display_state
-		status_label.add_theme_color_override("font_color", Color(0.35, 0.85, 0.45))
-		continue_button.text = "Continue to Main Menu ➔"
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+		continue_button.text = "Continue to Main Menu"
+		if _header_status_pill != null:
+			_header_status_pill.set_status("CONNECTED", ThemeManager.COLOR_ACCENT_EMERALD, true, "")
 	elif current_status.contains("Scanning") or current_status.contains("Searching"):
 		status_label.text = "Status: %s" % current_status
-		status_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
-		scan_button.text = "🔄 Scanning..."
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+		scan_button.text = "Scanning..."
 		if encrypted_scan_button != null:
-			encrypted_scan_button.text = "🔄 Scanning..."
+			encrypted_scan_button.text = "Scanning..."
+		if _header_status_pill != null:
+			_header_status_pill.set_status("SCANNING", ThemeManager.COLOR_ACCENT_CYAN, true, "")
 	elif current_status.contains("Connecting") or current_status.contains("Found"):
 		status_label.text = "Status: %s" % current_status
-		status_label.add_theme_color_override("font_color", Color(0.4, 0.75, 0.95))
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
+		if _header_status_pill != null:
+			_header_status_pill.set_status("CONNECTING", ThemeManager.COLOR_ACCENT_CYAN, true, "")
 	elif current_status == "Disconnected":
 		status_label.text = "Status: Disconnected"
 		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		continue_button.text = "Continue to Main Menu"
+		if _header_status_pill != null:
+			_header_status_pill.set_status("OFFLINE", ThemeManager.COLOR_TEXT_MUTED, true, "")
 	elif current_status.contains("No launch monitors found"):
 		status_label.text = "Status: %s" % current_status
-		status_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
 		continue_button.text = "Continue to Main Menu"
+		if _header_status_pill != null:
+			_header_status_pill.set_status("NO DEVICE", ThemeManager.COLOR_ACCENT_GOLD, true, "")
 	else:
 		status_label.text = "Status: %s" % current_status
-		status_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.42))
+		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DANGER)
+		if _header_status_pill != null:
+			_header_status_pill.set_status("ERROR", ThemeManager.COLOR_ACCENT_CRIMSON, true, "")
 
 	if battery_label != null:
 		if int(_launch_monitor.battery_level) >= 0:
-			battery_label.text = "🔋 Battery: %d%%" % int(_launch_monitor.battery_level)
+			battery_label.text = "BATTERY: %d%%" % int(_launch_monitor.battery_level)
 			battery_label.visible = true
 		else:
 			battery_label.text = ""
@@ -994,7 +1069,7 @@ func _on_encrypted_model_selected(index: int) -> void:
 		return
 	
 	if encrypted_form_title != null:
-		encrypted_form_title.text = "🔐 %s Pairing" % model_info["name"]
+		encrypted_form_title.text = "%s Pairing" % model_info["name"]
 	if encrypted_code_label != null:
 		encrypted_code_label.text = model_info.get("code_label", "Pairing Code:")
 	if encrypted_code_input != null:
@@ -1031,7 +1106,7 @@ func _refresh_encrypted_devices(preferred_id: String = "") -> void:
 			match_model = dev_name.to_lower().contains(model_key)
 
 		if match_model:
-			var live_suffix := " 📶" if is_live else " (Offline)"
+			var live_suffix := " [LIVE]" if is_live else " (Offline)"
 			var label := "%s (%s)%s" % [dev_name, dev_id, live_suffix]
 			encrypted_device_option.add_item(label, count)
 			encrypted_device_option.set_item_metadata(count, dev_id)
@@ -1068,14 +1143,14 @@ func _on_encrypted_scan_pressed() -> void:
 	var model_key = str(encrypted_model_option.get_item_metadata(encrypted_model_option.selected))
 	if _launch_monitor.status == "Scanning":
 		_launch_monitor.stop_scan()
-		encrypted_scan_button.text = "🔍 Scan"
+		encrypted_scan_button.text = "Scan"
 		status_label.text = "Status: Disconnected"
 		status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		return
 	
 	_launch_monitor.set_device_type(model_key)
 	_launch_monitor.start_scan()
-	encrypted_scan_button.text = "⏹ Stop Scan"
+	encrypted_scan_button.text = "Stop Scan"
 	status_label.text = "Status: Scanning for %s..." % ENCRYPTED_MODELS[model_key]["name"]
 	status_label.add_theme_color_override("font_color", Color(1.0, 0.82, 0.32))
 
@@ -1318,7 +1393,7 @@ func _update_bushnell_status() -> void:
 		bushnell_status_text.text = "Status: %s" % sub_status
 		bushnell_status_text.add_theme_color_override("font_color", Color(0.35, 0.85, 0.45))
 		if bushnell_connect_button != null:
-			bushnell_connect_button.text = "🔄 Monitoring Active"
+			bushnell_connect_button.text = "Monitoring Active"
 			bushnell_connect_button.disabled = true
 		if bushnell_disconnect_button != null:
 			bushnell_disconnect_button.disabled = false
@@ -1331,7 +1406,7 @@ func _update_bushnell_status() -> void:
 			bushnell_status_text.text = "Status: Disconnected"
 			bushnell_status_text.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 		if bushnell_connect_button != null:
-			bushnell_connect_button.text = "🔗 Start Monitoring"
+			bushnell_connect_button.text = "Start Monitoring"
 			bushnell_connect_button.disabled = false
 		if bushnell_disconnect_button != null:
 			bushnell_disconnect_button.disabled = true

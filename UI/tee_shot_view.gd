@@ -5,6 +5,7 @@ const TeeShotFlightOverlayScript = preload("res://UI/tee_shot_overlay.gd")
 signal split_started
 signal split_closed
 signal popout_changed(is_popped_out: bool)
+signal _opening_settled
 
 const SIZE_TRANSITION_DURATION := 0.8
 const FLIGHT_VIEW_RENDER_SHRINK := 2
@@ -219,8 +220,8 @@ func set_main_camera(camera: Camera3D) -> void:
 func prepare_for_shot(start_pos: Vector3, current_pos: Vector3, target_pos: Vector3) -> void:
 	show_shot(start_pos, current_pos, target_pos)
 	var opening_tween := _split_tween
-	if opening_tween != null:
-		await opening_tween.finished
+	if opening_tween != null and opening_tween.is_valid():
+		await _opening_settled
 
 
 func show_shot(start_pos: Vector3, _current_pos: Vector3, target_pos: Vector3) -> void:
@@ -235,6 +236,7 @@ func show_shot(start_pos: Vector3, _current_pos: Vector3, target_pos: Vector3) -
 
 
 func _enter_split_mode(animate: bool) -> void:
+	var was_split_mode := _split_mode
 	_split_mode = true
 	visible = true
 	set_anchors_preset(Control.PRESET_TOP_LEFT)
@@ -250,7 +252,8 @@ func _enter_split_mode(animate: bool) -> void:
 	_shot_panel.visible = true
 	_sync_main_camera()
 	_suppress_main_camera_rendering()
-	split_started.emit()
+	if not was_split_mode:
+		split_started.emit()
 	if animate:
 		_split_tween = create_tween()
 		_split_tween.set_trans(Tween.TRANS_CUBIC)
@@ -365,6 +368,7 @@ func _finish_split_open() -> void:
 	_split_progress = 1.0
 	_update_split_layout()
 	_split_tween = null
+	_opening_settled.emit()
 
 
 func update_tracer(local_points: Array, player_transform: Transform3D, start_pos: Vector3, current_pos: Vector3) -> void:
@@ -393,6 +397,8 @@ func hide_shot(immediate: bool = false) -> void:
 			_close_popout_window_only()
 		return
 	if not visible:
+		if _split_mode:
+			_finish_split_close()
 		return
 	if not _split_mode:
 		visible = false
@@ -431,6 +437,7 @@ func _stop_split_transition() -> void:
 	if _split_tween != null and _split_tween.is_running():
 		_split_tween.kill()
 	_split_tween = null
+	_opening_settled.emit()
 
 
 func pop_out(persist_setting: bool = true) -> void:

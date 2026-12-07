@@ -1,6 +1,9 @@
 class_name LinkGuestModal
 extends Control
 
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
+
 ## Compact dialog for sending link requests to a guest player's cloud account,
 ## with 10-second auto-polling and controller navigation.
 
@@ -59,13 +62,15 @@ func _ready() -> void:
 func _build_ui() -> void:
 	# Dimmer background
 	var dimmer := ColorRect.new()
+	dimmer.name = "Scrim"
 	dimmer.set_anchors_preset(Control.PRESET_FULL_RECT)
 	dimmer.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	dimmer.grow_vertical = Control.GROW_DIRECTION_BOTH
-	dimmer.color = Color(0.0, 0.0, 0.0, 0.65)
+	dimmer.color = Color(0.02, 0.032, 0.055, 0.80)
 	add_child(dimmer)
 
 	var center := CenterContainer.new()
+	center.name = "CenterContainer"
 	center.set_anchors_preset(Control.PRESET_FULL_RECT)
 	center.grow_horizontal = Control.GROW_DIRECTION_BOTH
 	center.grow_vertical = Control.GROW_DIRECTION_BOTH
@@ -73,34 +78,58 @@ func _build_ui() -> void:
 	add_child(center)
 
 	panel = PanelContainer.new()
-	panel.custom_minimum_size = Vector2(560, 360)
-	ThemeManager.apply_modal_style(panel, 14)
+	panel.name = "ModalCard"
+	panel.custom_minimum_size = Vector2(580, 380)
+	panel.clip_contents = true
+	var card_style := StyleBoxFlat.new()
+	card_style.bg_color = Color(0.055, 0.086, 0.133, 0.98)
+	card_style.border_color = Color(0.58, 0.64, 0.72, 0.28)
+	card_style.set_border_width_all(1)
+	card_style.set_corner_radius_all(14)
+	card_style.shadow_color = Color(0, 0, 0, 0.65)
+	card_style.shadow_size = 24
+	panel.add_theme_stylebox_override("panel", card_style)
 	center.add_child(panel)
+
+	var outer_vbox := VBoxContainer.new()
+	outer_vbox.add_theme_constant_override("separation", 0)
+	panel.add_child(outer_vbox)
+
+	var accent_bar := ColorRect.new()
+	accent_bar.custom_minimum_size = Vector2(0, 4)
+	accent_bar.color = ThemeManager.COLOR_ACCENT_CYAN
+	outer_vbox.add_child(accent_bar)
 
 	var margin := MarginContainer.new()
 	margin.add_theme_constant_override("margin_left", 28)
 	margin.add_theme_constant_override("margin_right", 28)
-	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_top", 22)
 	margin.add_theme_constant_override("margin_bottom", 24)
-	panel.add_child(margin)
+	outer_vbox.add_child(margin)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 14)
 	margin.add_child(vbox)
 
-	# Title
+	# Title row with vector icon
+	var title_hbox := HBoxContainer.new()
+	title_hbox.add_theme_constant_override("separation", 10)
+	vbox.add_child(title_hbox)
+
+	title_hbox.add_child(_UIIcons.create_icon_rect("globe", 22, ThemeManager.COLOR_ACCENT_CYAN))
+
 	title_label = Label.new()
-	title_label.text = "🔗 Link Guest Cloud Account"
-	title_label.add_theme_font_size_override("font_size", 22)
-	title_label.add_theme_color_override("font_color", Color(1.0, 1.0, 1.0))
-	vbox.add_child(title_label)
+	title_label.text = "LINK GUEST CLOUD ACCOUNT"
+	ThemeManager.apply_display_font(title_label, 24, "bold")
+	title_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	title_hbox.add_child(title_label)
 
 	# Subtitle / instructions
 	instructions_label = Label.new()
 	instructions_label.text = "Link '%s' to a visiting friend's Heckle Golf account.\nThey can tee off immediately — shots recorded today will automatically merge once approved." % player_name
 	instructions_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	instructions_label.add_theme_font_size_override("font_size", 14)
-	instructions_label.add_theme_color_override("font_color", Color(0.8, 0.85, 0.9))
+	ThemeManager.apply_ui_font(instructions_label, 14, "regular")
+	instructions_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	vbox.add_child(instructions_label)
 
 	# Email row
@@ -109,16 +138,16 @@ func _build_ui() -> void:
 	vbox.add_child(email_box)
 
 	var email_lbl := Label.new()
-	email_lbl.text = "Friend's Cloud Account Email:"
-	email_lbl.add_theme_font_size_override("font_size", 14)
-	email_lbl.add_theme_color_override("font_color", Color(0.85, 0.85, 0.85))
+	email_lbl.text = "Friend's Cloud Account Email"
+	ThemeManager.apply_ui_font(email_lbl, 14, "semibold")
+	email_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	email_box.add_child(email_lbl)
 
 	email_input = LineEdit.new()
 	email_input.name = "GuestEmailInput"
 	email_input.placeholder_text = "friend@gmail.com"
 	email_input.text = default_email
-	email_input.custom_minimum_size = Vector2(0, 42)
+	email_input.custom_minimum_size = Vector2(0, 46)
 	email_input.focus_mode = Control.FOCUS_ALL
 	ThemeManager.apply_input_style(email_input)
 	email_input.gui_input.connect(func(ev: InputEvent):
@@ -135,8 +164,8 @@ func _build_ui() -> void:
 	status_label = Label.new()
 	status_label.text = ""
 	status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	status_label.add_theme_font_size_override("font_size", 13)
-	status_label.add_theme_color_override("font_color", Color(0.9, 0.75, 0.3))
+	ThemeManager.apply_ui_font(status_label, 13, "semibold")
+	status_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	vbox.add_child(status_label)
 
 	var spacer := Control.new()
@@ -151,29 +180,31 @@ func _build_ui() -> void:
 
 	check_btn = Button.new()
 	check_btn.name = "CheckStatusNowBtn"
-	check_btn.text = "🔍 Check Approval Now"
-	check_btn.custom_minimum_size = Vector2(190, 40)
+	check_btn.text = "Check Approval Now"
+	check_btn.custom_minimum_size = Vector2(200, 44)
 	check_btn.focus_mode = Control.FOCUS_ALL
 	check_btn.visible = false
-	ThemeManager.apply_primary_button_style(check_btn, 6)
+	ThemeManager.apply_primary_button_style(check_btn, 8)
+	_UIIcons.apply_button_icon(check_btn, "search", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	check_btn.pressed.connect(_check_status_now)
 	btn_hbox.add_child(check_btn)
 
 	send_btn = Button.new()
 	send_btn.name = "SendRequestBtn"
 	send_btn.text = "Send Link Request"
-	send_btn.custom_minimum_size = Vector2(160, 40)
+	send_btn.custom_minimum_size = Vector2(180, 44)
 	send_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_primary_button_style(send_btn, 6)
+	ThemeManager.apply_primary_button_style(send_btn, 8)
+	_UIIcons.apply_button_icon(send_btn, "mail", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	send_btn.pressed.connect(_on_send_pressed)
 	btn_hbox.add_child(send_btn)
 
 	close_btn = Button.new()
 	close_btn.name = "CloseModalBtn"
 	close_btn.text = "Cancel"
-	close_btn.custom_minimum_size = Vector2(100, 40)
+	close_btn.custom_minimum_size = Vector2(110, 44)
 	close_btn.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_secondary_button_style(close_btn, 6)
+	ThemeManager.apply_secondary_button_style(close_btn, 8)
 	close_btn.pressed.connect(close)
 	btn_hbox.add_child(close_btn)
 
@@ -183,6 +214,8 @@ func _build_ui() -> void:
 	_poll_timer.one_shot = false
 	_poll_timer.timeout.connect(_on_poll_timer_tick)
 	add_child(_poll_timer)
+
+	_UIMotion.fade_slide_in(panel, 12.0, 0.16)
 
 
 func _setup_controller_focus() -> void:
@@ -257,7 +290,7 @@ func _check_status_now() -> void:
 		check_btn.disabled = true
 
 	var outgoing := await link_service.check_outgoing_requests()
-	check_btn.text = "🔍 Check Approval Now"
+	check_btn.text = "Check Approval Now"
 	check_btn.disabled = false
 
 	for doc in outgoing:
@@ -265,8 +298,8 @@ func _check_status_now() -> void:
 			var status: String = str(doc.get("status", "pending"))
 			if status == "approved":
 				_poll_timer.stop()
-				status_label.text = "✓ Approved! Profile is now linked and syncing."
-				status_label.add_theme_color_override("font_color", Color(0.35, 0.9, 0.45))
+				status_label.text = "Approved! Profile is now linked and syncing."
+				status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 				check_btn.visible = false
 				link_completed.emit(player_name, str(doc.get("target_uid", "")))
 				var t := get_tree().create_timer(1.2)

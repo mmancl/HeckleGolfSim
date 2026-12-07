@@ -8,8 +8,53 @@ extends Control
 const Catalog = preload("res://Courses/Training/training_catalog.gd")
 const ProgressStore = preload("res://Courses/Training/training_progress_store.gd")
 const Recommender = preload("res://Courses/Training/training_recommendation_engine.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const _UIMotion = preload("res://UI/Components/ui_motion.gd")
 const MAIN_MENU_SCENE := "res://UI/MainMenu/main_menu.tscn"
 const TRAINING_ARENA_SCENE := "res://Courses/Training/training_arena.tscn"
+
+const CATEGORY_MEDIA: Dictionary = {
+	"straighter_drives": {
+		"photo": "res://assets/images/menu/airways_small.png",
+		"icon": "flag_pin",
+		"tag": "TEE ACCURACY"
+	},
+	"fix_slice": {
+		"photo": "res://assets/images/menu/shape_control.jpg",
+		"icon": "wind_arrow",
+		"tag": "SLICE CURE"
+	},
+	"fix_hook": {
+		"photo": "res://assets/images/menu/shape_control.jpg",
+		"icon": "wind_arrow",
+		"tag": "HOOK TAMER"
+	},
+	"wedge_dial": {
+		"photo": "res://assets/images/menu/chipping.jpg",
+		"icon": "target_reticle",
+		"tag": "WEDGE MATRIX"
+	},
+	"iron_accuracy": {
+		"photo": "res://assets/images/menu/practice_color.png",
+		"icon": "rangefinder",
+		"tag": "APPROACH"
+	},
+	"solid_contact": {
+		"photo": "res://assets/images/menu/range_small.png",
+		"icon": "golf_ball",
+		"tag": "BALL STRIKING"
+	},
+	"flight_control": {
+		"photo": "res://assets/images/menu/loft_control.jpg",
+		"icon": "elevation_up",
+		"tag": "FLIGHT WINDOW"
+	},
+	"full_assessment": {
+		"photo": "res://assets/images/menu/history_color.jpg",
+		"icon": "trophy",
+		"tag": "COMBINE TEST"
+	}
+}
 
 var _selected_player_name: String = "Player 1"
 var _selected_category_id: String = "straighter_drives"
@@ -30,6 +75,7 @@ var _data_status_lbl: Label = null
 var _category_cards: Dictionary = {}
 var _category_buttons: Dictionary = {}
 var _category_best_labels: Dictionary = {}
+var _category_accents: Dictionary = {}
 
 # Briefing Panel References
 var _briefing_badge_lbl: Label = null
@@ -46,6 +92,7 @@ var _club_lock_note_lbl: Label = null
 var _meta_info_lbl: Label = null
 var _personal_best_lbl: Label = null
 var _start_drill_btn: Button = null
+var _goal_grid: GridContainer = null
 
 
 func _ready() -> void:
@@ -55,7 +102,14 @@ func _ready() -> void:
 	_refresh_player_data_status()
 	_refresh_category_bests()
 	select_category("straighter_drives")
+	resized.connect(_on_viewport_resized)
 	call_deferred("_grab_initial_focus")
+
+
+func _on_viewport_resized() -> void:
+	if _goal_grid != null:
+		var w := get_viewport_rect().size.x
+		_goal_grid.columns = 1 if (w > 0.0 and w < 900.0) else 2
 
 
 func _resolve_initial_player() -> void:
@@ -80,18 +134,23 @@ func _get_multiplayer_manager() -> Node:
 
 
 func _build_ui() -> void:
-	# Background texture
+	# Full-color backdrop photography + dark directional scrim (UH6)
 	var bg_texture := TextureRect.new()
 	bg_texture.name = "Background"
-	if ResourceLoader.exists("res://assets/images/menu/cabo_openfairway_bnw.png"):
-		bg_texture.texture = load("res://assets/images/menu/cabo_openfairway_bnw.png")
+	var bg_path := "res://assets/images/menu/practice_color.png"
+	if not ResourceLoader.exists(bg_path):
+		bg_path = "res://assets/images/menu/cabo_openfairway_bnw.png"
+	if ResourceLoader.exists(bg_path):
+		bg_texture.texture = load(bg_path)
 	bg_texture.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	bg_texture.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	bg_texture.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(bg_texture)
 
-	var glass_overlay := ColorRect.new()
-	glass_overlay.color = Color(0.04, 0.08, 0.12, 0.88)
+	var glass_overlay := TextureRect.new()
+	glass_overlay.texture = ThemeManager.create_vertical_scrim_texture(0.76, 0.86, 0.95)
+	glass_overlay.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	glass_overlay.stretch_mode = TextureRect.STRETCH_SCALE
 	glass_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(glass_overlay)
 
@@ -109,7 +168,7 @@ func _build_ui() -> void:
 
 	# ─── TOP HEADER BAR ───────────────────────────────────────────────────────
 	var header_panel := PanelContainer.new()
-	ThemeManager.apply_card_panel_style(header_panel, false, 12, 18, 12, 18, 12)
+	ThemeManager.apply_broadcast_card_style(header_panel, ThemeManager.COLOR_ACCENT_EMERALD, false, 14, 14)
 	root_vbox.add_child(header_panel)
 
 	var header_hbox := HBoxContainer.new()
@@ -118,10 +177,12 @@ func _build_ui() -> void:
 
 	_back_btn = Button.new()
 	_back_btn.name = "BackButton"
-	_back_btn.text = "<- Main Menu"
-	_back_btn.custom_minimum_size = Vector2(150, 44)
-	_back_btn.add_theme_font_size_override("font_size", 16)
-	ThemeManager.apply_nav_button_style(_back_btn, 8)
+	_back_btn.text = "Main Menu"
+	_back_btn.focus_mode = Control.FOCUS_ALL
+	_back_btn.custom_minimum_size = Vector2(146, 44)
+	ThemeManager.apply_nav_button_style(_back_btn, 999)
+	ThemeManager.apply_ui_font(_back_btn, 14, "semibold")
+	_UIIcons.apply_button_icon(_back_btn, "arrow_left", 16, ThemeManager.COLOR_TEXT_SECONDARY)
 	_back_btn.pressed.connect(_on_back_pressed)
 	header_hbox.add_child(_back_btn)
 
@@ -132,13 +193,13 @@ func _build_ui() -> void:
 
 	var title_lbl := Label.new()
 	title_lbl.text = "TRAINING ACADEMY"
-	title_lbl.add_theme_font_size_override("font_size", 28)
-	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_display_font(title_lbl, 30, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	title_vbox.add_child(title_lbl)
 
 	var sub_lbl := Label.new()
-	sub_lbl.text = "Pick a focus area or let your shot data prescribe your best drill"
-	sub_lbl.add_theme_font_size_override("font_size", 14)
+	sub_lbl.text = "Pick a focus module or let your launch telemetry prescribe your best drill"
+	ThemeManager.apply_ui_font(sub_lbl, 13, "regular")
 	sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	title_vbox.add_child(sub_lbl)
 
@@ -148,23 +209,36 @@ func _build_ui() -> void:
 	header_hbox.add_child(player_box)
 
 	var player_lbl := Label.new()
-	player_lbl.text = "Golfer:"
-	player_lbl.add_theme_font_size_override("font_size", 15)
+	player_lbl.text = "GOLFER"
+	ThemeManager.apply_ui_font(player_lbl, 12, "bold")
 	player_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	player_box.add_child(player_lbl)
 
 	_player_dropdown = OptionButton.new()
 	_player_dropdown.name = "PlayerDropdown"
-	_player_dropdown.custom_minimum_size = Vector2(175, 42)
-	_player_dropdown.add_theme_font_size_override("font_size", 15)
+	_player_dropdown.focus_mode = Control.FOCUS_ALL
 	_populate_player_dropdown()
+	ThemeManager.apply_option_button_style(_player_dropdown, 14, Vector2(175, 42))
 	_player_dropdown.item_selected.connect(_on_player_selected)
 	player_box.add_child(_player_dropdown)
 
 	# Difficulty pills
+	var diff_track := PanelContainer.new()
+	var track_sb := StyleBoxFlat.new()
+	track_sb.bg_color = ThemeManager.COLOR_SURFACE_RECESSED
+	track_sb.border_color = ThemeManager.COLOR_BORDER_SUBTLE
+	track_sb.set_border_width_all(1)
+	track_sb.set_corner_radius_all(999)
+	track_sb.content_margin_left = 4
+	track_sb.content_margin_right = 4
+	track_sb.content_margin_top = 4
+	track_sb.content_margin_bottom = 4
+	diff_track.add_theme_stylebox_override("panel", track_sb)
+	header_hbox.add_child(diff_track)
+
 	var diff_hbox := HBoxContainer.new()
-	diff_hbox.add_theme_constant_override("separation", 6)
-	header_hbox.add_child(diff_hbox)
+	diff_hbox.add_theme_constant_override("separation", 4)
+	diff_track.add_child(diff_hbox)
 
 	for diff_item in [
 		{"id": "beginner", "label": "Beginner"},
@@ -174,8 +248,8 @@ func _build_ui() -> void:
 		var d_btn := Button.new()
 		d_btn.name = "Diff_%s" % diff_item["id"]
 		d_btn.text = diff_item["label"]
-		d_btn.custom_minimum_size = Vector2(96, 42)
-		d_btn.add_theme_font_size_override("font_size", 14)
+		d_btn.focus_mode = Control.FOCUS_ALL
+		d_btn.custom_minimum_size = Vector2(92, 36)
 		var d_id: String = diff_item["id"]
 		d_btn.pressed.connect(func(): _set_difficulty(d_id))
 		diff_hbox.add_child(d_btn)
@@ -187,6 +261,8 @@ func _build_ui() -> void:
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.follow_focus = true
+	ThemeManager.apply_scroll_container_style(scroll, 14)
 	root_vbox.add_child(scroll)
 	TouchScrollHelper.attach_to(scroll)
 
@@ -206,21 +282,14 @@ func _build_ui() -> void:
 	# Hero Suggest Card
 	var hero_panel := PanelContainer.new()
 	hero_panel.name = "SuggestHeroCard"
-	var hero_style := StyleBoxFlat.new()
-	hero_style.bg_color = Color(0.08, 0.22, 0.18, 0.92)
-	hero_style.border_color = Color(0.35, 0.92, 0.60, 0.65)
-	hero_style.set_border_width_all(2)
-	hero_style.set_corner_radius_all(12)
-	hero_style.content_margin_left = 18
-	hero_style.content_margin_right = 18
-	hero_style.content_margin_top = 14
-	hero_style.content_margin_bottom = 14
-	hero_panel.add_theme_stylebox_override("panel", hero_style)
+	ThemeManager.apply_broadcast_card_style(hero_panel, ThemeManager.COLOR_ACCENT_EMERALD, true, 12, 16)
 	left_vbox.add_child(hero_panel)
 
 	var hero_hbox := HBoxContainer.new()
 	hero_hbox.add_theme_constant_override("separation", 16)
 	hero_panel.add_child(hero_hbox)
+
+	hero_hbox.add_child(_UIIcons.create_icon_rect("radar_wifi", 28, ThemeManager.COLOR_ACCENT_EMERALD))
 
 	var hero_text_vbox := VBoxContainer.new()
 	hero_text_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -228,55 +297,58 @@ func _build_ui() -> void:
 	hero_hbox.add_child(hero_text_vbox)
 
 	var hero_title := Label.new()
-	hero_title.text = "Not sure what to practice?"
-	hero_title.add_theme_font_size_override("font_size", 20)
-	hero_title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	hero_title.text = "AI TELEMETRY PRESCRIPTION"
+	ThemeManager.apply_display_font(hero_title, 20, "bold")
+	hero_title.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 	hero_text_vbox.add_child(hero_title)
 
 	_data_status_lbl = Label.new()
 	_data_status_lbl.name = "DataStatusLabel"
 	_data_status_lbl.text = "Analyzing player shot profile..."
 	_data_status_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_data_status_lbl.add_theme_font_size_override("font_size", 14)
-	_data_status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_ui_font(_data_status_lbl, 14, "regular")
+	_data_status_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	hero_text_vbox.add_child(_data_status_lbl)
 
 	_suggest_btn = Button.new()
 	_suggest_btn.name = "SuggestDrillButton"
-	_suggest_btn.text = "* SUGGEST A DRILL FOR ME"
-	_suggest_btn.custom_minimum_size = Vector2(260, 54)
+	_suggest_btn.text = "SUGGEST A DRILL FOR ME"
+	_suggest_btn.focus_mode = Control.FOCUS_ALL
+	_suggest_btn.custom_minimum_size = Vector2(248, 50)
 	_suggest_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	_suggest_btn.add_theme_font_size_override("font_size", 16)
 	ThemeManager.apply_primary_button_style(_suggest_btn, 10)
+	ThemeManager.apply_ui_font(_suggest_btn, 14, "bold")
+	_UIIcons.apply_button_icon(_suggest_btn, "target_reticle", 16, Color("#F8FAFC"))
 	_suggest_btn.pressed.connect(trigger_suggest_drill)
 	hero_hbox.add_child(_suggest_btn)
 
 	# Section Header
 	var grid_hdr := Label.new()
-	grid_hdr.text = "WHAT DO YOU WANT TO WORK ON?"
-	grid_hdr.add_theme_font_size_override("font_size", 17)
-	grid_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+	grid_hdr.text = "ACADEMY SKILL MODULES"
+	ThemeManager.apply_display_font(grid_hdr, 19, "bold")
+	grid_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 	left_vbox.add_child(grid_hdr)
 
 	# 4x2 Goal Grid
-	var goal_grid := GridContainer.new()
-	goal_grid.name = "GoalGrid"
-	goal_grid.columns = 2
-	goal_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	goal_grid.add_theme_constant_override("h_separation", 12)
-	goal_grid.add_theme_constant_override("v_separation", 12)
-	left_vbox.add_child(goal_grid)
+	_goal_grid = GridContainer.new()
+	_goal_grid.name = "GoalGrid"
+	_goal_grid.columns = 2
+	_goal_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_goal_grid.add_theme_constant_override("h_separation", 12)
+	_goal_grid.add_theme_constant_override("v_separation", 12)
+	left_vbox.add_child(_goal_grid)
 
 	for cat in Catalog.get_categories():
 		var card := _create_category_card(cat)
-		goal_grid.add_child(card)
+		_goal_grid.add_child(card)
+	_UIMotion.stagger_children(_goal_grid, 0.03, 8)
 
 	# ─── RIGHT COLUMN (Live Prescribed Drill Briefing Panel) ──────────────────
 	var right_panel := PanelContainer.new()
 	right_panel.name = "BriefingPanel"
 	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_panel.size_flags_stretch_ratio = 1.0
-	ThemeManager.apply_card_panel_style(right_panel, false, 12, 20, 18, 20, 18)
+	ThemeManager.apply_broadcast_card_style(right_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 14, 20)
 	body_hbox.add_child(right_panel)
 
 	var right_vbox := VBoxContainer.new()
@@ -289,8 +361,8 @@ func _build_ui() -> void:
 	right_vbox.add_child(_briefing_badge_panel)
 
 	_briefing_badge_lbl = Label.new()
-	_briefing_badge_lbl.text = " PRESCRIBED DRILL"
-	_briefing_badge_lbl.add_theme_font_size_override("font_size", 13)
+	_briefing_badge_lbl.text = "PRESCRIBED DRILL"
+	ThemeManager.apply_ui_font(_briefing_badge_lbl, 12, "bold")
 	_briefing_badge_panel.add_child(_briefing_badge_lbl)
 
 	# Drill Name & Description
@@ -298,22 +370,21 @@ func _build_ui() -> void:
 	_drill_name_lbl.name = "DrillNameLabel"
 	_drill_name_lbl.text = "Drill Name"
 	_drill_name_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_drill_name_lbl.add_theme_font_size_override("font_size", 26)
-	_drill_name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_display_font(_drill_name_lbl, 28, "bold")
+	_drill_name_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	right_vbox.add_child(_drill_name_lbl)
 
 	_drill_desc_lbl = Label.new()
 	_drill_desc_lbl.name = "DrillDescLabel"
 	_drill_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_drill_desc_lbl.add_theme_font_size_override("font_size", 14)
-	_drill_desc_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	ThemeManager.apply_ui_font(_drill_desc_lbl, 14, "regular")
+	_drill_desc_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	right_vbox.add_child(_drill_desc_lbl)
 
-	# Switcher tabs (category drills or suggested alternatives)
 	var sw_label := Label.new()
-	sw_label.text = "PRESCRIBED OPTIONS:"
-	sw_label.add_theme_font_size_override("font_size", 12)
-	sw_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+	sw_label.text = "PRESCRIBED OPTIONS"
+	ThemeManager.apply_ui_font(sw_label, 12, "bold")
+	sw_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 	right_vbox.add_child(sw_label)
 
 	_switcher_hbox = HBoxContainer.new()
@@ -323,13 +394,7 @@ func _build_ui() -> void:
 
 	# Diagnosis / Why This Helps Box
 	var why_panel := PanelContainer.new()
-	var why_style := StyleBoxFlat.new()
-	why_style.bg_color = Color(0.06, 0.10, 0.16, 0.85)
-	why_style.border_color = Color(0.24, 0.44, 0.65, 0.45)
-	why_style.set_border_width_all(1)
-	why_style.set_corner_radius_all(8)
-	why_style.set_content_margin_all(12)
-	why_panel.add_theme_stylebox_override("panel", why_style)
+	ThemeManager.apply_broadcast_card_style(why_panel, ThemeManager.COLOR_ACCENT_GOLD, false, 10, 12)
 	right_vbox.add_child(why_panel)
 
 	var why_vbox := VBoxContainer.new()
@@ -338,14 +403,14 @@ func _build_ui() -> void:
 
 	_why_title_lbl = Label.new()
 	_why_title_lbl.text = "WHY THIS HELPS"
-	_why_title_lbl.add_theme_font_size_override("font_size", 13)
-	_why_title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	ThemeManager.apply_ui_font(_why_title_lbl, 12, "bold")
+	_why_title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 	why_vbox.add_child(_why_title_lbl)
 
 	_why_body_lbl = Label.new()
 	_why_body_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_why_body_lbl.add_theme_font_size_override("font_size", 14)
-	_why_body_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_ui_font(_why_body_lbl, 14, "regular")
+	_why_body_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	why_vbox.add_child(_why_body_lbl)
 
 	_evidence_box = VBoxContainer.new()
@@ -354,13 +419,7 @@ func _build_ui() -> void:
 
 	# Pro Feel Cue Box
 	var cue_panel := PanelContainer.new()
-	var cue_style := StyleBoxFlat.new()
-	cue_style.bg_color = Color(0.08, 0.16, 0.14, 0.85)
-	cue_style.border_color = Color(0.25, 0.80, 0.50, 0.40)
-	cue_style.set_border_width_all(1)
-	cue_style.set_corner_radius_all(8)
-	cue_style.set_content_margin_all(12)
-	cue_panel.add_theme_stylebox_override("panel", cue_style)
+	ThemeManager.apply_broadcast_card_style(cue_panel, ThemeManager.COLOR_ACCENT_EMERALD, false, 10, 12)
 	right_vbox.add_child(cue_panel)
 
 	var cue_vbox := VBoxContainer.new()
@@ -369,14 +428,14 @@ func _build_ui() -> void:
 
 	var cue_hdr := Label.new()
 	cue_hdr.text = "PRO FEEL CUE"
-	cue_hdr.add_theme_font_size_override("font_size", 12)
-	cue_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
+	ThemeManager.apply_ui_font(cue_hdr, 12, "bold")
+	cue_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_EMERALD)
 	cue_vbox.add_child(cue_hdr)
 
 	_cue_lbl = Label.new()
 	_cue_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	_cue_lbl.add_theme_font_size_override("font_size", 14)
-	_cue_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
+	ThemeManager.apply_ui_font(_cue_lbl, 14, "regular")
+	_cue_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	cue_vbox.add_child(_cue_lbl)
 
 	# Club Selector + Meta Row
@@ -385,35 +444,35 @@ func _build_ui() -> void:
 	right_vbox.add_child(club_hbox)
 
 	var club_lbl := Label.new()
-	club_lbl.text = "Club:"
-	club_lbl.add_theme_font_size_override("font_size", 15)
+	club_lbl.text = "CLUB"
+	ThemeManager.apply_ui_font(club_lbl, 13, "bold")
 	club_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	club_hbox.add_child(club_lbl)
 
 	_club_dropdown = OptionButton.new()
 	_club_dropdown.name = "ClubDropdown"
-	_club_dropdown.custom_minimum_size = Vector2(160, 40)
-	_club_dropdown.add_theme_font_size_override("font_size", 14)
+	_club_dropdown.focus_mode = Control.FOCUS_ALL
 	_populate_club_dropdown()
+	ThemeManager.apply_option_button_style(_club_dropdown, 14, Vector2(170, 42))
 	_club_dropdown.item_selected.connect(_on_club_selected)
 	club_hbox.add_child(_club_dropdown)
 
 	_club_lock_note_lbl = Label.new()
 	_club_lock_note_lbl.text = ""
 	_club_lock_note_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_club_lock_note_lbl.add_theme_font_size_override("font_size", 12)
+	ThemeManager.apply_ui_font(_club_lock_note_lbl, 12, "regular")
 	_club_lock_note_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_DIM)
 	club_hbox.add_child(_club_lock_note_lbl)
 
 	_meta_info_lbl = Label.new()
-	_meta_info_lbl.add_theme_font_size_override("font_size", 14)
-	_meta_info_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+	ThemeManager.apply_mono_font(_meta_info_lbl, 13, "medium")
+	_meta_info_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 	right_vbox.add_child(_meta_info_lbl)
 
 	_personal_best_lbl = Label.new()
 	_personal_best_lbl.name = "PersonalBestLabel"
-	_personal_best_lbl.add_theme_font_size_override("font_size", 14)
-	_personal_best_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	ThemeManager.apply_mono_font(_personal_best_lbl, 13, "bold")
+	_personal_best_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 	right_vbox.add_child(_personal_best_lbl)
 
 	var spacer := Control.new()
@@ -422,42 +481,73 @@ func _build_ui() -> void:
 
 	_start_drill_btn = Button.new()
 	_start_drill_btn.name = "StartDrillButton"
-	_start_drill_btn.text = "> START DRILL"
+	_start_drill_btn.text = "START DRILL"
+	_start_drill_btn.focus_mode = Control.FOCUS_ALL
 	_start_drill_btn.custom_minimum_size = Vector2(0, 56)
-	_start_drill_btn.add_theme_font_size_override("font_size", 20)
 	ThemeManager.apply_primary_button_style(_start_drill_btn, 10)
+	ThemeManager.apply_display_font(_start_drill_btn, 22, "bold")
+	_UIIcons.apply_button_icon(_start_drill_btn, "play_triangle", 18, Color("#F8FAFC"))
 	_start_drill_btn.pressed.connect(_on_start_drill_pressed)
 	right_vbox.add_child(_start_drill_btn)
 
 
 func _create_category_card(cat: Dictionary) -> PanelContainer:
 	var cat_id := str(cat["id"])
-	var accent: Color = cat.get("accent", ThemeManager.COLOR_TEXT_ACCENT)
+	var accent: Color = cat.get("accent", ThemeManager.COLOR_ACCENT_CYAN)
+	var media: Dictionary = CATEGORY_MEDIA.get(cat_id, {
+		"photo": "res://assets/images/menu/practice_color.png",
+		"icon": "target_reticle",
+		"tag": "SKILL DRILL"
+	})
+	_category_accents[cat_id] = accent
 
 	var panel := PanelContainer.new()
 	panel.name = "CategoryCard_%s" % cat_id
 	panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	panel.custom_minimum_size = Vector2(230, 104)
-	ThemeManager.apply_card_panel_style(panel, false, 10, 0, 0, 0, 0)
+	panel.custom_minimum_size = Vector2(230, 128)
+	panel.clip_contents = true
+	ThemeManager.apply_card_panel_style(panel, false, 12, 0, 0, 0, 0)
+
+	# Photographic background + dark scrim (UH6)
+	var photo_rect := TextureRect.new()
+	photo_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	photo_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	photo_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	photo_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var photo_path := str(media.get("photo", ""))
+	if not photo_path.is_empty() and ResourceLoader.exists(photo_path):
+		photo_rect.texture = load(photo_path)
+	panel.add_child(photo_rect)
+
+	var scrim_rect := TextureRect.new()
+	scrim_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	scrim_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	scrim_rect.stretch_mode = TextureRect.STRETCH_SCALE
+	scrim_rect.texture = ThemeManager.create_vertical_scrim_texture(0.38, 0.70, 0.95)
+	scrim_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panel.add_child(scrim_rect)
 
 	var btn := Button.new()
 	btn.name = "CategoryBtn_%s" % cat_id
+	btn.text = ""
+	btn.focus_mode = Control.FOCUS_ALL
 	btn.set_anchors_preset(Control.PRESET_FULL_RECT)
 	var empty_style := StyleBoxEmpty.new()
 	var hover_style := StyleBoxFlat.new()
-	hover_style.bg_color = Color(accent.r, accent.g, accent.b, 0.14)
-	hover_style.set_corner_radius_all(10)
+	hover_style.bg_color = Color(accent.r, accent.g, accent.b, 0.16)
+	hover_style.set_corner_radius_all(12)
 	btn.add_theme_stylebox_override("normal", empty_style)
 	btn.add_theme_stylebox_override("pressed", hover_style)
 	btn.add_theme_stylebox_override("hover", hover_style)
 	var focus_style := StyleBoxFlat.new()
 	focus_style.bg_color = Color(0, 0, 0, 0)
-	focus_style.border_color = Color(0.35, 0.82, 1.0, 0.95)
+	focus_style.border_color = ThemeManager.COLOR_BORDER_FOCUS
 	focus_style.set_border_width_all(2)
-	focus_style.set_corner_radius_all(10)
+	focus_style.set_corner_radius_all(12)
 	btn.add_theme_stylebox_override("focus", focus_style)
 	btn.pressed.connect(func(): select_category(cat_id))
 	panel.add_child(btn)
+	_UIMotion.bind_card_hover(panel, 1.015)
 
 	var margin := MarginContainer.new()
 	margin.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -477,34 +567,44 @@ func _create_category_card(cat: Dictionary) -> PanelContainer:
 	top_row.add_theme_constant_override("separation", 8)
 	vbox.add_child(top_row)
 
-	var icon_lbl := Label.new()
-	icon_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	icon_lbl.text = str(cat["icon"])
-	icon_lbl.add_theme_font_size_override("font_size", 22)
-	top_row.add_child(icon_lbl)
+	var icon_rect := _UIIcons.create_icon_rect(str(media.get("icon", "target_reticle")), 20, accent)
+	top_row.add_child(icon_rect)
 
-	var title_lbl := Label.new()
-	title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	title_lbl.text = str(cat["title"])
-	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title_lbl.add_theme_font_size_override("font_size", 16)
-	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_WHITE)
-	top_row.add_child(title_lbl)
+	var tag_lbl := Label.new()
+	tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tag_lbl.text = str(media.get("tag", "DRILL"))
+	tag_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_ui_font(tag_lbl, 11, "bold")
+	tag_lbl.add_theme_color_override("font_color", accent.lightened(0.2))
+	top_row.add_child(tag_lbl)
 
 	var best_lbl := Label.new()
 	best_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	best_lbl.text = ""
-	best_lbl.add_theme_font_size_override("font_size", 12)
-	best_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+	ThemeManager.apply_mono_font(best_lbl, 12, "bold")
+	best_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 	top_row.add_child(best_lbl)
 
-	var tag_lbl := Label.new()
-	tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tag_lbl.text = str(cat["tagline"])
-	tag_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-	tag_lbl.add_theme_font_size_override("font_size", 13)
-	tag_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
-	vbox.add_child(tag_lbl)
+	var mid_spacer := Control.new()
+	mid_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	mid_spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vbox.add_child(mid_spacer)
+
+	var title_lbl := Label.new()
+	title_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	title_lbl.text = str(cat["title"])
+	title_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_display_font(title_lbl, 21, "bold")
+	title_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	vbox.add_child(title_lbl)
+
+	var sub_tag_lbl := Label.new()
+	sub_tag_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sub_tag_lbl.text = str(cat["tagline"])
+	sub_tag_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	ThemeManager.apply_ui_font(sub_tag_lbl, 12, "regular")
+	sub_tag_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	vbox.add_child(sub_tag_lbl)
 
 	_category_cards[cat_id] = panel
 	_category_buttons[cat_id] = btn
@@ -574,7 +674,7 @@ func _set_difficulty(diff_id: String) -> void:
 
 func _update_difficulty_buttons() -> void:
 	for d_id in _diff_buttons.keys():
-		ThemeManager.apply_tab_button_style(_diff_buttons[d_id], d_id == _selected_difficulty, 8)
+		ThemeManager.apply_pill_tab_style(_diff_buttons[d_id], d_id == _selected_difficulty, ThemeManager.COLOR_ACCENT_EMERALD)
 
 
 func _refresh_player_data_status() -> void:
@@ -598,7 +698,7 @@ func _refresh_category_bests() -> void:
 		var primary_drill_id := str(cat.get("drills", ["fairway_finder"])[0])
 		if drills_prog.has(primary_drill_id):
 			var b: Dictionary = drills_prog[primary_drill_id]
-			lbl.text = "Best %s (%.0f%%)" % [str(b.get("best_grade", "")), float(b.get("best_accuracy", 0.0))]
+			lbl.text = "%s | %.0f%%" % [str(b.get("best_grade", "")), float(b.get("best_accuracy", 0.0))]
 		else:
 			lbl.text = ""
 
@@ -610,12 +710,16 @@ func _highlight_selected_category() -> void:
 		if panel == null:
 			continue
 		var is_sel := (cat_id == _selected_category_id)
-		var accent: Color = cat.get("accent", ThemeManager.COLOR_TEXT_ACCENT)
+		var accent: Color = cat.get("accent", ThemeManager.COLOR_ACCENT_CYAN)
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color(accent.r * 0.25, accent.g * 0.25, accent.b * 0.25, 0.92) if is_sel else ThemeManager.COLOR_GLASS_PANEL
-		style.border_color = accent if is_sel else ThemeManager.COLOR_GLASS_BORDER
+		style.bg_color = Color(0.06, 0.10, 0.15, 0.96)
+		style.border_color = accent if is_sel else ThemeManager.COLOR_BORDER_SUBTLE
 		style.set_border_width_all(2 if is_sel else 1)
-		style.set_corner_radius_all(10)
+		if is_sel:
+			style.border_width_top = 4
+			style.shadow_color = Color(accent.r, accent.g, accent.b, 0.35)
+			style.shadow_size = 12
+		style.set_corner_radius_all(12)
 		panel.add_theme_stylebox_override("panel", style)
 
 
@@ -667,27 +771,25 @@ func _refresh_briefing_panel() -> void:
 	_drill_desc_lbl.text = str(drill.get("short_desc", ""))
 	_cue_lbl.text = str(drill.get("coaching_cue", ""))
 
-	# Badge styling
 	var badge_style := StyleBoxFlat.new()
-	badge_style.set_corner_radius_all(6)
-	badge_style.content_margin_left = 10
-	badge_style.content_margin_right = 10
+	badge_style.set_corner_radius_all(999)
+	badge_style.content_margin_left = 12
+	badge_style.content_margin_right = 12
 	badge_style.content_margin_top = 4
 	badge_style.content_margin_bottom = 4
 	if _is_suggested_mode:
-		badge_style.bg_color = Color(0.28, 0.22, 0.06, 0.95)
-		badge_style.border_color = ThemeManager.COLOR_TEXT_GOLD
-		_briefing_badge_lbl.text = "* PERSONALIZED RECOMMENDATION"
-		_briefing_badge_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_GOLD)
+		badge_style.bg_color = Color(0.28, 0.20, 0.05, 0.95)
+		badge_style.border_color = ThemeManager.COLOR_ACCENT_GOLD
+		_briefing_badge_lbl.text = "PERSONALIZED RECOMMENDATION"
+		_briefing_badge_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD)
 	else:
-		badge_style.bg_color = Color(0.08, 0.20, 0.30, 0.95)
-		badge_style.border_color = ThemeManager.COLOR_TEXT_ACCENT
-		_briefing_badge_lbl.text = " PRESCRIBED DRILL"
-		_briefing_badge_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+		badge_style.bg_color = Color(0.06, 0.16, 0.24, 0.95)
+		badge_style.border_color = ThemeManager.COLOR_ACCENT_CYAN
+		_briefing_badge_lbl.text = "PRESCRIBED DRILL"
+		_briefing_badge_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 	badge_style.set_border_width_all(1)
 	_briefing_badge_panel.add_theme_stylebox_override("panel", badge_style)
 
-	# Switcher tabs
 	for child in _switcher_hbox.get_children():
 		child.queue_free()
 
@@ -705,10 +807,10 @@ func _refresh_briefing_panel() -> void:
 			var prefix := "#1 Top Pick: " if i == 0 else "#%d Alt: " % (i + 1)
 			var tab := Button.new()
 			tab.text = prefix + str(d_info.get("name", d_id))
-			tab.custom_minimum_size = Vector2(0, 36)
+			tab.focus_mode = Control.FOCUS_ALL
+			tab.custom_minimum_size = Vector2(0, 38)
 			tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tab.add_theme_font_size_override("font_size", 12)
-			ThemeManager.apply_tab_button_style(tab, d_id == _selected_drill_id, 6)
+			ThemeManager.apply_pill_tab_style(tab, d_id == _selected_drill_id, ThemeManager.COLOR_ACCENT_GOLD)
 			var captured_rec := rec_item
 			tab.pressed.connect(func():
 				_active_diagnosis_reason = str(captured_rec.get("reason", ""))
@@ -723,14 +825,13 @@ func _refresh_briefing_panel() -> void:
 			var d_id := str(cd.get("id", ""))
 			var tab := Button.new()
 			tab.text = ("Primary: " if i == 0 else "Alt: ") + str(cd.get("name", d_id))
-			tab.custom_minimum_size = Vector2(0, 36)
+			tab.focus_mode = Control.FOCUS_ALL
+			tab.custom_minimum_size = Vector2(0, 38)
 			tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			tab.add_theme_font_size_override("font_size", 13)
-			ThemeManager.apply_tab_button_style(tab, d_id == _selected_drill_id, 6)
+			ThemeManager.apply_pill_tab_style(tab, d_id == _selected_drill_id, ThemeManager.COLOR_ACCENT_CYAN)
 			tab.pressed.connect(func(): select_drill(d_id))
 			_switcher_hbox.add_child(tab)
 
-	# Diagnosis / Evidence Box
 	for child in _evidence_box.get_children():
 		child.queue_free()
 
@@ -741,29 +842,27 @@ func _refresh_briefing_panel() -> void:
 			var ev_lbl := Label.new()
 			ev_lbl.text = "| " + str(ev)
 			ev_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD
-			ev_lbl.add_theme_font_size_override("font_size", 13)
-			ev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+			ThemeManager.apply_mono_font(ev_lbl, 12, "medium")
+			ev_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN)
 			_evidence_box.add_child(ev_lbl)
 	else:
 		_why_title_lbl.text = "WHY THIS HELPS"
 		_why_body_lbl.text = str(drill.get("why_it_helps", ""))
 
-	# Club selector
 	_select_club_in_dropdown(_selected_club)
 	var is_combine := str(drill.get("visual_mode", "")) == "combine"
 	_club_dropdown.disabled = is_combine
 	_club_lock_note_lbl.text = "Auto-rotates clubs per station" if is_combine else "Editable before or during drill"
 
-	# Meta info + personal best
 	var reps := int(drill.get("reps", 10))
 	var diff_name := Catalog.get_difficulty_display_name(_selected_difficulty)
-	_meta_info_lbl.text = "Format: %d Shots  |  Difficulty: %s  |  Live Combo & Trend Tracking" % [reps, diff_name]
+	_meta_info_lbl.text = "FORMAT: %d SHOTS  |  DIFFICULTY: %s  |  LIVE COMBO" % [reps, diff_name.to_upper()]
 
 	var best := ProgressStore.get_drill_best(_selected_player_name, _selected_drill_id)
 	if best.is_empty():
-		_personal_best_lbl.text = "Personal Best (%s): Not yet attempted - set your first mark!" % _selected_player_name
+		_personal_best_lbl.text = "PERSONAL BEST (%s): Not yet attempted" % _selected_player_name
 	else:
-		_personal_best_lbl.text = "Personal Best (%s): Grade %s | %d pts | %.0f%% Acc | %dx Best Streak (%d sessions)" % [
+		_personal_best_lbl.text = "PERSONAL BEST (%s): Grade %s | %d pts | %.0f%% Acc | %dx Streak (%d sessions)" % [
 			_selected_player_name,
 			str(best.get("best_grade", "D")),
 			int(best.get("best_score", 0)),
@@ -787,6 +886,11 @@ func _on_start_drill_pressed() -> void:
 
 
 func _on_back_pressed() -> void:
+	if has_node("/root/CareerManager"):
+		var cm = get_node("/root/CareerManager")
+		if not cm.pending_hub_return_context.is_empty():
+			SceneManager.change_scene("res://UI/CareerMode/career_hub.tscn")
+			return
 	SceneManager.change_scene(MAIN_MENU_SCENE)
 
 

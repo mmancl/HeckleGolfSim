@@ -1,78 +1,112 @@
-[gd_scene load_steps=2 format=3 uid="uid://bixsmx2mhvyyx"]
+[gd_scene format=3 uid="uid://bixsmx2mhvyyx"]
 
 [ext_resource type="Script" uid="uid://c4x21hwwd33mk" path="res://UI/SessionPopUp/session_pop_up.gd" id="1_l0gqt"]
 
 [node name="SessionPopUp" type="CenterContainer"]
 process_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 script = ExtResource("1_l0gqt")
 
 [node name="PanelContainer" type="PanelContainer" parent="."]
-self_modulate = Color(0.442911, 0.442911, 0.442911, 1)
+custom_minimum_size = Vector2(520, 0)
 layout_mode = 2
+clip_contents = true
 
-[node name="MarginContainer" type="MarginContainer" parent="PanelContainer"]
+[node name="OuterVBox" type="VBoxContainer" parent="PanelContainer"]
 layout_mode = 2
-theme_override_constants/margin_left = 20
+theme_override_constants/separation = 0
+
+[node name="TopAccentBar" type="ColorRect" parent="PanelContainer/OuterVBox"]
+custom_minimum_size = Vector2(0, 4)
+layout_mode = 2
+color = Color(0.063, 0.725, 0.506, 1)
+
+[node name="MarginContainer" type="MarginContainer" parent="PanelContainer/OuterVBox"]
+layout_mode = 2
+theme_override_constants/margin_left = 24
 theme_override_constants/margin_top = 20
-theme_override_constants/margin_right = 20
+theme_override_constants/margin_right = 24
 theme_override_constants/margin_bottom = 20
 
-[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/MarginContainer"]
+[node name="VBoxContainer" type="VBoxContainer" parent="PanelContainer/OuterVBox/MarginContainer"]
 layout_mode = 2
-theme_override_constants/separation = 12
+theme_override_constants/separation = 14
 
-[node name="Label3" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer"]
+[node name="HeaderHBox" type="HBoxContainer" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "Session Recorder"
-horizontal_alignment = 1
+theme_override_constants/separation = 10
 
-[node name="PlayerName" type="HBoxContainer" parent="PanelContainer/MarginContainer/VBoxContainer"]
+[node name="HeaderIconSlot" type="CenterContainer" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
+custom_minimum_size = Vector2(28, 28)
 layout_mode = 2
 
-[node name="Label" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer/PlayerName"]
-layout_mode = 2
-text = "Player Name: "
-
-[node name="PlayerNameInput" type="LineEdit" parent="PanelContainer/MarginContainer/VBoxContainer/PlayerName"]
-custom_minimum_size = Vector2(0, 30)
+[node name="Label3" type="Label" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/HeaderHBox"]
 layout_mode = 2
 size_flags_horizontal = 3
+theme_override_font_sizes/font_size = 24
+text = "SESSION RECORDER"
+
+[node name="Label" type="Label" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
+layout_mode = 2
+text = "Choose a player name and export directory to save shot telemetry."
+autowrap_mode = 3
+
+[node name="PlayerName" type="VBoxContainer" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="Label" type="Label" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/PlayerName"]
+layout_mode = 2
+text = "Player Name"
+
+[node name="PlayerNameInput" type="LineEdit" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/PlayerName"]
+custom_minimum_size = Vector2(0, 48)
+layout_mode = 2
+size_flags_horizontal = 3
+focus_mode = 2
 placeholder_text = "Player1"
 
-[node name="Label" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer"]
+[node name="Directory" type="VBoxContainer" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
 layout_mode = 2
-text = "Please provide a directory to save your session to."
-horizontal_alignment = 1
+theme_override_constants/separation = 6
 
-[node name="Directory" type="HBoxContainer" parent="PanelContainer/MarginContainer/VBoxContainer"]
+[node name="Label" type="Label" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Directory"]
 layout_mode = 2
+text = "Export Directory"
 
-[node name="Label" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer/Directory"]
-layout_mode = 2
-text = "Directory: "
-
-[node name="DirectoryInput" type="LineEdit" parent="PanelContainer/MarginContainer/VBoxContainer/Directory"]
-custom_minimum_size = Vector2(0, 30)
+[node name="DirectoryInput" type="LineEdit" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Directory"]
+custom_minimum_size = Vector2(0, 48)
 layout_mode = 2
 size_flags_horizontal = 3
+focus_mode = 2
+placeholder_text = "C:/Path/To/Sessions"
 
-[node name="Buttons" type="HBoxContainer" parent="PanelContainer/MarginContainer/VBoxContainer"]
-layout_mode = 2
-theme_override_constants/separation = 34
-alignment = 1
-
-[node name="OKButton" type="Button" parent="PanelContainer/MarginContainer/VBoxContainer/Buttons"]
-layout_mode = 2
-text = "OK"
-
-[node name="CancelButton" type="Button" parent="PanelContainer/MarginContainer/VBoxContainer/Buttons"]
-layout_mode = 2
-text = "Cancel"
-
-[node name="Label2" type="Label" parent="PanelContainer/MarginContainer/VBoxContainer"]
+[node name="Label2" type="Label" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
+visible = false
 layout_mode = 2
 horizontal_alignment = 1
+autowrap_mode = 3
 
-[connection signal="pressed" from="PanelContainer/MarginContainer/VBoxContainer/Buttons/OKButton" to="." method="_on_ok_button_pressed"]
-[connection signal="pressed" from="PanelContainer/MarginContainer/VBoxContainer/Buttons/CancelButton" to="." method="_on_cancel_button_pressed"]
+[node name="Buttons" type="HBoxContainer" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer"]
+layout_mode = 2
+theme_override_constants/separation = 14
+alignment = 2
+
+[node name="CancelButton" type="Button" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Buttons"]
+custom_minimum_size = Vector2(130, 46)
+layout_mode = 2
+focus_mode = 2
+text = "Cancel"
+
+[node name="OKButton" type="Button" parent="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Buttons"]
+custom_minimum_size = Vector2(150, 46)
+layout_mode = 2
+focus_mode = 2
+text = "Save Session"
+
+[connection signal="pressed" from="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Buttons/OKButton" to="." method="_on_ok_button_pressed"]
+[connection signal="pressed" from="PanelContainer/OuterVBox/MarginContainer/VBoxContainer/Buttons/CancelButton" to="." method="_on_cancel_button_pressed"]

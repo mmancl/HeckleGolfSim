@@ -17,6 +17,7 @@ public partial class TestSquareBle : Node
         TestCommandBuilder();
         TestDeviceNameMatching();
         TestBluetoothClientFactoryAndAppleClientSafeInit();
+        TestPutterHandlingAndSessionResend();
 
         GD.Print("==================================================");
         GD.Print("ALL SQUARE BLE & PROTOCOL TESTS PASSED SUCCESSFULLY!");
@@ -275,5 +276,129 @@ public partial class TestSquareBle : Node
         appleClient.DisposeAsync().AsTask().GetAwaiter().GetResult();
 
         GD.Print("PASS: Bluetooth Client Factory and Apple BLE safe lazy initialization verified.");
+    }
+
+    private static void TestPutterHandlingAndSessionResend()
+    {
+        GD.Print("\n--- Test 7: Putter Club Resend & Low-Speed Negative VLA Parsing ---");
+
+        // 1. Putter club code constant & command hex
+        var putterCmd = SquareCommandBuilder.Club(0x02, SquareCommandBuilder.PutterClubCode, 0);
+        if (Convert.ToHexString(putterCmd) != "118202010700000000")
+            throw new Exception($"Putter Club hex mismatch: {Convert.ToHexString(putterCmd)}");
+
+        // 2. Low-speed (<= 20 m/s) 0x37 shot with slight negative VLA (-1.50 deg) should be accepted
+        // Speed = 3.00 m/s (300 = 0x012C), VLA = -1.50 deg (-150 = 0xFF6A)
+        byte[] lowSpeedNegVla = [
+            0x11, 0x02, 0x37,
+            0x2C, 0x01,
+            0x6A, 0xFF,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00
+        ];
+        if (!SquareProtocol.TryParseShot(lowSpeedNegVla, out var lowMetrics))
+            throw new Exception("Low-speed 0x37 shot with slight negative VLA (-1.5 deg) should be plausible!");
+        if (MathF.Abs(lowMetrics.BallSpeedMps - 3.0f) > 0.01f)
+            throw new Exception($"Expected 3.0 m/s, got {lowMetrics.BallSpeedMps}");
+
+        // High-speed (> 20 m/s) 0x37 shot with negative VLA should still be rejected
+        // Speed = 30.00 m/s (3000 = 0x0BB8), VLA = -1.50 deg (-150 = 0xFF6A)
+        byte[] highSpeedNegVla = [
+            0x11, 0x02, 0x37,
+            0xB8, 0x0B,
+            0x6A, 0xFF,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00
+        ];
+        if (SquareProtocol.TryParseShot(highSpeedNegVla, out _))
+            throw new Exception("High-speed 0x37 shot with negative VLA should be rejected!");
+
+        // 3. Session resends Club("0107") when SetClubAsync("0107") is called again and after a putt shot
+        var mockClient = new MockBluetoothGattClient();
+        var options = SquareConnectionOptions.Default with
+        {
+            ConnectionClubDelay = TimeSpan.Zero,
+            ConnectionReadyDelay = TimeSpan.Zero,
+            HeartbeatInterval = System.Threading.Timeout.InfiniteTimeSpan,
+            WatchdogInterval = System.Threading.Timeout.InfiniteTimeSpan
+        };
+        var session = new SquareConnectionSession(
+            mockClient,
+            options,
+            (_, _) => System.Threading.Tasks.Task.CompletedTask);
+
+        session.SetClubAsync(SquareCommandBuilder.PutterClubCode).GetAwaiter().GetResult();
+        session.ConnectToDeviceAsync("MOCK_OMNI").GetAwaiter().GetResult();
+        mockClient.WrittenCommands.Clear();
+
+        // Calling SetClubAsync("0107") again while already on "0107" must still send Club("0107")
+        session.SetClubAsync(SquareCommandBuilder.PutterClubCode).GetAwaiter().GetResult();
+        if (!mockClient.WrittenCommands.Exists(c => c.StartsWith("1182") && c.Contains("0107")))
+            throw new Exception("SetClubAsync('0107') did not resend Club command when already on putter!");
+
+        mockClient.WrittenCommands.Clear();
+
+        // Emit a putt shot; DispatchShotAsync should re-send Club("0107") before DetectBall("1181")
+        byte[] puttPacket = [
+            0x11, 0x02, 0x13,
+            0x2C, 0x01, // 3.00 m/s
+            0x64, 0x00, // 1.00 deg
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00,
+            0x00, 0x00
+        ];
+        var shotTcs = new System.Threading.Tasks.TaskCompletionSource<bool>(System.Threading.Tasks.TaskCreationOptions.RunContinuationsAsynchronously);
+        session.ShotReceived += _ => shotTcs.TrySetResult(true);
+        mockClient.RaiseNotification(SquareConnectionOptions.Default.EventCharacteristicUuid, puttPacket);
+        if (!shotTcs.Task.Wait(TimeSpan.FromSeconds(2)))
+            throw new Exception("Timed out waiting for putt shot dispatch!");
+
+        // Give DispatchShotAsync a moment to finish post-shot re-arm
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(2);
+        while (DateTime.UtcNow < deadline && !mockClient.WrittenCommands.Exists(c => c.StartsWith("1181")))
+        {
+            System.Threading.Thread.Sleep(10);
+        }
+
+        var clubIdx = mockClient.WrittenCommands.FindIndex(c => c.StartsWith("1182") && c.Contains("0107"));
+        var detectIdx = mockClient.WrittenCommands.FindIndex(c => c.StartsWith("1181"));
+        if (clubIdx < 0 || detectIdx < 0 || clubIdx > detectIdx)
+            throw new Exception($"Expected Club('0107') before DetectBall after putt shot. Commands: {string.Join(", ", mockClient.WrittenCommands)}");
+
+        session.DisposeAsync().AsTask().GetAwaiter().GetResult();
+        GD.Print("PASS: Putter club resend and low-speed negative VLA handling verified.");
+    }
+
+    private sealed class MockBluetoothGattClient : LaunchMonitors.Common.Bluetooth.IBluetoothGattClient
+    {
+        public System.Collections.Generic.List<string> WrittenCommands { get; } = new();
+
+        public event Action<LaunchMonitors.Common.Bluetooth.BluetoothDevice>? DeviceDiscovered;
+        public event Action<LaunchMonitors.Common.Bluetooth.BluetoothCharacteristicValue>? CharacteristicValueChanged;
+        public event Action? Disconnected;
+
+        public void RaiseNotification(Guid uuid, byte[] data) =>
+            CharacteristicValueChanged?.Invoke(new LaunchMonitors.Common.Bluetooth.BluetoothCharacteristicValue(uuid, data));
+
+        public System.Threading.Tasks.Task StartScanAsync(LaunchMonitors.Common.Bluetooth.BluetoothScanOptions options, System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.CompletedTask;
+        public System.Threading.Tasks.Task StopScanAsync(System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.CompletedTask;
+        public System.Threading.Tasks.Task ConnectAsync(string deviceId, LaunchMonitors.Common.Bluetooth.BluetoothConnectionOptions options, System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.CompletedTask;
+        public System.Threading.Tasks.Task DisconnectAsync(System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.CompletedTask;
+        public System.Threading.Tasks.Task<byte[]> ReadCharacteristicAsync(Guid characteristicUuid, System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.FromResult(Array.Empty<byte>());
+        public System.Threading.Tasks.Task SubscribeToCharacteristicAsync(Guid characteristicUuid, System.Threading.CancellationToken cancellationToken) => System.Threading.Tasks.Task.CompletedTask;
+        public System.Threading.Tasks.Task WriteCharacteristicAsync(Guid characteristicUuid, byte[] value, LaunchMonitors.Common.Bluetooth.BluetoothWriteMode writeMode, System.Threading.CancellationToken cancellationToken)
+        {
+            WrittenCommands.Add(Convert.ToHexString(value));
+            return System.Threading.Tasks.Task.CompletedTask;
+        }
+        public System.Threading.Tasks.ValueTask DisposeAsync() => System.Threading.Tasks.ValueTask.CompletedTask;
     }
 }

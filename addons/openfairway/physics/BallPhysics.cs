@@ -17,6 +17,9 @@ public partial class BallPhysics : RefCounted
     public const float SIMULATION_DT = 1.0f / SIMULATION_HZ;
     public const float SPIN_DECAY_TAU = 35.0f;  // Spin decay time constant (seconds)
     public const float LATERAL_MAGNUS_SCALE = 1.65f; // Lateral Magnus scaling for realistic slice/hook curvature
+    public const float PUTT_HIGH_SPEED_THRESHOLD_MPS = 2.7f; // ~6.0 mph: short putts below this use pure constant rolling friction
+    public const float PUTT_EXCESS_SPEED_DRAG_COEFF = 0.30f; // Progressive turf resistance above threshold for long putts
+    public const float PUTT_HIGH_SPEED_FRICTION_MAX_MULT = 4.5f;
     public static float SPIN_DRAG_MULTIPLIER_COEFF => FlightAerodynamicsModel.SpinDragMultiplierCoeff;
     public static float SPIN_DRAG_MULTIPLIER_MAX => FlightAerodynamicsModel.SpinDragMultiplierMax;
     public static float SPIN_DRAG_MULTIPLIER_HIGH_SPIN_MAX => FlightAerodynamicsModel.SpinDragMultiplierHighSpinMax;
@@ -135,6 +138,19 @@ public partial class BallPhysics : RefCounted
         }
 
         return grassDrag + friction;
+    }
+
+    /// <summary>
+    /// Progressive rolling-resistance multiplier for putts above the short-putt speed threshold.
+    /// Keeps short putts unchanged while taming excessive rollout on long 20+ ft lag putts.
+    /// </summary>
+    public static float GetPuttRollingFrictionMultiplier(float flatSpeedMps)
+    {
+        if (flatSpeedMps <= PUTT_HIGH_SPEED_THRESHOLD_MPS)
+            return 1.0f;
+
+        float excessSpeed = flatSpeedMps - PUTT_HIGH_SPEED_THRESHOLD_MPS;
+        return Mathf.Min(1.0f + PUTT_EXCESS_SPEED_DRAG_COEFF * excessSpeed * excessSpeed, PUTT_HIGH_SPEED_FRICTION_MAX_MULT);
     }
 
     private Vector3 CalculateFrictionForce(
@@ -466,8 +482,10 @@ public partial class BallPhysics : RefCounted
         if (parameters.IsPutt)
         {
             Vector3 flatVelocity = velocity - parameters.FloorNormal * velocity.Dot(parameters.FloorNormal);
-            Vector3 frictionDir = flatVelocity.Length() > 0.01f ? flatVelocity.Normalized() : Vector3.Zero;
-            return frictionDir * (-parameters.RollingFriction * MASS * 9.81f);
+            float flatSpeed = flatVelocity.Length();
+            Vector3 frictionDir = flatSpeed > 0.01f ? flatVelocity / flatSpeed : Vector3.Zero;
+            float puttFrictionMult = GetPuttRollingFrictionMultiplier(flatSpeed);
+            return frictionDir * (-parameters.RollingFriction * puttFrictionMult * MASS * 9.81f);
         }
 
         if (tangentVelMag < rp.TangentVelocityThreshold)

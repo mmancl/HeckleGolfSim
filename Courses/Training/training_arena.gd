@@ -12,6 +12,7 @@ const Recommender = preload("res://Courses/Training/training_recommendation_engi
 const ShotEvaluator = preload("res://Courses/Training/training_shot_evaluator.gd")
 const PlayerScene = preload("res://Player/player.tscn")
 const FlagBuilder = preload("res://Courses/Range/flag_builder.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
 const YARD_TO_M := 0.9144
 const M_TO_YDS := 1.09361
 const TARGET_ARROW_BASE_Y := 4.1
@@ -1764,7 +1765,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_fire_simulated_shot()
 				get_viewport().set_input_as_handled()
 		elif event.keycode == KEY_ESCAPE:
-			SceneManager.change_scene(TRAINING_MENU_SCENE)
+			_exit_training_arena()
 			get_viewport().set_input_as_handled()
 
 
@@ -2273,6 +2274,42 @@ func _setup_ui() -> void:
 	_hud_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_hud_layer.add_child(_hud_control)
 
+	# 0. Top-Left Exit / Reset Pill Bar (Safe-zone anchored)
+	var tl_bar := PanelContainer.new()
+	tl_bar.name = "TopLeftActionBar"
+	tl_bar.anchor_left = 0.0; tl_bar.anchor_right = 0.0
+	tl_bar.anchor_top = 0.0; tl_bar.anchor_bottom = 0.0
+	tl_bar.offset_left = 20; tl_bar.offset_top = 14
+	tl_bar.offset_right = 230; tl_bar.offset_bottom = 66
+	ThemeManager.apply_broadcast_card_style(tl_bar, ThemeManager.COLOR_ACCENT_EMERALD, false, 12, 8)
+	_hud_control.add_child(tl_bar)
+
+	var tl_hb := HBoxContainer.new()
+	tl_hb.add_theme_constant_override("separation", 8)
+	tl_bar.add_child(tl_hb)
+
+	var tl_exit_btn := Button.new()
+	tl_exit_btn.name = "TopLeftExitButton"
+	tl_exit_btn.text = "EXIT"
+	tl_exit_btn.focus_mode = Control.FOCUS_ALL
+	tl_exit_btn.custom_minimum_size = Vector2(92, 36)
+	ThemeManager.apply_nav_button_style(tl_exit_btn, 8)
+	tl_exit_btn.add_theme_font_size_override("font_size", 12)
+	_UIIcons.apply_button_icon(tl_exit_btn, "arrow_left", 14, ThemeManager.COLOR_TEXT_PRIMARY)
+	tl_exit_btn.pressed.connect(_exit_training_arena)
+	tl_hb.add_child(tl_exit_btn)
+
+	var tl_reset_btn := Button.new()
+	tl_reset_btn.name = "TopLeftResetButton"
+	tl_reset_btn.text = "RESET"
+	tl_reset_btn.focus_mode = Control.FOCUS_ALL
+	tl_reset_btn.custom_minimum_size = Vector2(92, 36)
+	ThemeManager.apply_secondary_button_style(tl_reset_btn, 8)
+	tl_reset_btn.add_theme_font_size_override("font_size", 12)
+	_UIIcons.apply_button_icon(tl_reset_btn, "refresh", 14, ThemeManager.COLOR_ACCENT_CYAN)
+	tl_reset_btn.pressed.connect(_start_new_drill_session)
+	tl_hb.add_child(tl_reset_btn)
+
 	# 1. Top Scoreboard + Shot Timeline
 	var top_vbox := VBoxContainer.new()
 	top_vbox.anchor_left = 0.5; top_vbox.anchor_right = 0.5
@@ -2287,7 +2324,7 @@ func _setup_ui() -> void:
 	var score_panel := PanelContainer.new()
 	score_panel.name = "ScoreboardPanel"
 	score_panel.custom_minimum_size = Vector2(940, 82)
-	ThemeManager.apply_card_panel_style(score_panel, false, 10, 18, 8, 18, 8)
+	ThemeManager.apply_broadcast_card_style(score_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 12, 10)
 	top_vbox.add_child(score_panel)
 
 	var score_hbox := HBoxContainer.new()
@@ -2382,7 +2419,7 @@ func _setup_ui() -> void:
 	coach_panel.grow_vertical = Control.GROW_DIRECTION_BOTH
 	coach_panel.offset_left = -290; coach_panel.offset_right = -20
 	coach_panel.offset_top = -150; coach_panel.offset_bottom = 130
-	ThemeManager.apply_card_panel_style(coach_panel, false, 10, 14, 12, 14, 12)
+	ThemeManager.apply_broadcast_card_style(coach_panel, ThemeManager.COLOR_ACCENT_EMERALD, false, 12, 14)
 	_hud_control.add_child(coach_panel)
 
 	var coach_vbox := VBoxContainer.new()
@@ -2391,8 +2428,8 @@ func _setup_ui() -> void:
 
 	var coach_hdr := Label.new()
 	coach_hdr.text = "COACH BRIEFING"
-	coach_hdr.add_theme_font_size_override("font_size", 13)
-	coach_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_ACCENT)
+	ThemeManager.apply_ui_font(coach_hdr, 12, "bold")
+	coach_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
 	coach_vbox.add_child(coach_hdr)
 
 	_coach_target_lbl = Label.new()
@@ -2477,7 +2514,7 @@ func _setup_ui() -> void:
 	gauge_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	gauge_panel.offset_left = -280; gauge_panel.offset_right = 280
 	gauge_panel.offset_top = -170; gauge_panel.offset_bottom = -94
-	ThemeManager.apply_card_panel_style(gauge_panel, false, 10, 14, 6, 14, 6)
+	ThemeManager.apply_broadcast_card_style(gauge_panel, ThemeManager.COLOR_ACCENT_CYAN, false, 12, 10)
 	_hud_control.add_child(gauge_panel)
 
 	var gauge_vbox := VBoxContainer.new()
@@ -2523,7 +2560,7 @@ func _setup_ui() -> void:
 	ctrl_panel.grow_vertical = Control.GROW_DIRECTION_BEGIN
 	ctrl_panel.offset_left = -370; ctrl_panel.offset_right = 370
 	ctrl_panel.offset_top = -84; ctrl_panel.offset_bottom = -16
-	ThemeManager.apply_card_panel_style(ctrl_panel, false, 10, 14, 8, 14, 8)
+	ThemeManager.apply_broadcast_card_style(ctrl_panel, ThemeManager.COLOR_BORDER_SUBTLE, false, 12, 10)
 	_hud_control.add_child(ctrl_panel)
 
 	var ctrl_hbox := HBoxContainer.new()
@@ -2550,7 +2587,7 @@ func _setup_ui() -> void:
 	change_btn.text = "CHANGE DRILL"
 	change_btn.custom_minimum_size = Vector2(142, 46)
 	ThemeManager.apply_nav_button_style(change_btn, 8)
-	change_btn.pressed.connect(func(): SceneManager.change_scene(TRAINING_MENU_SCENE))
+	change_btn.pressed.connect(_exit_training_arena)
 	ctrl_hbox.add_child(change_btn)
 
 	_theme_btn = Button.new()
@@ -2582,8 +2619,24 @@ func _setup_ui() -> void:
 	menu_btn.text = "MAIN MENU"
 	menu_btn.custom_minimum_size = Vector2(124, 46)
 	ThemeManager.apply_danger_button_style(menu_btn, 8)
-	menu_btn.pressed.connect(func(): SceneManager.change_scene(MAIN_MENU_SCENE))
+	menu_btn.pressed.connect(func():
+		if has_node("/root/CareerManager"):
+			var cm = get_node("/root/CareerManager")
+			if not cm.pending_hub_return_context.is_empty():
+				SceneManager.change_scene("res://UI/CareerMode/career_hub.tscn")
+				return
+		SceneManager.change_scene(MAIN_MENU_SCENE)
+	)
 	ctrl_hbox.add_child(menu_btn)
+
+
+func _exit_training_arena() -> void:
+	if has_node("/root/CareerManager"):
+		var cm = get_node("/root/CareerManager")
+		if not cm.pending_hub_return_context.is_empty():
+			SceneManager.change_scene("res://UI/CareerMode/career_hub.tscn")
+			return
+	SceneManager.change_scene(TRAINING_MENU_SCENE)
 
 
 func _make_stat_col(title_text: String, val_text: String, val_col: Color, val_size: int) -> Dictionary:
@@ -2593,13 +2646,13 @@ func _make_stat_col(title_text: String, val_text: String, val_col: Color, val_si
 	var t := Label.new()
 	t.text = title_text
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	t.add_theme_font_size_override("font_size", 11)
-	t.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	ThemeManager.apply_ui_font(t, 11, "bold")
+	t.add_theme_color_override("font_color", Color("#94A3B8"))
 	box.add_child(t)
 	var v := Label.new()
 	v.text = val_text
 	v.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	v.add_theme_font_size_override("font_size", val_size)
+	ThemeManager.apply_mono_font(v, val_size, "bold")
 	v.add_theme_color_override("font_color", val_col)
 	box.add_child(v)
 	return {"box": box, "val": v}
@@ -2741,23 +2794,26 @@ func _show_summary_modal(summary: Dictionary, save_res: Dictionary) -> void:
 	vbox.add_child(btn_row)
 
 	var replay_btn := Button.new()
-	replay_btn.text = "> PLAY AGAIN"
+	replay_btn.text = "PLAY AGAIN"
 	replay_btn.custom_minimum_size = Vector2(150, 46)
 	ThemeManager.apply_primary_button_style(replay_btn, 8)
+	_UIIcons.apply_button_icon(replay_btn, "play_triangle", 15, Color.WHITE)
 	replay_btn.pressed.connect(_start_new_drill_session)
 	btn_row.add_child(replay_btn)
 
 	var next_btn := Button.new()
-	next_btn.text = "* NEXT SUGGESTED"
+	next_btn.text = "NEXT SUGGESTED"
 	next_btn.custom_minimum_size = Vector2(175, 46)
 	ThemeManager.apply_secondary_button_style(next_btn, 8)
+	_UIIcons.apply_button_icon(next_btn, "target_reticle", 15, ThemeManager.COLOR_ACCENT_CYAN)
 	next_btn.pressed.connect(_launch_next_suggested_drill)
 	btn_row.add_child(next_btn)
 
 	var hub_btn := Button.new()
-	hub_btn.text = "<- TRAINING HUB"
+	hub_btn.text = "TRAINING HUB"
 	hub_btn.custom_minimum_size = Vector2(155, 46)
 	ThemeManager.apply_nav_button_style(hub_btn, 8)
+	_UIIcons.apply_button_icon(hub_btn, "arrow_left", 15, ThemeManager.COLOR_TEXT_PRIMARY)
 	hub_btn.pressed.connect(func(): SceneManager.change_scene(TRAINING_MENU_SCENE))
 	btn_row.add_child(hub_btn)
 

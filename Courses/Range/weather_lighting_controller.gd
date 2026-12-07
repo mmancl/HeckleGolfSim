@@ -227,15 +227,16 @@ func _build_ui() -> void:
 	time_slider.tooltip_text = "Adjust Time of Day & Lighting (Night to Day)"
 	time_slider.value_changed.connect(_on_time_slider_value_changed)
 	time_slider.gui_input.connect(_on_time_slider_gui_input)
+	ThemeManager.apply_slider_style(time_slider, 18, 220)
 
-	# High visibility focus outline for controller navigation
+	# High visibility cyan focus outline matching design system
 	var slider_focus_sb = StyleBoxFlat.new()
 	slider_focus_sb.bg_color = Color(1.0, 1.0, 1.0, 0.04)
 	slider_focus_sb.border_width_left = 2
 	slider_focus_sb.border_width_top = 2
 	slider_focus_sb.border_width_right = 2
 	slider_focus_sb.border_width_bottom = 2
-	slider_focus_sb.border_color = Color(1.0, 0.84, 0.2, 0.95)
+	slider_focus_sb.border_color = ThemeManager.COLOR_BORDER_FOCUS
 	slider_focus_sb.corner_radius_top_left = 6
 	slider_focus_sb.corner_radius_top_right = 6
 	slider_focus_sb.corner_radius_bottom_left = 6
@@ -299,12 +300,12 @@ func _build_ui() -> void:
 	pill_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	pill_panel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	var pill_bg_style = StyleBoxFlat.new()
-	pill_bg_style.bg_color = Color(0.10, 0.11, 0.14, 0.92)
+	pill_bg_style.bg_color = Color(0.04, 0.068, 0.11, 0.92)
 	pill_bg_style.border_width_left = 1
 	pill_bg_style.border_width_top = 1
 	pill_bg_style.border_width_right = 1
 	pill_bg_style.border_width_bottom = 1
-	pill_bg_style.border_color = Color(0.85, 0.70, 0.20, 0.55)
+	pill_bg_style.border_color = Color(0.58, 0.64, 0.72, 0.35)
 	pill_bg_style.corner_radius_top_left = 10
 	pill_bg_style.corner_radius_top_right = 10
 	pill_bg_style.corner_radius_bottom_left = 10

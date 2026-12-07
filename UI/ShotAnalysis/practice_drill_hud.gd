@@ -2,6 +2,7 @@ class_name PracticeDrillHud
 extends PanelContainer
 
 const ShotAnalyticsEngineScript = preload("res://Utils/shot_analytics_engine.gd")
+const _UIIcons = preload("res://UI/Components/ui_icons.gd")
 
 signal closed()
 signal milestone_advanced(new_step: int)
@@ -37,13 +38,7 @@ func _ready() -> void:
 
 
 func _build_ui() -> void:
-	var panel_style := StyleBoxFlat.new()
-	panel_style.bg_color = Color(0.06, 0.09, 0.14, 0.92)
-	panel_style.border_color = Color(0.24, 0.78, 0.56, 0.85)
-	panel_style.set_border_width_all(2)
-	panel_style.set_corner_radius_all(10)
-	panel_style.set_content_margin_all(12)
-	add_theme_stylebox_override("panel", panel_style)
+	ThemeManager.apply_broadcast_card_style(self, ThemeManager.COLOR_ACCENT_EMERALD, true, 12, 14)
 
 	var vbox := VBoxContainer.new()
 	vbox.add_theme_constant_override("separation", 8)
@@ -54,16 +49,21 @@ func _build_ui() -> void:
 	header.add_theme_constant_override("separation", 8)
 	vbox.add_child(header)
 
+	header.add_child(_UIIcons.create_icon_rect("target_reticle", 18, ThemeManager.COLOR_ACCENT_EMERALD))
+
 	var title := Label.new()
-	title.text = "🎯 Range Practice Drill"
+	title.text = "RANGE PRACTICE DRILL"
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	title.add_theme_font_size_override("font_size", 15)
-	title.add_theme_color_override("font_color", Color(0.45, 0.95, 0.72))
+	ThemeManager.apply_display_font(title, 18, "bold")
+	title.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	header.add_child(title)
 
 	var close_btn := Button.new()
-	close_btn.text = "✕"
-	close_btn.custom_minimum_size = Vector2(28, 26)
+	close_btn.text = ""
+	close_btn.custom_minimum_size = Vector2(36, 36)
+	close_btn.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_icon_button_style(close_btn, 999, 6)
+	_UIIcons.apply_button_icon(close_btn, "close", 14, ThemeManager.COLOR_TEXT_SECONDARY)
 	close_btn.pressed.connect(func():
 		visible = false
 		closed.emit()
@@ -73,6 +73,7 @@ func _build_ui() -> void:
 	# Drill selector
 	_drill_selector = OptionButton.new()
 	_drill_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_option_button_style(_drill_selector, 13, Vector2(200, 40))
 	for i in range(DRILL_OPTIONS.size()):
 		var opt: Dictionary = DRILL_OPTIONS[i]
 		_drill_selector.add_item(str(opt["label"]), i)
@@ -87,8 +88,8 @@ func _build_ui() -> void:
 	_target_lbl = Label.new()
 	_target_lbl.text = "Target: ±2.0° Start Line"
 	_target_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_target_lbl.add_theme_font_size_override("font_size", 12)
-	_target_lbl.add_theme_color_override("font_color", Color(0.75, 0.85, 0.96))
+	ThemeManager.apply_ui_font(_target_lbl, 12, "semibold")
+	_target_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	vbox.add_child(_target_lbl)
 
 	# 10-Ball Rep Indicator Strip
@@ -98,22 +99,22 @@ func _build_ui() -> void:
 	_dot_panels.clear()
 	for i in range(10):
 		var dot := Panel.new()
-		dot.custom_minimum_size = Vector2(22, 14)
+		dot.custom_minimum_size = Vector2(22, 12)
 		dot.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_dots_hbox.add_child(dot)
 		_dot_panels.append(dot)
 
 	_stats_lbl = Label.new()
-	_stats_lbl.text = "Reps: 0/10 · Streak: 0 · Pass: 0%"
-	_stats_lbl.add_theme_font_size_override("font_size", 12)
-	_stats_lbl.add_theme_color_override("font_color", Color(0.95, 0.86, 0.45))
+	_stats_lbl.text = "REPS: 0/10  •  STREAK: 0  •  PASS: 0%"
+	ThemeManager.apply_mono_font(_stats_lbl, 12, "bold")
+	_stats_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
 	vbox.add_child(_stats_lbl)
 
 	_feedback_lbl = Label.new()
 	_feedback_lbl.text = "Hit a ball to evaluate your first rep."
 	_feedback_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_feedback_lbl.add_theme_font_size_override("font_size", 12)
-	_feedback_lbl.add_theme_color_override("font_color", Color(0.84, 0.90, 0.96))
+	ThemeManager.apply_ui_font(_feedback_lbl, 12, "medium")
+	_feedback_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
 	vbox.add_child(_feedback_lbl)
 
 	var footer := HBoxContainer.new()
@@ -122,13 +123,21 @@ func _build_ui() -> void:
 
 	var reset_btn := Button.new()
 	reset_btn.text = "Reset 10-Ball Block"
+	reset_btn.focus_mode = Control.FOCUS_ALL
+	reset_btn.custom_minimum_size = Vector2(150, 44)
+	ThemeManager.apply_nav_button_style(reset_btn, 8)
+	reset_btn.add_theme_font_size_override("font_size", 13)
 	reset_btn.pressed.connect(reset_block)
 	footer.add_child(reset_btn)
 
 	_advance_btn = Button.new()
 	_advance_btn.text = "Advance Milestone"
 	_advance_btn.visible = false
+	_advance_btn.focus_mode = Control.FOCUS_ALL
+	_advance_btn.custom_minimum_size = Vector2(150, 44)
 	_advance_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ThemeManager.apply_primary_button_style(_advance_btn, 8)
+	_advance_btn.add_theme_font_size_override("font_size", 13)
 	_advance_btn.pressed.connect(_on_advance_milestone_pressed)
 	footer.add_child(_advance_btn)
 
@@ -205,9 +214,9 @@ func evaluate_shot(shot_data: Dictionary) -> Dictionary:
 		_streak = 0
 
 	if _feedback_lbl != null:
-		var prefix: String = "✅ PASS" if passed else "❌ MISS"
+		var prefix: String = "PASS" if passed else "MISS"
 		_feedback_lbl.text = "%s (%s vs %s) — %s" % [prefix, str(eval_res.get("measured_text", "---")), str(eval_res.get("target_text", "---")), str(eval_res.get("feedback", ""))]
-		_feedback_lbl.add_theme_color_override("font_color", Color(0.45, 0.95, 0.68) if passed else Color(1.0, 0.60, 0.55))
+		_feedback_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS if passed else ThemeManager.COLOR_TEXT_DANGER)
 
 	if _target_lbl != null:
 		_target_lbl.text = "Target: %s" % str(eval_res.get("target_text", "---"))
@@ -236,7 +245,7 @@ func _refresh_ui() -> void:
 
 	var pct: int = int(round((float(pass_cnt) / float(maxi(1, _rep_results.size()))) * 100.0)) if not _rep_results.is_empty() else 0
 	if _stats_lbl != null:
-		_stats_lbl.text = "Reps: %d/10 · Streak: %d · Pass: %d%%" % [_rep_results.size(), _streak, pct]
+		_stats_lbl.text = "REPS: %d/10  •  STREAK: %d  •  PASS: %d%%" % [_rep_results.size(), _streak, pct]
 	if _advance_btn != null:
 		_advance_btn.visible = (_drill_id == "active_focus" and _rep_results.size() >= 10 and pass_cnt >= 7)
 

@@ -4,8 +4,11 @@ const MobilePerformance = preload("res://Utils/mobile_performance.gd")
 const OsmDownloadDialog = preload("res://Courses/OsmDownloadDialog/osm_download_dialog.gd")
 
 func _init() -> void:
+	call_deferred("_run_all")
+
+func _run_all() -> void:
 	print("--- Running test_download_settings_per_graphic_preset.gd ---")
-	test_download_preset_settings_isolation()
+	await test_download_preset_settings_isolation()
 	test_course_playback_matches_downloaded_settings()
 	print("ALL DOWNLOAD SETTINGS PER-GRAPHIC PRESET TESTS PASSED!")
 	quit(0)
@@ -16,15 +19,25 @@ func test_download_preset_settings_isolation() -> void:
 	
 	# Verify default preset settings dictionary structure
 	var defaults = dialog._get_default_preset_settings()
-	assert(defaults.has("low") and defaults.has("medium") and defaults.has("high"), "Must have low, medium, and high preset configurations")
+	assert(defaults.has("low") and defaults.has("medium") and defaults.has("high") and defaults.has("ultra"), "Must have low, medium, high, and ultra preset configurations")
 	
 	# Verify default values:
 	# Low: roads_buildings is false
 	# Medium: roads_buildings is true
 	# High: roads_buildings is true
+	# Ultra-only options: false on Low/Medium/High, true on Ultra
 	assert(defaults["low"]["generate_roads_buildings"] == false, "Low default must have roads_buildings disabled")
 	assert(defaults["medium"]["generate_roads_buildings"] == true, "Medium default must have roads_buildings enabled")
 	assert(defaults["high"]["generate_roads_buildings"] == true, "High default must have roads_buildings enabled")
+	assert(defaults["ultra"]["generate_roads_buildings"] == true, "Ultra default must have roads_buildings enabled")
+
+	for p in ["low", "medium", "high"]:
+		assert(defaults[p]["generate_ultra_fescue_wildflowers"] == false, "%s must default generate_ultra_fescue_wildflowers=false" % p)
+		assert(defaults[p]["generate_ultra_mountain_scenery"] == false, "%s must default generate_ultra_mountain_scenery=false" % p)
+	assert(defaults["ultra"]["generate_ultra_fescue_wildflowers"] == true, "Ultra must default generate_ultra_fescue_wildflowers=true")
+	assert(defaults["ultra"]["generate_ultra_mountain_scenery"] == true, "Ultra must default generate_ultra_mountain_scenery=true")
+	assert(defaults["ultra"]["max_trees"] == 9000.0, "Ultra must default max_trees=9000")
+	assert(defaults["high"]["max_trees"] == 6000.0, "High must remain untouched at max_trees=6000")
 
 	# Simulate customizing Medium preset: keep roads_buildings enabled, change trees to 3000
 	dialog._preset_settings = dialog._get_default_preset_settings()
@@ -40,6 +53,23 @@ func test_download_preset_settings_isolation() -> void:
 	assert(dialog._preset_settings["low"]["generate_roads_buildings"] == false, "Low must retain roads_buildings=false")
 	assert(dialog._preset_settings["medium"]["max_trees"] == 3000.0, "Medium custom trees must be retained independently")
 	assert(dialog._preset_settings["low"]["max_trees"] == 1000.0, "Low trees must remain unchanged")
+
+	# Regression test: switching High -> Ultra with live UI SpinBox & CheckBox nodes must NOT clobber Ultra checkboxes via value_changed signal!
+	var dialog_scene := load("res://Courses/OsmDownloadDialog/osm_download_dialog.tscn") as PackedScene
+	if dialog_scene != null:
+		var live_dlg := dialog_scene.instantiate()
+		root.add_child(live_dlg)
+		await process_frame
+		live_dlg._preset_settings = live_dlg._get_default_preset_settings()
+		live_dlg._current_preset = "high"
+		live_dlg._load_preset_to_ui("high")
+		assert(live_dlg.ultra_fescue_wildflowers_check.button_pressed == false, "High UI must show ultra fescue unchecked")
+		assert(live_dlg.ultra_mountain_scenery_check.button_pressed == false, "High UI must show ultra mountains unchecked")
+		live_dlg._apply_preset("ultra")
+		assert(live_dlg.ultra_fescue_wildflowers_check.button_pressed == true, "Switching High -> Ultra must check ultra fescue")
+		assert(live_dlg.ultra_mountain_scenery_check.button_pressed == true, "Switching High -> Ultra must check ultra mountains")
+		assert(live_dlg.tree_count_spin_box.value == 9000.0, "Switching High -> Ultra must set max trees to 9000")
+		live_dlg.free()
 
 	print("  PASS: Preset settings isolation verified")
 	dialog.free()

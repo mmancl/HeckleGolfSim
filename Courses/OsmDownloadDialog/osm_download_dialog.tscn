@@ -178,8 +178,8 @@ theme_override_constants/separation = 12
 
 [node name="RateLimitIcon" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer/RateLimitWarningPanel/RateLimitHBox"]
 layout_mode = 2
-theme_override_font_sizes/font_size = 22
-text = "⚠️"
+theme_override_font_sizes/font_size = 16
+text = "!"
 
 [node name="RateLimitLabel" type="Label" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer/RateLimitWarningPanel/RateLimitHBox"]
 unique_name_in_owner = true
@@ -239,7 +239,7 @@ unique_name_in_owner = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.85, 0.91, 0.98, 1)
 theme_override_font_sizes/font_size = 15
-text = "ℹ Generating a course can take a while. The simulator is downloading real-world map boundaries and creating a custom 3D course in real-time. If generation times out, please retry the download, and if it continues to fail, please log a bug."
+text = "Generating a course can take a while. The simulator is downloading real-world map boundaries and creating a custom 3D course in real-time. If generation times out, please retry the download, and if it continues to fail, please log a bug."
 autowrap_mode = 2
 
 [node name="ButtonHBox" type="HBoxContainer" parent="CenterContainer/PanelContainer/MarginContainer/VBoxContainer"]
@@ -294,7 +294,7 @@ grow_vertical = 2
 
 [node name="SettingsPanel" type="PanelContainer" parent="SettingsOverlay/SettingsCenter"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(760, 560)
+custom_minimum_size = Vector2(780, 720)
 layout_mode = 2
 theme_override_styles/panel = SubResource("StyleBoxFlat_bg")
 
@@ -318,14 +318,14 @@ layout_mode = 2
 size_flags_horizontal = 3
 theme_override_colors/font_color = Color(1, 1, 1, 1)
 theme_override_font_sizes/font_size = 22
-text = "⚙ Course Download & Generation Settings"
+text = "Course Download & Generation Settings"
 
 [node name="SettingsCloseButton" type="Button" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsHeaderHBox"]
 unique_name_in_owner = true
 custom_minimum_size = Vector2(36, 36)
 layout_mode = 2
 tooltip_text = "Close Settings (Esc)"
-text = "✕"
+text = ""
 
 [node name="WarningBanner" type="PanelContainer" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox"]
 layout_mode = 2
@@ -335,7 +335,7 @@ theme_override_styles/panel = SubResource("StyleBoxFlat_warn")
 layout_mode = 2
 theme_override_colors/font_color = Color(1, 0.84, 0.45, 1)
 theme_override_font_sizes/font_size = 13
-text = "⚠️ Configure search filtering and 3D course generation preferences. Changed generation options will be remembered and applied whenever downloading courses."
+text = "Configure search filtering and 3D course generation preferences. Changed generation options will be remembered and applied whenever downloading courses."
 autowrap_mode = 2
 
 [node name="SettingsScroll" type="ScrollContainer" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox"]
@@ -382,7 +382,7 @@ text = "Detail Preset:"
 
 [node name="BtnPresetLow" type="Button" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox/PresetButtonsHBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(100, 38)
+custom_minimum_size = Vector2(90, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 toggle_mode = true
@@ -391,7 +391,7 @@ text = "Low"
 
 [node name="BtnPresetMedium" type="Button" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox/PresetButtonsHBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(100, 38)
+custom_minimum_size = Vector2(90, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 toggle_mode = true
@@ -400,12 +400,21 @@ text = "Medium"
 
 [node name="BtnPresetHigh" type="Button" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox/PresetButtonsHBox"]
 unique_name_in_owner = true
-custom_minimum_size = Vector2(100, 38)
+custom_minimum_size = Vector2(90, 38)
 layout_mode = 2
 theme_override_font_sizes/font_size = 15
 toggle_mode = true
 button_pressed = false
 text = "High"
+
+[node name="BtnPresetUltra" type="Button" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox/PresetButtonsHBox"]
+unique_name_in_owner = true
+custom_minimum_size = Vector2(90, 38)
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+toggle_mode = true
+button_pressed = false
+text = "Ultra"
 
 [node name="TreeCountRow" type="HBoxContainer" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox"]
 layout_mode = 2
@@ -421,7 +430,7 @@ text = "# of Trees Generated (Max):"
 unique_name_in_owner = true
 custom_minimum_size = Vector2(130, 36)
 layout_mode = 2
-max_value = 12000.0
+max_value = 15000.0
 step = 50.0
 value = 6000.0
 rounded = true
@@ -430,7 +439,7 @@ rounded = true
 layout_mode = 2
 theme_override_colors/font_color = Color(0.6, 0.68, 0.76, 1)
 theme_override_font_sizes/font_size = 12
-text = "(Low: 1,000, Med: 2,500, High: 6,000)"
+text = "(Low: 1k, Med: 2.5k, High: 6k, Ultra: 9k)"
 
 [node name="WaterLongGrassCheck" type="CheckBox" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox"]
 unique_name_in_owner = true
@@ -479,6 +488,20 @@ layout_mode = 2
 theme_override_font_sizes/font_size = 15
 button_pressed = true
 text = " Generate roads & buildings (clubhouses, houses, commercial)"
+
+[node name="UltraFescueWildflowersCheck" type="CheckBox" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+button_pressed = false
+text = " Generate multi-tier native fescue crests, seed stalks & wildflowers (Ultra)"
+
+[node name="UltraMountainSceneryCheck" type="CheckBox" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox/CourseGenCard/CourseGenVBox"]
+unique_name_in_owner = true
+layout_mode = 2
+theme_override_font_sizes/font_size = 15
+button_pressed = false
+text = " Generate distant 3D mountain peaks & valley mist backdrop (Ultra)"
 
 [node name="HoleCountCard" type="PanelContainer" parent="SettingsOverlay/SettingsCenter/SettingsPanel/SettingsMargin/SettingsVBox/SettingsScroll/CardsVBox"]
 unique_name_in_owner = true
