@@ -6,19 +6,19 @@ uniform sampler2D DEPTH_TEXTURE : hint_depth_texture, repeat_disable, filter_nea
 uniform float depth_fade_distance : hint_range(0.0, 10.0) = 1.6;
 uniform float absorbance : hint_range(0.0, 10.0) = 3.2;
 
-// Natural golf pond absorption palette (dark slate-emerald & shoreline peat/silt)
-uniform vec3 shallow_color : source_color = vec3(0.12, 0.23, 0.18);
-uniform vec3 deep_color : source_color = vec3(0.03, 0.09, 0.11);
+// Natural golf pond absorption palette (deep dark olive-slate & calm reflection)
+uniform vec3 shallow_color : source_color = vec3(0.07, 0.14, 0.10);
+uniform vec3 deep_color : source_color = vec3(0.015, 0.045, 0.048);
 
-uniform float foam_amount : hint_range(0.0, 2.0) = 0.14;
-uniform vec3 foam_color : source_color = vec3(0.68, 0.74, 0.70);
+uniform float foam_amount : hint_range(0.0, 2.0) = 0.10;
+uniform vec3 foam_color : source_color = vec3(0.58, 0.64, 0.58);
 uniform sampler2D foam_noise : hint_default_white;
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.04;
+uniform float roughness : hint_range(0.0, 1.0) = 0.025;
 
 uniform sampler2D wave_texture;
 uniform float wave_scale = 8.0;
-uniform float height_scale = 0.025;
+uniform float height_scale = 0.014;
 varying float wave_height;
 varying vec3 uv_world_pos;
 
@@ -75,17 +75,17 @@ void fragment() {
 	vec3 base_water = mix(deep_color, shallow_color, depth_fade_blend);
 	// Darken neon legacy overrides if saved in older .tscn files
 	if (base_water.b > 0.55 && base_water.g > 0.45) {
-		base_water = mix(vec3(0.03, 0.09, 0.11), vec3(0.12, 0.23, 0.18), depth_fade_blend);
+		base_water = mix(vec3(0.015, 0.045, 0.048), vec3(0.07, 0.14, 0.10), depth_fade_blend);
 	}
-	vec3 sky_reflect_tint = vec3(0.22, 0.30, 0.36);
-	vec3 color_out = mix(base_water, sky_reflect_tint, fresnel * 0.55);
-	color_out = mix(color_out, foam_color, shore_edge * 0.22);
+	vec3 sky_reflect_tint = vec3(0.11, 0.16, 0.18);
+	vec3 color_out = mix(base_water, sky_reflect_tint, fresnel * 0.48);
+	color_out = mix(color_out, foam_color, shore_edge * 0.18);
 
 	ALBEDO = color_out;
 	ALPHA = clamp(max(alpha_blend, fresnel * 0.85) * water_presence, 0.0, 1.0);
-	METALLIC = is_ortho ? 0.05 : mix(0.15, 0.65, fresnel);
-	SPECULAR = is_ortho ? 0.05 : 0.75;
-	ROUGHNESS = is_ortho ? 0.65 : clamp(roughness + shore_edge * 0.25, 0.02, 0.40);
+	METALLIC = is_ortho ? 0.05 : mix(0.04, 0.28, fresnel);
+	SPECULAR = is_ortho ? 0.05 : 0.55;
+	ROUGHNESS = is_ortho ? 0.65 : clamp(roughness + 0.03 + shore_edge * 0.25, 0.05, 0.42);
 	NORMAL_MAP = ripple_n * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = is_ortho ? 0.0 : 0.55;
 }

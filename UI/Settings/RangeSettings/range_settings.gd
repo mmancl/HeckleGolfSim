@@ -53,6 +53,7 @@ var _wind_slider_lbl : Label = null
 var _fullscreen_check : CheckButton = null
 var _units_label : Label = null
 var _physics_ui_sync_callbacks : Array[Callable] = []
+var _toggle_setting_sync_callbacks : Array[Callable] = []
 var _physics_reset_status_lbl : Label = null
 var _sidebar_overlay : Control = null
 var _sidebar_rail : PanelContainer = null
@@ -166,7 +167,7 @@ const SETTING_TOOLTIPS := {
 
 	# Developer & Diagnostics
 	"debug_show_suspense_cone": "Displays a real-time 3D cone of vision projecting from the ball in the world. Green/Cyan indicates the hole is within the suspense vision cone; Red/Orange indicates the hole is outside the cone.",
-	"debug_show_hit_distance": "Enables the 'Hit Distance' button in helper menus and activates its shortcut keybind for testing and manual shot simulation.",
+	"debug_show_hit_distance": "Enables the 'Hit Menu' button in helper menus and activates its shortcut keybind for testing and manual shot simulation.",
 	"debug_logging_enabled": "When enabled, captures application version, hardware & OS analysis, file integrity checks, Bluetooth launch monitor telemetry, shot metrics, and engine errors to a diagnostic log file.",
 	"debug_log_path": "File path where diagnostic logs are written when Debug Logging is enabled.",
 	"osm_bypass": "Bypasses the 1 course per day rate limit for direct OpenStreetMap downloads. Requires entering developer verification passcode to unlock.",
@@ -356,6 +357,7 @@ func _on_reset_all_defaults_pressed() -> void:
 					GlobalSettings.reset_physics_defaults()
 				GlobalSettings.save_settings()
 			_sync_all_physics_controls()
+			_sync_all_toggle_setting_rows()
 			_sync_displayed_stats_checkboxes()
 			_UIToast.show_toast(self, "All settings reset to defaults", "info", 2.8)
 	)
@@ -968,11 +970,28 @@ func _ready() -> void:
 
 	# Add Close button dynamically to ButtonsHBox and style all buttons
 	if buttons_hbox != null:
+		var edit_hud_btn = Button.new()
+		edit_hud_btn.name = "EditHudLayoutButton"
+		edit_hud_btn.text = "Edit HUD Layout"
+		edit_hud_btn.custom_minimum_size = Vector2(180, 54)
+		edit_hud_btn.add_theme_font_size_override("font_size", 17)
+		edit_hud_btn.focus_mode = Control.FOCUS_ALL
+		edit_hud_btn.tooltip_text = "Drag & drop HUD panels anywhere on screen or pop them out to separate windows."
+		ThemeManager.apply_secondary_button_style(edit_hud_btn, 8)
+		_UIIcons.apply_button_icon(edit_hud_btn, "sliders", 18, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+		edit_hud_btn.pressed.connect(func():
+			request_close()
+			if has_node("/root/HudLayoutManager"):
+				get_node("/root/HudLayoutManager").set_edit_mode(true)
+		)
+		buttons_hbox.add_child(edit_hud_btn)
+		buttons_hbox.move_child(edit_hud_btn, 0)
+
 		var reset_btn = buttons_hbox.get_node_or_null("ResetLayoutButton")
 		if reset_btn != null:
 			reset_btn.custom_minimum_size = Vector2(170, 54)
 			reset_btn.add_theme_font_size_override("font_size", 18)
-			reset_btn.tooltip_text = "Reset the HUD tile layout on the driving range back to default positions."
+			reset_btn.tooltip_text = "Reset all HUD panels, pop-out windows, and stat tiles back to default locations."
 			ThemeManager.apply_secondary_button_style(reset_btn, 8)
 
 		var exit_btn = buttons_hbox.get_node_or_null("ExitButton")
@@ -1072,6 +1091,7 @@ func _on_settings_opened() -> void:
 		return
 	_last_opened_msec = now
 	_sync_all_physics_controls()
+	_sync_all_toggle_setting_rows()
 	if _physics_reset_status_lbl != null:
 		_physics_reset_status_lbl.text = ""
 	_sync_fullscreen_toggle()
@@ -1132,6 +1152,8 @@ func _on_reset_layout_button_pressed() -> void:
 	GlobalSettings.range_settings.displayed_stats.set_value(StatDefinitions.DEFAULT_ENABLED_STAT_IDS.duplicate())
 	GlobalSettings.save_settings()
 	_setup_displayed_stats_section()
+	if has_node("/root/HudLayoutManager"):
+		get_node("/root/HudLayoutManager").reset_all_layouts()
 	var grid_canvas = get_node_or_null("../../../GridCanvas")
 	if grid_canvas != null and grid_canvas.has_method("reset_layout"):
 		grid_canvas.reset_layout()
@@ -2422,13 +2444,34 @@ func _create_toggle_grid(items: Array, columns: int = 3) -> GridContainer:
 	return grid
 
 
+func _sync_all_toggle_setting_rows() -> void:
+	var valid_callbacks: Array[Callable] = []
+	for cb in _toggle_setting_sync_callbacks:
+		if cb.is_valid():
+			cb.call()
+			valid_callbacks.append(cb)
+	_toggle_setting_sync_callbacks = valid_callbacks
+
+
 func _create_toggle_setting_row(label_text: String, setting_name: String, tooltip: String = "") -> HBoxContainer:
 	var check = CheckButton.new()
 	check.custom_minimum_size = Vector2(72, 48)
 	var setting = GlobalSettings.range_settings.settings[setting_name]
-	check.set_pressed_no_signal(setting.value)
+	check.set_pressed_no_signal(bool(setting.value))
 	check.toggled.connect(func(on):
 		setting.set_value(on)
+	)
+	var on_setting_changed = func(val):
+		if is_instance_valid(check):
+			check.set_pressed_no_signal(bool(val))
+	setting.setting_changed.connect(on_setting_changed)
+	check.tree_exiting.connect(func():
+		if is_instance_valid(setting) and setting.setting_changed.is_connected(on_setting_changed):
+			setting.setting_changed.disconnect(on_setting_changed)
+	)
+	_toggle_setting_sync_callbacks.append(func():
+		if is_instance_valid(check):
+			check.set_pressed_no_signal(bool(setting.value))
 	)
 	var resolved_tip := tooltip if not tooltip.is_empty() else _get_setting_tooltip(setting_name, label_text)
 	return _create_toggle_widget(label_text, check, resolved_tip)
@@ -2790,6 +2833,7 @@ func _wire_stats_grid_focus(grid_rows: Array[Array]) -> void:
 
 	var header_close = get_node_or_null("MarginContainer/VBoxContainer/HeaderHBox/HeaderCloseButton")
 	var tab_container = get_node_or_null("MarginContainer/VBoxContainer/TabContainer")
+	var edit_hud_layout_btn = get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox/EditHudLayoutButton")
 	var reset_layout_btn = get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox/ResetLayoutButton")
 	var exit_btn = get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox/ExitButton")
 	var close_btn = get_node_or_null("MarginContainer/VBoxContainer/ButtonsHBox/CloseButton")
@@ -2840,6 +2884,8 @@ func _wire_stats_grid_focus(grid_rows: Array[Array]) -> void:
 	# Wire bottom buttons back up to last row of stats
 	var last_row: Array = grid_rows.back()
 	if not last_row.is_empty():
+		if edit_hud_layout_btn != null and is_instance_valid(edit_hud_layout_btn):
+			edit_hud_layout_btn.focus_neighbor_top = edit_hud_layout_btn.get_path_to(last_row[0])
 		if reset_layout_btn != null and is_instance_valid(reset_layout_btn):
 			reset_layout_btn.focus_neighbor_top = reset_layout_btn.get_path_to(last_row[0])
 		if exit_btn != null and is_instance_valid(exit_btn):

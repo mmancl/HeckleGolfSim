@@ -1151,6 +1151,12 @@ func update_backdrop_lighting() -> void:
 	_apply_backdrop_lighting(_current_time_ratio)
 
 
+func refresh_cached_day_lighting() -> void:
+	_cache_original_settings()
+	if not _is_rain and _current_time_ratio > 0.95:
+		_apply_lighting_time(_current_time_ratio)
+
+
 func set_rain_mode(enabled: bool) -> void:
 	_is_rain = enabled
 	_update_weather_pill_ui()
@@ -1226,6 +1232,15 @@ func _apply_lighting_time(ratio: float) -> void:
 			sun.light_color = _cached_light_settings.get("light_color", Color.WHITE)
 
 		sun.shadow_enabled = (sun.light_energy > 0.05)
+		if sun.is_inside_tree() and _course_root != null:
+			var sun_dir: Vector3 = -(sun as Node3D).global_transform.basis.z.normalized()
+			for tname in ["UnifiedTerrain", "Terrain", "TerrainMesh"]:
+				var terrain := _course_root.find_child(tname, true, false) as MeshInstance3D
+				if terrain != null:
+					if terrain.material_override is ShaderMaterial:
+						(terrain.material_override as ShaderMaterial).set_shader_parameter("sun_direction", sun_dir)
+					elif terrain.mesh != null and terrain.mesh.get_surface_count() > 0 and terrain.mesh.surface_get_material(0) is ShaderMaterial:
+						(terrain.mesh.surface_get_material(0) as ShaderMaterial).set_shader_parameter("sun_direction", sun_dir)
 
 	if moon != null:
 		var moon_target_energy = 0.40 if not _is_rain else 0.20
@@ -1282,7 +1297,12 @@ func _apply_backdrop_lighting(ratio: float) -> void:
 		if _is_rain:
 			day_color = Color(0.42, 0.45, 0.50)
 			night_color = Color(0.04, 0.05, 0.08)
-		mountain.material_override.albedo_color = night_color.lerp(day_color, ratio)
+		var final_tint: Color = night_color.lerp(day_color, ratio)
+		mountain.material_override.albedo_color = final_tint
+		if mountain.material_overlay is ShaderMaterial:
+			var hm := mountain.material_overlay as ShaderMaterial
+			hm.set_shader_parameter("base_tint", final_tint)
+			hm.set_shader_parameter("day_factor", clampf((ratio - 0.15) / 0.85, 0.0, 1.0))
 
 	# Check any other unshaded background horizon elements
 	var horizon = _course_root.get_node_or_null("HorizonSkirt") as MeshInstance3D

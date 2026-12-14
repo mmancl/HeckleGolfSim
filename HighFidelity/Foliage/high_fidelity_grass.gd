@@ -36,6 +36,8 @@ var _bunker_polys: Array = []
 var _water_polys: Array = []
 var _cart_path_segments: Array = []
 var _cart_path_grid: Dictionary = {}
+var _path_exclusion_idx: Dictionary = {}
+var _uce_script = null
 const CART_PATH_GRID_CELL: float = 25.0
 var _height_info: Dictionary = {}
 var _deep_rough_generated: bool = false
@@ -255,75 +257,18 @@ func _discover_terrain() -> void:
 						"aabb": Rect2(min_p, max_p - min_p)
 					})
 
-		# 3. Collect cart path segments to prevent any rough grass from rendering inside cart paths
+		# 3. Collect ALL cart path, cart bridge, and road polylines + world-space mesh triangles
 		_cart_path_segments.clear()
-		if _scene_root.has_meta("cart_path_polylines"):
-			var meta_lines = _scene_root.get_meta("cart_path_polylines")
-			if meta_lines is Array:
-				for raw_line in meta_lines:
-					if (raw_line is PackedVector2Array or raw_line is Array) and raw_line.size() >= 2:
-						var pts := PackedVector2Array()
-						for p in raw_line:
-							if p is Vector2:
-								pts.append(p)
-							elif p is Vector3:
-								pts.append(Vector2(p.x, p.z))
-						for i in range(pts.size() - 1):
-							var a: Vector2 = pts[i]
-							var b: Vector2 = pts[i + 1]
-							var r := 1.55 # Cart path half-width (~1.25m) + grass clearance (~0.30m)
-							var min_x = minf(a.x, b.x) - r
-							var max_x = maxf(a.x, b.x) + r
-							var min_y = minf(a.y, b.y) - r
-							var max_y = maxf(a.y, b.y) + r
-							_cart_path_segments.append({
-								"a": a,
-								"b": b,
-								"radius": r,
-								"aabb": Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
-							})
-
-		# If polylines were not found, extract ribbon geometry from any cartpath or bridge MeshInstance3D nodes
-		if _cart_path_segments.is_empty():
-			for child in _scene_root.get_children():
-				var cname := child.name.to_lower()
-				if child is MeshInstance3D and (cname.begins_with("cartpath_") or cname == "cartpaths" or cname.begins_with("cartbridge_")):
-					var mi := child as MeshInstance3D
-					if mi.mesh is ArrayMesh and mi.mesh.get_surface_count() > 0:
-						var arrays := (mi.mesh as ArrayMesh).surface_get_arrays(0)
-						var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-						if verts.size() >= 4:
-							for i in range(0, verts.size() - 3, 2):
-								var p0 := Vector2((verts[i].x + verts[i + 1].x) * 0.5, (verts[i].z + verts[i + 1].z) * 0.5)
-								var p1 := Vector2((verts[i + 2].x + verts[i + 3].x) * 0.5, (verts[i + 2].z + verts[i + 3].z) * 0.5)
-								var hw := maxf(1.85, verts[i].distance_to(verts[i + 1]) * 0.5 + 0.50)
-								var min_x = minf(p0.x, p1.x) - hw
-								var max_x = maxf(p0.x, p1.x) + hw
-								var min_y = minf(p0.y, p1.y) - hw
-								var max_y = maxf(p0.y, p1.y) + hw
-								_cart_path_segments.append({
-									"a": p0,
-									"b": p1,
-									"radius": hw,
-									"aabb": Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
-								})
-
-		# Build 2D spatial grid for instant cart path collision tests
-		var inv_cell := 1.0 / CART_PATH_GRID_CELL
 		_cart_path_grid.clear()
-		for seg in _cart_path_segments:
-			var aabb: Rect2 = seg["aabb"]
-			var min_gx := int(floor(aabb.position.x * inv_cell))
-			var max_gx := int(floor(aabb.end.x * inv_cell))
-			var min_gy := int(floor(aabb.position.y * inv_cell))
-			var max_gy := int(floor(aabb.end.y * inv_cell))
-			for gy in range(min_gy, max_gy + 1):
-				for gx in range(min_gx, max_gx + 1):
-					var key := Vector2i(gx, gy)
-					if not _cart_path_grid.has(key):
-						_cart_path_grid[key] = [seg]
-					else:
-						_cart_path_grid[key].append(seg)
+		_path_exclusion_idx.clear()
+		_uce_script = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+		if _uce_script != null:
+			_path_exclusion_idx = _uce_script.build_path_exclusion_index(_scene_root, 0.85, 1.15)
+			_cart_path_segments = _path_exclusion_idx.get("segments", [])
+			if _cart_path_segments.is_empty():
+				# Preserve non-empty _cart_path_segments when only mesh triangles exist (used by tests)
+				_cart_path_segments = _path_exclusion_idx.get("tris", [])
+			_cart_path_grid = _path_exclusion_idx.get("grid", {})
 
 
 func _build_address_turf_multimesh() -> void:
@@ -683,31 +628,9 @@ static func _cell_hash(a: int, b: int, salt: float) -> float:
 	return fposmod(sin(float(a) * 12.9898 + float(b) * 78.233 + salt) * 43758.5453, 1.0)
 
 
-func _is_on_cart_path(wx: float, wz: float, nearby_segments = null) -> bool:
-	var segs: Array = []
-	if nearby_segments != null:
-		segs = nearby_segments
-	elif not _cart_path_grid.is_empty():
-		var key := Vector2i(int(floor(wx / CART_PATH_GRID_CELL)), int(floor(wz / CART_PATH_GRID_CELL)))
-		if not _cart_path_grid.has(key):
-			return false
-		segs = _cart_path_grid[key]
-	else:
-		segs = _cart_path_segments
-
-	if segs.is_empty():
-		return false
-	var pt := Vector2(wx, wz)
-	for seg in segs:
-		var aabb: Rect2 = seg["aabb"]
-		if pt.x >= aabb.position.x and pt.x <= aabb.end.x and \
-		   pt.y >= aabb.position.y and pt.y <= aabb.end.y:
-			var a: Vector2 = seg["a"]
-			var b: Vector2 = seg["b"]
-			var closest := Geometry2D.get_closest_point_to_segment(pt, a, b)
-			var r: float = seg["radius"]
-			if pt.distance_squared_to(closest) <= r * r:
-				return true
+func _is_on_cart_path(wx: float, wz: float, _nearby_segments = null) -> bool:
+	if _uce_script != null and not _path_exclusion_idx.is_empty():
+		return _uce_script.is_point_on_path_or_road(wx, wz, _path_exclusion_idx)
 	return false
 
 

@@ -2065,6 +2065,7 @@ func _setup_ui() -> void:
 	
 	# --- 1. TOP SCOREBOARD ---
 	var score_panel = PanelContainer.new()
+	score_panel.name = "MinigameScoreboard"
 	score_panel.custom_minimum_size = Vector2(840, 92)
 	score_panel.anchor_left = 0.5
 	score_panel.anchor_right = 0.5
@@ -2292,6 +2293,19 @@ func _setup_ui() -> void:
 		_toggle_stats_visibility()
 	)
 	hud_control.add_child(stats_btn)
+
+	if has_node("/root/HudLayoutManager"):
+		var hlm = get_node("/root/HudLayoutManager")
+		hlm.register_group("minigame_scoreboard", "Scoreboard", score_panel, {
+			"default_window_size": Vector2i(860, 140)
+		})
+		if grid_canvas != null:
+			hlm.register_group("stats_panel", "Stats Panel", grid_canvas, {
+				"content_rect_getter": Callable(grid_canvas, "get_stats_content_rect"),
+				"on_pop_out": Callable(grid_canvas, "set_compact_origin").bind(true),
+				"on_dock_back": Callable(grid_canvas, "set_compact_origin").bind(false),
+				"default_window_size": Vector2i(356, 410)
+			})
 	
 	var sel_margin = MarginContainer.new()
 	sel_margin.add_theme_constant_override("margin_left", 14)

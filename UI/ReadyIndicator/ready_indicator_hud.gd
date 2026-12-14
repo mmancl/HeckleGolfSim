@@ -309,6 +309,7 @@ func _setup_ui() -> void:
 	_main_vbox.name = "ReadyHUDVBox"
 	_main_vbox.add_theme_constant_override("separation", 6)
 	_container.add_child(_main_vbox)
+	call_deferred("_register_ready_hud_group")
 
 	# Top Status Badge Pill (interactive: click/tap to re-arm/wake launch monitor)
 	_panel = PanelContainer.new()
@@ -895,8 +896,17 @@ func _check_menu_overlay_in_subtree(node: Node) -> bool:
 	return false
 
 
+func _register_ready_hud_group() -> void:
+	if has_node("/root/HudLayoutManager") and _main_vbox != null and is_instance_valid(_main_vbox):
+		get_node("/root/HudLayoutManager").register_group("ready_indicator", "Ready Indicator", _main_vbox, {
+			"default_window_size": Vector2i(320, 260)
+		})
+
+
 func _apply_layout(layout: ScreenLayout) -> void:
 	_current_layout = layout
+	if has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("ready_indicator"):
+		return
 
 	if layout == ScreenLayout.TOP_LEFT:
 		_container.anchors_preset = Control.PRESET_TOP_LEFT

@@ -30,13 +30,13 @@ uniform float uv_scale_rough = 0.10;
 uniform float normal_depth = 0.98;
 uniform float stripe_strength = 0.42;
 
-uniform vec3 fw_light_col    : source_color = vec3(0.32, 0.48, 0.19);
-uniform vec3 fw_dark_col     : source_color = vec3(0.26, 0.41, 0.16);
-uniform vec3 reg_rough_col   : source_color = vec3(0.19, 0.33, 0.14);
-uniform vec3 med_olive_col   : source_color = vec3(0.36, 0.43, 0.18);
-uniform vec3 med_warm_col    : source_color = vec3(0.45, 0.47, 0.21);
-uniform vec3 fescue_olive    : source_color = vec3(0.41, 0.44, 0.20);
-uniform vec3 fescue_straw    : source_color = vec3(0.58, 0.50, 0.26);
+uniform vec3 fw_light_col    : source_color = vec3(0.35, 0.45, 0.12);
+uniform vec3 fw_dark_col     : source_color = vec3(0.25, 0.35, 0.09);
+uniform vec3 reg_rough_col   : source_color = vec3(0.19, 0.29, 0.08);
+uniform vec3 med_olive_col   : source_color = vec3(0.28, 0.34, 0.15);
+uniform vec3 med_warm_col    : source_color = vec3(0.39, 0.39, 0.19);
+uniform vec3 fescue_olive    : source_color = vec3(0.32, 0.36, 0.16);
+uniform vec3 fescue_straw    : source_color = vec3(0.55, 0.47, 0.25);
 
 varying vec3 v_world_pos;
 varying vec3 v_cam_pos;
@@ -80,11 +80,11 @@ void fragment() {
 	float f_detail = clamp(dot(f_tex, vec3(0.2126, 0.7152, 0.0722)) / f_luma_avg, 0.58, 1.50);
 	float stripe_wave = smoothstep(0.30, 0.70, sin(wp.y * 0.55 + gnoise(wp * 0.025) * 1.1) * 0.5 + 0.5);
 	vec3 fw_pal = mix(fw_dark_col, fw_light_col, stripe_wave * stripe_strength + (1.0 - stripe_strength) * 0.5);
-	vec3 col_fw = mix(f_tex * vec3(0.84, 1.00, 0.74), fw_pal * f_detail, 0.82);
+	vec3 col_fw = mix(f_tex * vec3(0.76, 0.92, 0.62), fw_pal * f_detail, 0.82);
 
 	// First cut collar
 	float collar = smoothstep(0.02, 0.32, fw_mask) * (1.0 - smoothstep(0.40, 0.85, fw_mask));
-	col_fw = mix(col_fw, col_fw * vec3(0.78, 0.89, 0.74), collar * 0.65);
+	col_fw = mix(col_fw, col_fw * vec3(0.90, 0.93, 0.88), collar * 0.52);
 
 	// Multi-tier rough outside corridor: Regular dark emerald (0..6m) -> Medium olive (6..15m) -> Native fescue (15m+)
 	vec3 r_tex = mix(texture(tex_rough, uv_r).rgb, texture(tex_rough, uv_r * 0.41 + vec2(0.19, 0.63)).rgb, 0.35);
@@ -111,8 +111,9 @@ void fragment() {
 
 	vec3 final_col = mix(col_rough, col_fw, fw_mask) * c_shade;
 	vec3 n_fw = texture(normal_fairway, uv_f).rgb * 2.0 - 1.0;
+	n_fw = normalize(n_fw + vec3(1.0, 0.0, 0.0) * (stripe_wave - 0.5) * 0.14);
 	vec3 n_r = texture(normal_rough, uv_r).rgb * 2.0 - 1.0;
-	vec3 final_n = normalize(mix(n_r, n_fw * vec3(0.55, 0.55, 1.0), fw_mask));
+	vec3 final_n = normalize(mix(n_r, n_fw * vec3(0.58, 0.58, 1.0), fw_mask));
 
 	ALBEDO = clamp(final_col, 0.0, 1.0);
 	NORMAL_MAP = final_n * 0.5 + 0.5;

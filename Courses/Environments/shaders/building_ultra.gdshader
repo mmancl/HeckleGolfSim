@@ -114,12 +114,12 @@ void fragment() {
 		float my = min(m_uv.y, 1.0 - m_uv.y);
 		float mullion = 1.0 - smoothstep(0.036, 0.062, min(mx, my));
 
-		vec3 glass_col = mix(interior, sky_col, fresnel * 0.88);
+		vec3 glass_col = mix(interior, sky_col * 0.88, fresnel * 0.84);
 		col = mix(glass_col, vec3(0.62, 0.64, 0.66), mullion * 0.90);
 		rough = mix(0.05, 0.42, mullion);
 		metal = mix(0.22, 0.55, mullion);
 		spec = mix(0.95, 0.55, mullion);
-		emissive = mix(sky_col * 0.16 * fresnel, warm_interior_col * 0.24, smoothstep(0.55, 0.94, room_seed)) * (1.0 - mullion);
+		emissive = mix(sky_col * 0.08 * fresnel, warm_interior_col * 0.14, smoothstep(0.55, 0.94, room_seed)) * (1.0 - mullion);
 		nmap = normalize(vec3(gnoise(wall_uv * 1.4) * 0.025, mullion * 0.25, 1.0));
 	} else if (is_copper_roof) {
 		// 2. WEATHERED PATINA COPPER CLUBHOUSE CUPOLA ROOF
@@ -211,31 +211,25 @@ void fragment() {
 			vec3 resort_stone = vec3(wl * 1.24 + 0.09, wl * 1.18 + 0.08, wl * 1.04 + 0.06);
 			wall_base = mix(wall_base, resort_stone, 0.82);
 		}
-		if (v_bld_seed > 0.45) {
+		if (v_bld_seed > 0.25) {
 			// Crisp horizontal clapboard lap siding (18cm courses with under-lap bevel shadow)
 			float lap_f = fract(wall_uv.y * 5.5);
-			float lap_shadow = smoothstep(0.0, 0.16, lap_f);
+			float lap_shadow = smoothstep(0.0, 0.22, lap_f);
 			float wood_grain = gnoise(vec2(wall_uv.x * 12.0, wall_uv.y * 2.5)) * 0.04;
-			col = wall_base * (0.96 + wood_grain) * mix(0.80, 1.05, lap_shadow);
+			col = wall_base * (0.95 + wood_grain) * mix(0.74, 1.05, lap_shadow);
 			rough = 0.68;
 			spec = 0.20;
-			ao = mix(0.78, 1.0, lap_shadow);
-			nmap = normalize(vec3(0.0, (lap_f - 0.5) * 0.48 * detail_fade, 1.0));
+			ao = mix(0.70, 1.0, lap_shadow);
+			nmap = normalize(vec3(0.0, (lap_f - 0.5) * 0.72 * detail_fade, 1.0));
 		} else {
-			// Architectural precast limestone / warm resort stucco panels with subtle vertical pilaster joints
-			float px = fract(wall_uv.x * 0.34);
-			float py = fract(wall_uv.y * 0.28);
-			float v_seam = 1.0 - smoothstep(0.010, 0.024, min(px, 1.0 - px));
-			float h_seam = 1.0 - smoothstep(0.012, 0.028, min(py, 1.0 - py));
-			float joint = max(v_seam, h_seam);
-			float panel_var = hash1(floor(vec2(wall_uv.x * 0.34, wall_uv.y * 0.28)));
-			float st_fine = gnoise(wall_uv * 18.0) * 0.5 + gnoise(wall_uv * 42.0) * 0.5;
-			col = wall_base * mix(0.94, 1.06, panel_var) * (1.0 + st_fine * 0.04 * detail_fade);
-			col = mix(col, col * 0.68, joint * 0.65);
+			// Warm troweled plaster / stucco cladding with organic weathering & subtle tactile relief
+			float st_coarse = gnoise(wall_uv * 2.4) * 0.5 + 0.5;
+			float st_fine = gnoise(wall_uv * 22.0) * 0.5 + gnoise(wall_uv * 54.0) * 0.5;
+			col = wall_base * mix(0.92, 1.05, st_coarse) * (1.0 + st_fine * 0.06 * detail_fade);
 			rough = 0.84;
 			spec = 0.12;
-			ao = clamp(1.0 - joint * 0.28, 0.68, 1.0);
-			nmap = normalize(vec3((st_fine * 0.18 + v_seam * 0.38) * detail_fade, (st_fine * 0.18 + h_seam * 0.38) * detail_fade, 1.0));
+			ao = clamp(0.88 + st_coarse * 0.12, 0.75, 1.0);
+			nmap = normalize(vec3(st_fine * 0.28 * detail_fade, (gnoise(wall_uv * 24.0 + vec2(7.1, 3.3)) * 0.28) * detail_fade, 1.0));
 		}
 	}
 
@@ -247,7 +241,7 @@ void fragment() {
 	ALBEDO = clamp(col, 0.0, 1.0);
 	EMISSION = emissive;
 	NORMAL_MAP = nmap * 0.5 + 0.5;
-	NORMAL_MAP_DEPTH = 0.78;
+	NORMAL_MAP_DEPTH = 1.05;
 	ROUGHNESS = rough;
 	METALLIC = metal;
 	SPECULAR = spec;

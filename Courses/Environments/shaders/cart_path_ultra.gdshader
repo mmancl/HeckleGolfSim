@@ -16,11 +16,11 @@ render_mode blend_mix, depth_draw_opaque, cull_disabled, diffuse_burley, specula
 uniform sampler2D tex_sand    : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_sand : hint_normal,  filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 sand_base_color   : source_color = vec3(0.56, 0.50, 0.39);
-uniform vec3 stone_light_color : source_color = vec3(0.71, 0.65, 0.52);
-uniform vec3 stone_amber_color : source_color = vec3(0.44, 0.38, 0.28);
-uniform vec3 stone_dark_color  : source_color = vec3(0.27, 0.23, 0.17);
-uniform vec3 shoulder_color    : source_color = vec3(0.38, 0.34, 0.24);
+uniform vec3 sand_base_color   : source_color = vec3(0.24, 0.23, 0.22);
+uniform vec3 stone_light_color : source_color = vec3(0.34, 0.33, 0.31);
+uniform vec3 stone_amber_color : source_color = vec3(0.28, 0.26, 0.23);
+uniform vec3 stone_dark_color  : source_color = vec3(0.15, 0.14, 0.13);
+uniform vec3 shoulder_color    : source_color = vec3(0.20, 0.18, 0.13);
 uniform vec3 aerial_haze_color : source_color = vec3(0.58, 0.70, 0.85);
 uniform vec3 asphalt_color     : source_color = vec3(0.0); // Compatibility uniform
 
@@ -155,8 +155,9 @@ void fragment() {
 	// Compacted fine sandy dust in golf cart wheel tracks (slightly smoother & lighter)
 	col = mix(col, mix(sand_base_color, stone_light_color, 0.42), tire_track * 0.26);
 
-	// Earthy sandy-gravel outer edge blending organically into adjacent grass
-	col = mix(col, shoulder_color, shoulder_mask * 0.44);
+	// Earthy shaded pine-needle / soil outer edge so path sits embedded in turf
+	col = mix(col, shoulder_color, shoulder_mask * 0.56);
+	col *= mix(1.0, 0.86, shoulder_mask * 0.65);
 
 	// Synchronized drifting cloud shadow
 	vec2 cloud_uv = p * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);

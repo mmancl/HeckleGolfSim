@@ -5,13 +5,23 @@ var golfer_camera_active: bool = false:
 		golfer_camera_active = val
 		_update_camera_shift()
 
+var _compact_origin: bool = false
+
 const CELL_SIZE = Vector2(100, 64)
 const DATA_PANEL_SCENE = preload("res://UI/data_panel.tscn")
 
 func set_golfer_camera_active(active: bool) -> void:
 	golfer_camera_active = active
 
+func set_compact_origin(enabled: bool) -> void:
+	if _compact_origin == enabled:
+		return
+	_compact_origin = enabled
+	sync_data_panels()
+
 func _update_camera_shift() -> void:
+	if has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("stats_panel"):
+		return
 	if golfer_camera_active:
 		position.x = 350.0
 	else:
@@ -71,7 +81,7 @@ func sync_data_panels():
 		
 		panel.custom_minimum_size = CELL_SIZE
 		panel.size = CELL_SIZE
-		panel.position = get_slot_position(i)
+		panel.position = _get_instance_slot_position(i)
 		panel.visible = stats_currently_visible
 
 	# Always place the Add/Remove button in the slot immediately following the last stat box
@@ -83,8 +93,32 @@ func sync_data_panels():
 
 	add_remove_btn.custom_minimum_size = CELL_SIZE
 	add_remove_btn.size = CELL_SIZE
-	add_remove_btn.position = get_slot_position(active_ids.size())
+	add_remove_btn.position = _get_instance_slot_position(active_ids.size())
 	add_remove_btn.visible = stats_currently_visible
+
+func _get_instance_slot_position(index: int) -> Vector2:
+	var row := int(index / 3)
+	var col := int(index % 3)
+	var x := float(col) * 106.0
+	var y_base := 0.0 if _compact_origin else 485.0
+	return Vector2(x, y_base + float(row) * 70.0)
+
+func get_stats_content_rect() -> Rect2:
+	var has_any := false
+	var bounds := Rect2()
+	for child in get_children():
+		if child.name == "ClubSelector":
+			continue
+		if child is Control and child.visible and child.position.x > -500.0:
+			var r := Rect2(child.position, child.size if child.size.x > 1.0 else CELL_SIZE)
+			if not has_any:
+				bounds = r
+				has_any = true
+			else:
+				bounds = bounds.merge(r)
+	if not has_any:
+		return Rect2(0.0, 0.0 if _compact_origin else 485.0, 312.0, 344.0)
+	return bounds
 
 static func get_slot_position(index: int) -> Vector2:
 	var row := int(index / 3)

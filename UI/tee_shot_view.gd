@@ -73,6 +73,7 @@ func _can_detach() -> bool:
 
 func _ready() -> void:
 	name = "TeeShotView"
+	add_to_group("hud_subwindow_owners")
 	visible = false
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	clip_contents = true
@@ -642,11 +643,18 @@ func _save_popout_window_rect() -> void:
 		gs.save_settings()
 
 
+func has_open_subwindow() -> bool:
+	return _popout_window != null and is_instance_valid(_popout_window) and _popout_window.visible
+
+
 func _restore_subwindow_embedding() -> void:
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_SUBWINDOWS):
 		return
 	var tree := get_tree()
 	if tree == null or tree.root == null:
+		return
+	var hud_popouts: bool = has_node("/root/HudLayoutManager") and bool(get_node("/root/HudLayoutManager").has_popped_out_windows())
+	if hud_popouts:
 		return
 	tree.root.gui_embed_subwindows = bool(ProjectSettings.get_setting("display/window/subwindows/embed_subwindows", true))
 

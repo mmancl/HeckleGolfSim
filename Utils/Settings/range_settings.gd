@@ -97,6 +97,8 @@ var screen_offset_putter_value := Setting.new(0.0, -1.0, 1.0)
 var debug_logging_enabled := Setting.new(OS.get_name() in ["iOS", "Android"])
 var debug_log_path := Setting.new("user://debug.log")
 var track_club_averages := Setting.new(true)
+var auto_aim_putt_enabled := Setting.new(false)
+var hole_flyover_enabled := Setting.new(true)
 
 func _init():
 	init({
@@ -196,6 +198,8 @@ func _init():
 		"debug_logging_enabled": debug_logging_enabled,
 		"debug_log_path": debug_log_path,
 		"track_club_averages": track_club_averages,
+		"auto_aim_putt_enabled": auto_aim_putt_enabled,
+		"hole_flyover_enabled": hole_flyover_enabled,
 	})
 
 

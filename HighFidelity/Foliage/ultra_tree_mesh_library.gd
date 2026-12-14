@@ -1,34 +1,60 @@
 extends RefCounted
 class_name UltraTreeMeshLibrary
 
-## UltraTreeMeshLibrary
-## Procedurally generates photorealistic skeletal-branch + high-resolution needle-fan /
-## leaf-sprig 3D tree archetypes exclusively for Ultra Graphics Mode (modeled on the
-## 6:25-6:40 GSPro 4.0 Silvertip forest reference):
-##   - Flared roots sinking below ground (zero floating cylinders or grey rock rings)
-##   - Visible curved woody trunks, primary/secondary branches & bare lower pine dead stubs
-##   - Crisp 512x512 procedural pine needle fans & airy deciduous leaf sprigs (zero blobs)
-##   - ~1,100-1,500 tris/tree (half the triangle bloat of legacy Shapespark meshes!)
-##   - Surface 0 = "trunk" (`trunk_ultra.gdshader`), Surface 1 = "leaves" (`foliage_ultra.gdshader`)
-## Low, Medium, and High graphics modes never invoke this library and remain 100% untouched.
+## UltraTreeMeshLibrary (CosmoTreeGen-powered for High & Ultra Graphics Modes)
+## Generates realistic multi-level branching 3D trees & bushes using the CosmoTreeGen
+## addon (`addons/cosmo_tree_gen/`) with photo-scanned bark + photographic branchlet /
+## lush conifer bough textures, baked ellipsoid canopy normals, and inner-canopy AO:
+##   - High mode: balanced trunk segments & lush branchlet density (~1,500-2,400 tris/tree)
+##     with `foliage_realistic.gdshader` + alpha-to-coverage edge smoothing.
+##   - Ultra mode: higher trunk/branch detail, flared root systems, and ~1.6x-1.8x denser
+##     layered foliage cards (~2,800-4,500 tris/tree) with `trunk_ultra.gdshader` +
+##     `foliage_ultra.gdshader` + alpha-to-coverage + SSIL bounce lighting.
+##   - Low & Medium modes never invoke this library and keep lightweight baseline meshes.
 
-const TRUNK_SHADER_PATH := "res://Courses/Environments/shaders/trunk_ultra.gdshader"
-const FOLIAGE_SHADER_PATH := "res://Courses/Environments/shaders/foliage_ultra.gdshader"
-const PINE_BARK_ALBEDO_PATH := "res://addons/shapespark-low-poly-exterior-plants/textures/pine-bark.jpg"
-const OAK_BARK_ALBEDO_PATH := "res://Courses/Environments/tree-bark/albedo.png"
-const ASPEN_BARK_ALBEDO_PATH := "res://addons/shapespark-low-poly-exterior-plants/textures/birch-bark.jpg"
-const BARK_NORMAL_PATH := "res://Courses/Environments/tree-bark/normal.png"
-const BARK_HEIGHT_PATH := "res://Courses/Environments/tree-bark/height.png"
-const BARK_ROUGHNESS_PATH := "res://Courses/Environments/tree-bark/roughness.png"
+const COSMO_TREE_GEN_SCRIPT := preload("res://addons/cosmo_tree_gen/core/cosmo_tree_gen.gd")
+const COSMO_TREE_BUILDER := preload("res://addons/cosmo_tree_gen/core/tree_builder.gd")
+const COSMO_TRUNK_PARAMS := preload("res://addons/cosmo_tree_gen/resources/trunk_params.gd")
+const COSMO_BRANCH_LEVEL := preload("res://addons/cosmo_tree_gen/resources/branch_level.gd")
+const COSMO_FOLIAGE_PARAMS := preload("res://addons/cosmo_tree_gen/resources/foliage_params.gd")
 
-static var _pine_bough_tex: ImageTexture = null
-static var _broadleaf_sprig_tex: ImageTexture = null
-static var _bush_fern_tex: ImageTexture = null
+const TRUNK_ULTRA_SHADER_PATH := "res://Courses/Environments/shaders/trunk_ultra.gdshader"
+const FOLIAGE_ULTRA_SHADER_PATH := "res://Courses/Environments/shaders/foliage_ultra.gdshader"
+const FOLIAGE_HIGH_SHADER_PATH := "res://Courses/Environments/shaders/foliage_realistic.gdshader"
+
+const COSMO_BRANCHLET_01_PATH := "res://addons/cosmo_tree_gen/textures/branchlet_01.png"
+const COSMO_BRANCHLET_03_PATH := "res://addons/cosmo_tree_gen/textures/branchlet_03.png"
+const COSMO_BARK_PATH := "res://addons/cosmo_tree_gen/textures/bark.png"
+const PINE_BOUGH_ALBEDO_PATH := "res://Courses/Environments/high/pine_bough_albedo.png"
+
+const PINE_BARK_ALBEDO_PATH := "res://Courses/Environments/high/bark_pine_albedo.png"
+const PINE_BARK_NORMAL_PATH := "res://Courses/Environments/high/bark_pine_normal.png"
+const PINE_BARK_HEIGHT_PATH := "res://Courses/Environments/high/bark_pine_height.png"
+const PINE_BARK_ROUGHNESS_PATH := "res://Courses/Environments/high/bark_pine_roughness.png"
+
+const OAK_BARK_ALBEDO_PATH := "res://Courses/Environments/high/bark_oak_albedo.png"
+const OAK_BARK_NORMAL_PATH := "res://Courses/Environments/high/bark_oak_normal.png"
+const OAK_BARK_HEIGHT_PATH := "res://Courses/Environments/high/bark_oak_height.png"
+const OAK_BARK_ROUGHNESS_PATH := "res://Courses/Environments/high/bark_oak_roughness.png"
+
+const BIRCH_BARK_ALBEDO_PATH := "res://Courses/Environments/high/bark_birch_albedo.png"
+const BIRCH_BARK_NORMAL_PATH := "res://Courses/Environments/high/bark_birch_normal.png"
+const BIRCH_BARK_HEIGHT_PATH := "res://Courses/Environments/high/bark_birch_height.png"
+const BIRCH_BARK_ROUGHNESS_PATH := "res://Courses/Environments/high/bark_birch_roughness.png"
+
+static var _pine_bough_tex: Texture2D = null
+static var _branchlet_01_tex: Texture2D = null
+static var _branchlet_03_tex: Texture2D = null
 static var _cached_tree_meshes: Dictionary = {}
-static var _cached_bush_mesh: ArrayMesh = null
+static var _cached_bush_meshes: Dictionary = {}
 
 
 static func get_ultra_tree_mesh_for_chunk(chunk_name: String, orig_mesh: Mesh, chunk_idx: int) -> ArrayMesh:
+	return get_tree_mesh_for_chunk(chunk_name, orig_mesh, chunk_idx, "Ultra")
+
+
+static func get_tree_mesh_for_chunk(chunk_name: String, orig_mesh: Mesh, chunk_idx: int, quality_tier: String = "Ultra") -> ArrayMesh:
+	var is_ultra := (quality_tier == "Ultra")
 	var target_h := 10.5
 	if orig_mesh != null:
 		var aabb := orig_mesh.get_aabb()
@@ -43,760 +69,686 @@ static func get_ultra_tree_mesh_for_chunk(chunk_name: String, orig_mesh: Mesh, c
 		species = "willow"
 	elif lname.contains("birch") or lname.contains("aspen"):
 		species = "aspen_birch"
-	elif lname.contains("pine") or lname.contains("spruce") or lname.contains("fir") or lname.contains("conifer"):
-		species = "conifer_pine" if (chunk_idx % 2 == 0) else "conifer_spruce"
+	elif lname.contains("spruce") or lname.contains("fir"):
+		species = "conifer_spruce"
+	elif lname.contains("pine") or lname.contains("conifer"):
+		species = "conifer_pine" if (chunk_idx % 3 != 2) else "conifer_spruce"
+	elif lname.contains("oak") or lname.contains("broadleaf") or lname.contains("autumn") or lname.contains("blossom") or lname.contains("maple"):
+		species = "broadleaf_oak" if (chunk_idx % 3 != 2) else "woodland_multistem"
 	else:
-		# Rich Silvertip-style mixed alpine forest: 50% conifers + 50% airy hardwoods/aspens
 		var palette := [
-			"conifer_pine",
 			"broadleaf_oak",
-			"conifer_spruce",
-			"aspen_birch",
 			"conifer_pine",
 			"woodland_multistem",
+			"conifer_spruce",
+			"aspen_birch",
+			"broadleaf_oak",
 		]
 		var h_idx := absi(chunk_name.hash() + chunk_idx * 7) % palette.size()
 		species = palette[h_idx]
 
-	var cache_key := "%s_%.1f" % [species, h_bucket]
+	var tier_key := "ultra" if is_ultra else "high"
+	# Quantize height to 3.0m buckets so a course builds at most ~12 unique CosmoTreeGen meshes (instant load & toggle!)
+	var h_q := clampf(snappedf(h_bucket, 3.0), 6.0, 21.0)
+	var cache_key := "%s_%s_%.0f" % [tier_key, species, h_q]
 	if _cached_tree_meshes.has(cache_key):
 		return _cached_tree_meshes[cache_key]
 
-	var mesh := _build_tree_archetype(species, h_bucket, absi(cache_key.hash()) + 1337)
+	var mesh := _build_cosmo_tree_archetype(species, h_bucket, absi(cache_key.hash()) + 1337, is_ultra)
 	_cached_tree_meshes[cache_key] = mesh
 	return mesh
 
 
-static func get_ultra_bush_mesh(orig_mesh: Mesh) -> ArrayMesh:
-	if _cached_bush_mesh != null:
-		return _cached_bush_mesh
+static func get_ultra_bush_mesh(orig_mesh: Mesh, chunk_idx: int = 0) -> ArrayMesh:
+	return get_bush_mesh(orig_mesh, chunk_idx, "Ultra")
+
+
+static func get_bush_mesh(orig_mesh: Mesh, chunk_idx: int = 0, quality_tier: String = "Ultra") -> ArrayMesh:
+	var is_ultra := (quality_tier == "Ultra")
 	var target_h := 1.25
 	if orig_mesh != null:
 		var aabb := orig_mesh.get_aabb()
 		if aabb.size.y > 0.35 and aabb.size.y < 4.5:
 			target_h = aabb.size.y
-	_cached_bush_mesh = _build_woodland_fern_shrub_mesh(target_h)
-	return _cached_bush_mesh
+	var h_bucket := clampf(snappedf(target_h, 0.35), 0.75, 2.6)
+	var variant := absi(chunk_idx) % 3
+	var tier_key := "ultra" if is_ultra else "high"
+	var cache_key := "%s_bush_%d_%.2f" % [tier_key, variant, h_bucket]
+	if _cached_bush_meshes.has(cache_key):
+		return _cached_bush_meshes[cache_key]
+	var mesh := _build_cosmo_bush(h_bucket, variant, is_ultra)
+	_cached_bush_meshes[cache_key] = mesh
+	return mesh
 
 
 # ============================================================================
-# 1. PROCEDURAL HIGH-RES BOTANICAL TEXTURES (512x512 RGBA8, Mipmapped)
+# 1. FOLIAGE TEXTURES (CosmoTreeGen photographic branchlets + lush conifer bough)
 # ============================================================================
 
-static func _get_pine_bough_texture() -> ImageTexture:
+static func _get_branchlet_01_texture() -> Texture2D:
+	if _branchlet_01_tex != null:
+		return _branchlet_01_tex
+	if ResourceLoader.exists(COSMO_BRANCHLET_01_PATH):
+		_branchlet_01_tex = load(COSMO_BRANCHLET_01_PATH) as Texture2D
+	if _branchlet_01_tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(COSMO_BRANCHLET_01_PATH))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			_branchlet_01_tex = ImageTexture.create_from_image(img)
+	return _branchlet_01_tex if _branchlet_01_tex != null else _get_pine_bough_texture()
+
+
+static func _get_branchlet_03_texture() -> Texture2D:
+	if _branchlet_03_tex != null:
+		return _branchlet_03_tex
+	if ResourceLoader.exists(COSMO_BRANCHLET_03_PATH):
+		_branchlet_03_tex = load(COSMO_BRANCHLET_03_PATH) as Texture2D
+	if _branchlet_03_tex == null:
+		var img := Image.load_from_file(ProjectSettings.globalize_path(COSMO_BRANCHLET_03_PATH))
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			_branchlet_03_tex = ImageTexture.create_from_image(img)
+	return _branchlet_03_tex if _branchlet_03_tex != null else _get_branchlet_01_texture()
+
+
+static func _load_tex_safe(res_path: String) -> Texture2D:
+	if ResourceLoader.exists(res_path):
+		var t := load(res_path) as Texture2D
+		if t != null:
+			return t
+	var abs_p := ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(abs_p):
+		var img := Image.load_from_file(abs_p)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	return null
+
+
+## Loads the photorealistic botanical evergreen pine/spruce branchlet texture (768x1024 RGBA8)
+## with crisp individual needles, sunlit olive-green tips, brown shoots, and natural airy gaps.
+static func _get_pine_bough_texture() -> Texture2D:
 	if _pine_bough_tex != null:
 		return _pine_bough_tex
-	var sz := 512
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.14, 0.24, 0.11, 0.0))
-
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 625640
-
-	# Central woody stem + 4 forked sub-twigs radiating outward from bottom-center (256, 495)
-	var branches: Array = []
-	branches.append({"p0": Vector2(256, 495), "p1": Vector2(256, 48), "w": 6.5})
-	branches.append({"p0": Vector2(256, 415), "p1": Vector2(82, 235), "w": 4.8})
-	branches.append({"p0": Vector2(256, 405), "p1": Vector2(432, 225), "w": 4.8})
-	branches.append({"p0": Vector2(256, 300), "p1": Vector2(104, 130), "w": 4.0})
-	branches.append({"p0": Vector2(256, 290), "p1": Vector2(408, 122), "w": 4.0})
-	branches.append({"p0": Vector2(256, 195), "p1": Vector2(165, 65), "w": 3.2})
-	branches.append({"p0": Vector2(256, 190), "p1": Vector2(348, 62), "w": 3.2})
-	# Secondary forks
-	branches.append({"p0": Vector2(162, 318), "p1": Vector2(58, 305), "w": 2.8})
-	branches.append({"p0": Vector2(350, 308), "p1": Vector2(455, 295), "w": 2.8})
-	branches.append({"p0": Vector2(182, 214), "p1": Vector2(68, 185), "w": 2.6})
-	branches.append({"p0": Vector2(330, 206), "p1": Vector2(444, 178), "w": 2.6})
-
-	# Pass 1: Draw lush layered pine needle fans along every twig (rich conifer volume + crisp sky gaps!)
-	for b in branches:
-		var p0: Vector2 = b["p0"]
-		var p1: Vector2 = b["p1"]
-		var dir := (p1 - p0).normalized()
-		var perp := Vector2(-dir.y, dir.x)
-		var blen := p0.distance_to(p1)
-		var needle_count := int(blen * 1.15)
-		for ni in range(needle_count):
-			var t := float(ni) / float(maxi(needle_count - 1, 1))
-			if t < 0.06:
-				continue
-			var base := p0.lerp(p1, t)
-			for side: float in [-1.0, 1.0]:
-				var spread := rng.randf_range(0.28, 0.98)
-				var n_dir: Vector2 = (dir * cos(spread) + perp * (side * sin(spread))).normalized()
-				var n_len := rng.randf_range(40.0, 82.0) * lerpf(1.12, 0.68, t)
-				var tip: Vector2 = base + n_dir * n_len
-				var shade := rng.randf_range(0.80, 1.15)
-				var base_col := Color(0.09 * shade, 0.17 * shade, 0.07 * shade, 1.0)
-				var tip_col := Color(0.18 * shade, 0.30 * shade, 0.12 * shade, 1.0)
-				_draw_tapered_stroke(img, base, tip, 2.8, 1.0, base_col, tip_col)
-
-	# Pass 2: Draw warm reddish-brown woody twigs on top of needle roots for authentic botanical structure
-	for b in branches:
-		_draw_tapered_stroke(
-			img, b["p0"], b["p1"], float(b["w"]), float(b["w"]) * 0.35,
-			Color(0.26, 0.18, 0.12, 1.0), Color(0.36, 0.26, 0.17, 1.0)
-		)
-
-	# Pass 3: Foreground sunlit pine needles overlapping twigs for dense 3D bough volume
-	for b in branches:
-		var p0: Vector2 = b["p0"]
-		var p1: Vector2 = b["p1"]
-		var dir := (p1 - p0).normalized()
-		var perp := Vector2(-dir.y, dir.x)
-		var blen := p0.distance_to(p1)
-		var needle_count := int(blen * 0.55)
-		for ni in range(needle_count):
-			var t := float(ni) / float(maxi(needle_count - 1, 1))
-			if t < 0.10:
-				continue
-			var base := p0.lerp(p1, t) + perp * rng.randf_range(-3.0, 3.0)
-			var side := -1.0 if (ni % 2 == 0) else 1.0
-			var spread := rng.randf_range(0.16, 0.78)
-			var n_dir: Vector2 = (dir * cos(spread) + perp * (side * sin(spread))).normalized()
-			var n_len := rng.randf_range(34.0, 68.0) * lerpf(1.05, 0.68, t)
-			var shade := rng.randf_range(0.90, 1.18)
-			_draw_tapered_stroke(
-				img, base, base + n_dir * n_len, 2.5, 0.9,
-				Color(0.13 * shade, 0.24 * shade, 0.10 * shade, 1.0),
-				Color(0.22 * shade, 0.36 * shade, 0.15 * shade, 1.0)
-			)
-
-	img.generate_mipmaps()
-	_pine_bough_tex = ImageTexture.create_from_image(img)
-	return _pine_bough_tex
-
-
-static func _get_broadleaf_sprig_texture() -> ImageTexture:
-	if _broadleaf_sprig_tex != null:
-		return _broadleaf_sprig_tex
-	var sz := 512
-	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0.18, 0.28, 0.10, 0.0))
-
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 635640
-
-	# Delicate branching deciduous twig skeleton
-	var twigs: Array = [
-		{"p0": Vector2(256, 495), "p1": Vector2(248, 60), "w": 4.2},
-		{"p0": Vector2(253, 395), "p1": Vector2(72, 215), "w": 3.0},
-		{"p0": Vector2(252, 385), "p1": Vector2(440, 205), "w": 3.0},
-		{"p0": Vector2(251, 280), "p1": Vector2(96, 110), "w": 2.6},
-		{"p0": Vector2(250, 270), "p1": Vector2(416, 105), "w": 2.6},
-		{"p0": Vector2(165, 305), "p1": Vector2(56, 325), "w": 2.2},
-		{"p0": Vector2(345, 295), "p1": Vector2(456, 315), "w": 2.2},
-		{"p0": Vector2(178, 195), "p1": Vector2(68, 165), "w": 2.1},
-		{"p0": Vector2(330, 190), "p1": Vector2(444, 158), "w": 2.1},
-	]
-	for tw in twigs:
-		_draw_tapered_stroke(
-			img, tw["p0"], tw["p1"], float(tw["w"]), 1.2,
-			Color(0.22, 0.17, 0.12, 1.0), Color(0.28, 0.23, 0.15, 1.0)
-		)
-
-	# 175 full-bodied overlapping ovate/aspen leaves -> lush summer canopy with organic sky pockets!
-	for tw in twigs:
-		var p0: Vector2 = tw["p0"]
-		var p1: Vector2 = tw["p1"]
-		var dir := (p1 - p0).normalized()
-		var blen := p0.distance_to(p1)
-		var leaves_on_twig := maxi(14, int(blen / 11.0))
-		for li in range(leaves_on_twig):
-			var t := lerpf(0.14, 1.0, float(li) / float(maxi(leaves_on_twig - 1, 1)))
-			var anchor := p0.lerp(p1, t) + Vector2(rng.randf_range(-28.0, 28.0), rng.randf_range(-28.0, 28.0))
-			var ang := atan2(dir.y, dir.x) + rng.randf_range(-1.55, 1.55)
-			var l_len := rng.randf_range(36.0, 62.0)
-			var l_wid := l_len * rng.randf_range(0.56, 0.76)
-			var sun_v := rng.randf_range(0.74, 1.24)
-			var warm_shift := rng.randf_range(-0.04, 0.06)
-			var leaf_col := Color(
-				clampf((0.18 + warm_shift) * sun_v, 0.05, 0.85),
-				clampf(0.31 * sun_v, 0.08, 0.88),
-				clampf(0.11 * sun_v, 0.03, 0.65),
-				1.0
-			)
-			_draw_ovate_leaf(img, anchor, ang, l_len, l_wid, leaf_col)
-
-	img.generate_mipmaps()
-	_broadleaf_sprig_tex = ImageTexture.create_from_image(img)
-	return _broadleaf_sprig_tex
-
-
-static func _draw_tapered_stroke(img: Image, p0: Vector2, p1: Vector2, w0: float, w1: float, c0: Color, c1: Color) -> void:
-	var sz_x := img.get_width()
-	var sz_y := img.get_height()
-	var dist := p0.distance_to(p1)
-	var steps := maxi(2, int(ceil(dist * 1.4)))
-	for s in range(steps + 1):
-		var t := float(s) / float(steps)
-		var pt := p0.lerp(p1, t)
-		var rad := lerpf(w0, w1, t)
-		var col := c0.lerp(c1, t)
-		var r_i := int(ceil(rad))
-		var cx := int(round(pt.x))
-		var cy := int(round(pt.y))
-		for dy in range(-r_i, r_i + 1):
-			var py := cy + dy
-			if py < 0 or py >= sz_y:
-				continue
-			for dx in range(-r_i, r_i + 1):
-				var px := cx + dx
-				if px < 0 or px >= sz_x:
-					continue
-				var d := sqrt(float(dx * dx + dy * dy))
-				if d <= rad:
-					var edge_a := clampf((rad - d) * 1.35 + 0.35, 0.0, 1.0)
-					var dst := img.get_pixel(px, py)
-					if edge_a > dst.a * 0.5 or dst.a < 0.05:
-						var out_a := maxf(dst.a, edge_a)
-						var blend := edge_a if dst.a > 0.05 else 1.0
-						var out_rgb := dst.lerp(col, blend)
-						img.set_pixel(px, py, Color(out_rgb.r, out_rgb.g, out_rgb.b, out_a))
-
-
-static func _draw_ovate_leaf(img: Image, center: Vector2, angle: float, length: float, width: float, col: Color) -> void:
-	var sz_x := img.get_width()
-	var sz_y := img.get_height()
-	var ca := cos(angle)
-	var sa := sin(angle)
-	var half_l := length * 0.5
-	var half_w := width * 0.5
-	var bound := int(ceil(maxf(half_l, half_w))) + 2
-	var cx := int(round(center.x))
-	var cy := int(round(center.y))
-
-	for dy in range(-bound, bound + 1):
-		var py := cy + dy
-		if py < 0 or py >= sz_y:
-			continue
-		for dx in range(-bound, bound + 1):
-			var px := cx + dx
-			if px < 0 or px >= sz_x:
-				continue
-			# Transform to leaf-local coordinates: lx along length (-1..1), ly across width (-1..1)
-			var lx := (float(dx) * ca + float(dy) * sa) / maxf(half_l, 1.0)
-			var ly := (-float(dx) * sa + float(dy) * ca) / maxf(half_w, 1.0)
-			if lx < -1.0 or lx > 1.0:
-				continue
-			# Pointed botanical leaf profile (wider near base-mid, tapered tip)
-			var u := (lx + 1.0) * 0.5 # 0 = stem base, 1 = pointed tip
-			var profile := sin(pow(u, 0.78) * PI)
-			var dist_edge := profile - absf(ly)
-			if dist_edge > 0.0:
-				var a := clampf(dist_edge * 5.0, 0.0, 1.0)
-				# Subtle center midrib vein + tip highlight
-				var midrib := 1.0 - smoothstep(0.0, 0.14, absf(ly))
-				var tip_hi := lerpf(0.84, 1.14, u)
-				var shaded := Color(
-					clampf(col.r * tip_hi * (1.0 + midrib * 0.10), 0.0, 1.0),
-					clampf(col.g * tip_hi * (1.0 + midrib * 0.12), 0.0, 1.0),
-					clampf(col.b * tip_hi * (1.0 + midrib * 0.06), 0.0, 1.0),
-					a
-				)
-				var dst := img.get_pixel(px, py)
-				var out_a := maxf(dst.a, a)
-				var mix_f := a if dst.a > 0.05 else 1.0
-				var out_c := dst.lerp(shaded, mix_f)
-				img.set_pixel(px, py, Color(out_c.r, out_c.g, out_c.b, out_a))
+	_pine_bough_tex = _load_tex_safe(PINE_BOUGH_ALBEDO_PATH)
+	if _pine_bough_tex != null:
+		return _pine_bough_tex
+	return _get_branchlet_03_texture()
 
 
 # ============================================================================
-# 2. PROCEDURAL 3D TREE ARCHETYPES (Flared Trunk + Skeletal Limbs + Bough Cards)
+# 2. MATERIALS (Photo Bark + CosmoTreeGen Foliage w/ Baked Ellipsoid Canopy AO)
 # ============================================================================
 
-static func _create_trunk_material(species: String) -> ShaderMaterial:
+static func _create_trunk_material(species: String, is_ultra: bool) -> Material:
 	var mat := ShaderMaterial.new()
-	mat.shader = load(TRUNK_SHADER_PATH) as Shader
-	var n_tex: Texture2D = load(BARK_NORMAL_PATH) as Texture2D if ResourceLoader.exists(BARK_NORMAL_PATH) else null
-	var h_tex: Texture2D = load(BARK_HEIGHT_PATH) as Texture2D if ResourceLoader.exists(BARK_HEIGHT_PATH) else null
-	var r_tex: Texture2D = load(BARK_ROUGHNESS_PATH) as Texture2D if ResourceLoader.exists(BARK_ROUGHNESS_PATH) else null
+	mat.shader = load(TRUNK_ULTRA_SHADER_PATH) as Shader
+	mat.set_shader_parameter("uv_scale", Vector2(1.0, 1.0))
+
+	var a_path := OAK_BARK_ALBEDO_PATH
+	var n_path := OAK_BARK_NORMAL_PATH
+	var h_path := OAK_BARK_HEIGHT_PATH
+	var r_path := OAK_BARK_ROUGHNESS_PATH
+
+	if species == "aspen_birch":
+		a_path = BIRCH_BARK_ALBEDO_PATH
+		n_path = BIRCH_BARK_NORMAL_PATH
+		h_path = BIRCH_BARK_HEIGHT_PATH
+		r_path = BIRCH_BARK_ROUGHNESS_PATH
+		mat.set_shader_parameter("species_mode", 1)
+		mat.set_shader_parameter("bark_tint", Color(0.96, 0.95, 0.92))
+		mat.set_shader_parameter("fissure_tint", Color(0.16, 0.14, 0.12))
+		mat.set_shader_parameter("bark_bump_depth", 0.95 if is_ultra else 0.72)
+		mat.set_shader_parameter("parallax_depth", 0.012 if is_ultra else 0.006)
+	elif species == "conifer_pine" or species == "conifer_spruce":
+		a_path = PINE_BARK_ALBEDO_PATH
+		n_path = PINE_BARK_NORMAL_PATH
+		h_path = PINE_BARK_HEIGHT_PATH
+		r_path = PINE_BARK_ROUGHNESS_PATH
+		mat.set_shader_parameter("species_mode", 0)
+		mat.set_shader_parameter("bark_tint", Color(0.94, 0.90, 0.86))
+		mat.set_shader_parameter("fissure_tint", Color(0.14, 0.11, 0.09))
+		mat.set_shader_parameter("bark_bump_depth", 1.25 if is_ultra else 0.90)
+		mat.set_shader_parameter("parallax_depth", 0.028 if is_ultra else 0.014)
+	else:
+		mat.set_shader_parameter("species_mode", 2)
+		mat.set_shader_parameter("bark_tint", Color(0.94, 0.92, 0.88))
+		mat.set_shader_parameter("fissure_tint", Color(0.14, 0.12, 0.10))
+		mat.set_shader_parameter("bark_bump_depth", 1.25 if is_ultra else 0.90)
+		mat.set_shader_parameter("parallax_depth", 0.026 if is_ultra else 0.014)
+
+	var a_tex := _load_tex_safe(a_path)
+	var n_tex := _load_tex_safe(n_path)
+	var h_tex := _load_tex_safe(h_path)
+	var r_tex := _load_tex_safe(r_path)
+	if a_tex != null:
+		mat.set_shader_parameter("tex_bark_albedo", a_tex)
 	if n_tex != null:
 		mat.set_shader_parameter("tex_bark_normal", n_tex)
 	if h_tex != null:
 		mat.set_shader_parameter("tex_bark_height", h_tex)
 	if r_tex != null:
 		mat.set_shader_parameter("tex_bark_roughness", r_tex)
-
-	if species == "aspen_birch":
-		var a_tex: Texture2D = load(ASPEN_BARK_ALBEDO_PATH) as Texture2D if ResourceLoader.exists(ASPEN_BARK_ALBEDO_PATH) else (load(OAK_BARK_ALBEDO_PATH) as Texture2D if ResourceLoader.exists(OAK_BARK_ALBEDO_PATH) else null)
-		if a_tex != null:
-			mat.set_shader_parameter("tex_bark_albedo", a_tex)
-		mat.set_shader_parameter("species_mode", 1)
-		mat.set_shader_parameter("aspen_upper_col", Color(0.70, 0.67, 0.61)) # Weathered warm silver-ash aspen (GSPro 6:35 right)
-		mat.set_shader_parameter("aspen_mottle_col", Color(0.32, 0.30, 0.27))
-		mat.set_shader_parameter("fissure_tint", Color(0.15, 0.14, 0.12))
-		mat.set_shader_parameter("bark_bump_depth", 1.25)
-	elif species == "conifer_pine" or species == "conifer_spruce":
-		var p_tex: Texture2D = load(PINE_BARK_ALBEDO_PATH) as Texture2D if ResourceLoader.exists(PINE_BARK_ALBEDO_PATH) else (load(OAK_BARK_ALBEDO_PATH) as Texture2D if ResourceLoader.exists(OAK_BARK_ALBEDO_PATH) else null)
-		if p_tex != null:
-			mat.set_shader_parameter("tex_bark_albedo", p_tex)
-		mat.set_shader_parameter("species_mode", 0)
-		mat.set_shader_parameter("bark_tint", Color(0.98, 0.91, 0.84)) # True photo-scanned weathered fir/pine umber (GSPro 6:35 left)
-		mat.set_shader_parameter("fissure_tint", Color(0.14, 0.11, 0.08))
-		mat.set_shader_parameter("bark_bump_depth", 1.45)
-	else:
-		var o_tex: Texture2D = load(OAK_BARK_ALBEDO_PATH) as Texture2D if ResourceLoader.exists(OAK_BARK_ALBEDO_PATH) else null
-		if o_tex != null:
-			mat.set_shader_parameter("tex_bark_albedo", o_tex)
-		mat.set_shader_parameter("species_mode", 2)
-		mat.set_shader_parameter("bark_tint", Color(0.84, 0.80, 0.74)) # Craggy weathered woodland hardwood/oak bark
-		mat.set_shader_parameter("fissure_tint", Color(0.13, 0.12, 0.10))
-		mat.set_shader_parameter("bark_bump_depth", 1.40)
 	return mat
 
 
-static func _create_foliage_material(species: String) -> ShaderMaterial:
-	var mat := ShaderMaterial.new()
-	mat.shader = load(FOLIAGE_SHADER_PATH) as Shader
-	var is_conifer := species == "conifer_pine" or species == "conifer_spruce"
-	mat.set_shader_parameter("texture_albedo", _get_pine_bough_texture() if is_conifer else _get_broadleaf_sprig_texture())
-	mat.set_shader_parameter("is_conifer", 1.0 if is_conifer else 0.0)
-	mat.set_shader_parameter("alpha_scissor_threshold", 0.43 if is_conifer else 0.42)
-	if species == "conifer_spruce":
-		mat.set_shader_parameter("albedo", Color(0.88, 0.93, 0.90, 1.0))
-		mat.set_shader_parameter("backlight_color", Color(0.16, 0.27, 0.08))
-		mat.set_shader_parameter("backlight_strength", 0.24)
-	elif species == "conifer_pine":
-		mat.set_shader_parameter("albedo", Color(0.94, 0.97, 0.92, 1.0))
-		mat.set_shader_parameter("backlight_color", Color(0.19, 0.30, 0.09))
-		mat.set_shader_parameter("backlight_strength", 0.26)
-	elif species == "aspen_birch":
-		mat.set_shader_parameter("albedo", Color(0.98, 1.00, 0.90, 1.0))
-		mat.set_shader_parameter("backlight_color", Color(0.24, 0.36, 0.10))
-		mat.set_shader_parameter("backlight_strength", 0.32)
-	else:
-		mat.set_shader_parameter("albedo", Color(0.95, 0.98, 0.91, 1.0))
-		mat.set_shader_parameter("backlight_color", Color(0.21, 0.33, 0.09))
-		mat.set_shader_parameter("backlight_strength", 0.28)
-	return mat
-
-
-static func _build_tree_archetype(species: String, total_h: float, seed_val: int) -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed_val
-
-	var st_wood := SurfaceTool.new()
-	st_wood.begin(Mesh.PRIMITIVE_TRIANGLES)
-
-	var st_leaf := SurfaceTool.new()
-	st_leaf.begin(Mesh.PRIMITIVE_TRIANGLES)
-
+static func _get_foliage_texture_for_species(species: String) -> Texture2D:
 	if species == "conifer_pine" or species == "conifer_spruce":
-		_build_conifer_tree(st_wood, st_leaf, total_h, species == "conifer_spruce", rng)
-	elif species == "aspen_birch":
-		_build_aspen_birch_tree(st_wood, st_leaf, total_h, rng)
-	elif species == "woodland_multistem":
-		_build_multistem_woodland_tree(st_wood, st_leaf, total_h, rng)
-	elif species == "willow":
-		_build_willow_tree(st_wood, st_leaf, total_h, rng)
+		return _get_pine_bough_texture()
+	elif species == "broadleaf_oak" or species == "bush":
+		return _get_branchlet_03_texture()
 	else:
-		_build_broadleaf_oak_tree(st_wood, st_leaf, total_h, rng)
-
-	st_wood.generate_tangents()
-	st_leaf.generate_normals()
-
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_wood.commit_to_arrays())
-	mesh.surface_set_name(0, "trunk")
-	mesh.surface_set_material(0, _create_trunk_material(species))
-
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_leaf.commit_to_arrays())
-	mesh.surface_set_name(1, "leaves")
-	mesh.surface_set_material(1, _create_foliage_material(species))
-
-	return mesh
+		# woodland_multistem, aspen_birch, willow
+		return _get_branchlet_01_texture()
 
 
-## Adds a curved, tapered woody limb or flared-root trunk tube to SurfaceTool
-static func _add_tapered_tube(
-	st: SurfaceTool,
-	pts: Array[Vector3],
-	radii: Array[float],
-	sides: int,
-	root_flare: bool = false,
-	uv_y_start: float = 0.0
-) -> void:
-	if pts.size() < 2:
-		return
-	var rings: Array = []
-	var cum_len := uv_y_start
-	for i in range(pts.size()):
-		if i > 0:
-			cum_len += pts[i].distance_to(pts[i - 1])
-		var tang: Vector3
-		if i == 0:
-			tang = (pts[1] - pts[0]).normalized()
-		elif i == pts.size() - 1:
-			tang = (pts[i] - pts[i - 1]).normalized()
-		else:
-			tang = (pts[i + 1] - pts[i - 1]).normalized()
-		if tang.length_squared() < 0.001:
-			tang = Vector3.UP
-		var ref := Vector3.RIGHT if absf(tang.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
-		var b1 := tang.cross(ref).normalized()
-		var b2 := tang.cross(b1).normalized()
-		var r: float = radii[i]
-		var ring_pts: Array[Vector3] = []
-		var ring_norms: Array[Vector3] = []
-		for s in range(sides + 1):
-			var ang := (float(s) / float(sides)) * TAU
-			var radial_dir := (b1 * cos(ang) + b2 * sin(ang)).normalized()
-			var local_r := r
-			if root_flare and i <= 1:
-				# Organic 5-lobe root buttress flare sinking into sloped turf (exact 6:35 base!)
-				var lobe := 1.0 + 0.24 * sin(ang * 5.0 + 0.7) + 0.12 * cos(ang * 3.0)
-				local_r *= lerpf(lobe, 1.0, float(i))
-			var v := pts[i] + radial_dir * local_r
-			ring_pts.append(v)
-			ring_norms.append(radial_dir)
-		rings.append({"pts": ring_pts, "norms": ring_norms, "v": cum_len})
-
-	# Preserve real-world physical bark scale across thick flared trunks and slender limbs (seamless integer U wrap!)
-	var base_circ: float = TAU * maxf(radii[0], 0.05)
-	var u_wraps: float = maxf(1.0, round(base_circ / 0.95))
-	var v_scale: float = 0.52
-
-	for i in range(rings.size() - 1):
-		var r0: Array = rings[i]["pts"]
-		var r1: Array = rings[i + 1]["pts"]
-		var n0: Array = rings[i]["norms"]
-		var n1: Array = rings[i + 1]["norms"]
-		var v0: float = float(rings[i]["v"]) * v_scale
-		var v1: float = float(rings[i + 1]["v"]) * v_scale
-		for s in range(sides):
-			var u0 := (float(s) / float(sides)) * u_wraps
-			var u1 := (float(s + 1) / float(sides)) * u_wraps
-			var p00: Vector3 = r0[s]
-			var p10: Vector3 = r0[s + 1]
-			var p01: Vector3 = r1[s]
-			var p11: Vector3 = r1[s + 1]
-			var nm00: Vector3 = n0[s]
-			var nm10: Vector3 = n0[s + 1]
-			var nm01: Vector3 = n1[s]
-			var nm11: Vector3 = n1[s + 1]
-
-			st.set_normal(nm00); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
-			st.set_normal(nm01); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
-			st.set_normal(nm11); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
-
-			st.set_normal(nm00); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
-			st.set_normal(nm11); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
-			st.set_normal(nm10); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
-
-
-## Adds a curved, gently arched 2-segment botanical bough/sprig card (never flat planar billboards!)
-static func _add_arched_bough_card(
-	st: SurfaceTool,
-	base: Vector3,
-	dir: Vector3,
-	up_hint: Vector3,
-	length: float,
-	width: float,
-	droop: float,
-	arch_fold: float = 0.14
-) -> void:
-	var fwd := dir.normalized()
-	if fwd.length_squared() < 0.001:
-		fwd = Vector3.FORWARD
-	var side := fwd.cross(up_hint)
-	if side.length_squared() < 0.001:
-		side = fwd.cross(Vector3.RIGHT)
-	side = side.normalized()
-	var up := side.cross(fwd).normalized()
-
-	var mid := base + fwd * (length * 0.52) - Vector3.UP * (droop * 0.35) + up * (arch_fold * width * 0.4)
-	var tip := base + fwd * length - Vector3.UP * droop
-	var hw := width * 0.5
-
-	# Slightly folded V-dihedral across width so bough reads 3D from both above and underneath
-	var fold := -up * (width * arch_fold)
-
-	var b_l := base - side * (hw * 0.65) + fold * 0.5
-	var b_c := base
-	var b_r := base + side * (hw * 0.65) + fold * 0.5
-
-	var m_l := mid - side * hw + fold
-	var m_c := mid
-	var m_r := mid + side * hw + fold
-
-	var t_l := tip - side * (hw * 0.52) + fold * 0.4
-	var t_c := tip
-	var t_r := tip + side * (hw * 0.52) + fold * 0.4
-
-	# Left half (base -> mid -> tip)
-	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(b_l)
-	st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(m_l)
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(b_l)
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-	st.set_uv(Vector2(0.5, 1.0)); st.add_vertex(b_c)
-
-	st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(m_l)
-	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(t_l)
-	st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(t_c)
-	st.set_uv(Vector2(0.0, 0.5)); st.add_vertex(m_l)
-	st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(t_c)
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-
-	# Right half (base -> mid -> tip)
-	st.set_uv(Vector2(0.5, 1.0)); st.add_vertex(b_c)
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-	st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(m_r)
-	st.set_uv(Vector2(0.5, 1.0)); st.add_vertex(b_c)
-	st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(m_r)
-	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(b_r)
-
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-	st.set_uv(Vector2(0.5, 0.0)); st.add_vertex(t_c)
-	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(t_r)
-	st.set_uv(Vector2(0.5, 0.5)); st.add_vertex(m_c)
-	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(t_r)
-	st.set_uv(Vector2(1.0, 0.5)); st.add_vertex(m_r)
-
-
-static func _build_conifer_tree(st_wood: SurfaceTool, st_leaf: SurfaceTool, total_h: float, is_spruce: bool, rng: RandomNumberGenerator) -> void:
-	var base_r := clampf(total_h * (0.026 if is_spruce else 0.031), 0.16, 0.44)
-	var lean := Vector2(rng.randf_range(-0.18, 0.18), rng.randf_range(-0.18, 0.18))
-
-	# 1. Flared-root gently swaying conifer trunk sinking 0.45m below ground
-	var trunk_pts: Array[Vector3] = []
-	var trunk_r: Array[float] = []
-	var segs := 8
-	for i in range(segs + 1):
-		var t := float(i) / float(segs)
-		var y := lerpf(-0.45, total_h * 0.94, t)
-		var bend := sin(t * PI) * 0.12
-		trunk_pts.append(Vector3(lean.x * t + bend, y, lean.y * t))
-		var r := base_r * (1.72 if i == 0 else (1.18 if i == 1 else lerpf(1.0, 0.10, pow(t, 0.85))))
-		trunk_r.append(maxf(r, 0.035))
-	_add_tapered_tube(st_wood, trunk_pts, trunk_r, 8, true, 0.0)
-
-	# 2. Bare weathered horizontal dead lower branch stubs (exact 6:35 foreground conifer detail!)
-	var canopy_start := total_h * (0.16 if is_spruce else 0.25)
-	var stub_count := 4 if is_spruce else 6
-	for si in range(stub_count):
-		var sy := lerpf(total_h * 0.09, canopy_start * 0.96, float(si) / float(maxi(stub_count, 1)))
-		var ang := float(si) * 2.399 + rng.randf_range(-0.3, 0.3)
-		var s_len := rng.randf_range(0.55, 1.35) * (total_h / 12.0)
-		var s_origin := Vector3(lean.x * (sy / total_h), sy, lean.y * (sy / total_h))
-		var s_dir := Vector3(cos(ang), rng.randf_range(-0.18, 0.08), sin(ang)).normalized()
-		var s_mid := s_origin + s_dir * (s_len * 0.55) + Vector3(0.0, rng.randf_range(-0.08, 0.06), 0.0)
-		var s_tip := s_origin + s_dir * s_len + Vector3(0.0, rng.randf_range(-0.14, 0.10), 0.0)
-		_add_tapered_tube(st_wood, [s_origin, s_mid, s_tip], [0.042, 0.024, 0.008], 4, false, sy)
-
-	# 3. Lush tiered horizontal / gently drooping bough whorls from canopy_start all the way to natural spire tip
-	var whorl_count := 17 if is_spruce else 15
-	var max_crown_r := total_h * (0.24 if is_spruce else 0.28)
-	for wi in range(whorl_count):
-		var wt := float(wi) / float(maxi(whorl_count - 1, 1))
-		var wy := lerpf(canopy_start, total_h * 0.97, wt)
-		# Natural conical taper with organic irregular bough reach (breaks robotic cone silhouette!)
-		var env := pow(1.0 - wt * 0.86, 0.80) * (0.90 + 0.20 * sin(float(wi) * 1.9))
-		var bough_len := max_crown_r * env
-		var branches_in_whorl := 6 if wt < 0.60 else (5 if wt < 0.85 else 4)
-		var base_ang := float(wi) * 1.18 + rng.randf_range(-0.2, 0.2)
-		var trunk_pt := Vector3(lean.x * (wy / total_h), wy, lean.y * (wy / total_h))
-
-		for bi in range(branches_in_whorl):
-			var ang := base_ang + (float(bi) / float(branches_in_whorl)) * TAU + rng.randf_range(-0.20, 0.20)
-			var bl := bough_len * rng.randf_range(0.86, 1.18)
-			var pitch := lerpf(-0.15 if is_spruce else -0.06, 0.42, wt)
-			var b_dir := Vector3(cos(ang), pitch, sin(ang)).normalized()
-
-			# Visible interior woody branch limb on lower/mid whorls
-			if wt < 0.68 and bi % 2 == 0:
-				var limb_end := trunk_pt + b_dir * (bl * 0.62) - Vector3.UP * (bl * 0.08)
-				_add_tapered_tube(st_wood, [trunk_pt, limb_end], [maxf(base_r * 0.24 * env, 0.022), 0.011], 4, false, wy)
-
-			# Main wide feathery arched pine-needle bough fan
-			var b_w := bl * rng.randf_range(0.95, 1.26)
-			var droop := bl * (0.22 if is_spruce else 0.16) * (1.0 - wt * 0.68)
-			_add_arched_bough_card(st_leaf, trunk_pt + b_dir * 0.04, b_dir, Vector3.UP, bl, b_w, droop, 0.16)
-
-			# Angled cross-fan for thick volumetric evergreen fullness from every angle
-			if wt < 0.88:
-				var side_up := Vector3(-sin(ang) * 0.48, 0.88, cos(ang) * 0.48).normalized()
-				_add_arched_bough_card(
-					st_leaf,
-					trunk_pt + b_dir * (bl * 0.14),
-					(b_dir + Vector3(0.0, 0.12, 0.0)).normalized(),
-					side_up,
-					bl * 0.90,
-					b_w * 0.88,
-					droop * 0.72,
-					0.13
-				)
-
-	# 4. Natural wispy conifer crown tuft (blends seamlessly into top whorl — no lollipop bulb!)
-	var top_pt := Vector3(lean.x * 0.97, total_h * 0.95, lean.y * 0.97)
-	var spire_h := total_h * 0.075
-	for k in range(3):
-		var a := float(k) * (TAU / 3.0)
-		var up_dir := Vector3(cos(a) * 0.28, 0.96, sin(a) * 0.28).normalized()
-		_add_arched_bough_card(st_leaf, top_pt, up_dir, Vector3(-sin(a), 0.0, cos(a)), spire_h, spire_h * 0.55, 0.0, 0.10)
-
-
-static func _build_aspen_birch_tree(st_wood: SurfaceTool, st_leaf: SurfaceTool, total_h: float, rng: RandomNumberGenerator) -> void:
-	var base_r := clampf(total_h * 0.020, 0.11, 0.28)
-	var curve_x := rng.randf_range(-0.42, 0.42)
-	var curve_z := rng.randf_range(-0.42, 0.42)
-
-	# Slender gracefully curving silver-ash trunk (exact 6:35 right trunk!)
-	var trunk_pts: Array[Vector3] = []
-	var trunk_r: Array[float] = []
-	for i in range(9):
-		var t := float(i) / 8.0
-		var y := lerpf(-0.40, total_h * 0.86, t)
-		var s_bend := sin(t * PI) * 0.28
-		trunk_pts.append(Vector3(curve_x * t + s_bend, y, curve_z * t))
-		var r := base_r * (1.58 if i == 0 else (1.12 if i == 1 else lerpf(1.0, 0.14, pow(t, 0.82))))
-		trunk_r.append(maxf(r, 0.025))
-	_add_tapered_tube(st_wood, trunk_pts, trunk_r, 8, true, 0.0)
-
-	# Ascending slender forked primary branches + airy olive-lime deciduous leaf clouds
-	var limb_count := 10
-	for li in range(limb_count):
-		var lt := float(li) / float(limb_count - 1)
-		var ly := lerpf(total_h * 0.34, total_h * 0.84, lt)
-		var t_idx := clampf((ly + 0.4) / (total_h * 0.86 + 0.4), 0.0, 1.0)
-		var origin := Vector3(curve_x * t_idx + sin(t_idx * PI) * 0.28, ly, curve_z * t_idx)
-		var ang := float(li) * 2.399 + rng.randf_range(-0.25, 0.25)
-		var reach := total_h * lerpf(0.24, 0.12, lt) * rng.randf_range(0.85, 1.18)
-		var dir := Vector3(cos(ang) * 0.72, rng.randf_range(0.55, 0.85), sin(ang) * 0.72).normalized()
-		var mid := origin + dir * (reach * 0.55)
-		var tip := origin + dir * reach
-		_add_tapered_tube(st_wood, [origin, mid, tip], [base_r * 0.32 * (1.0 - lt * 0.4), base_r * 0.18, 0.014], 5, false, ly)
-
-		# Airy 3-card leaf sprig cluster at mid & tip of each branch (leaves sky visible through crown!)
-		_add_leaf_cluster(st_leaf, mid + Vector3(0.0, 0.18, 0.0), reach * 0.56, 2, rng)
-		_add_leaf_cluster(st_leaf, tip, reach * 0.68, 3, rng)
-
-	# Crown apex cluster
-	var crown_top: Vector3 = trunk_pts[trunk_pts.size() - 1]
-	_add_leaf_cluster(st_leaf, crown_top + Vector3(0.0, total_h * 0.06, 0.0), total_h * 0.18, 4, rng)
-
-
-static func _build_broadleaf_oak_tree(st_wood: SurfaceTool, st_leaf: SurfaceTool, total_h: float, rng: RandomNumberGenerator) -> void:
-	var base_r := clampf(total_h * 0.032, 0.18, 0.46)
-	var fork_y := total_h * 0.34
-
-	# Sturdy flared lower trunk up to main scaffold fork
-	var trunk_pts: Array[Vector3] = [
-		Vector3(0.0, -0.45, 0.0),
-		Vector3(0.03, fork_y * 0.22, -0.02),
-		Vector3(0.08, fork_y * 0.62, 0.04),
-		Vector3(0.04, fork_y, 0.02),
-	]
-	var trunk_r: Array[float] = [base_r * 1.72, base_r * 1.16, base_r * 0.92, base_r * 0.78]
-	_add_tapered_tube(st_wood, trunk_pts, trunk_r, 8, true, 0.0)
-
-	# 5 spreading gnarled primary limbs -> secondary forks -> airy layered deciduous crown lobes
-	var fork_pt: Vector3 = trunk_pts[3]
-	var prim_count := 5
-	for pi in range(prim_count):
-		var ang := (float(pi) / float(prim_count)) * TAU + rng.randf_range(-0.28, 0.28)
-		var is_central := (pi == 0)
-		var elev := rng.randf_range(0.78, 0.95) if is_central else rng.randf_range(0.45, 0.72)
-		var horiz := sqrt(maxf(1.0 - elev * elev, 0.05))
-		var p_dir := Vector3(cos(ang) * horiz, elev, sin(ang) * horiz).normalized()
-		var p_len := total_h * (0.52 if is_central else rng.randf_range(0.40, 0.50))
-		var p_mid := fork_pt + p_dir * (p_len * 0.52) + Vector3(rng.randf_range(-0.25, 0.25), 0.15, rng.randf_range(-0.25, 0.25))
-		var p_tip := fork_pt + p_dir * p_len
-		_add_tapered_tube(st_wood, [fork_pt, p_mid, p_tip], [base_r * 0.52, base_r * 0.30, base_r * 0.12], 5, false, fork_y)
-
-		# 2 secondary branches per primary limb
-		for si in range(2):
-			var s_ang := ang + (0.65 if si == 0 else -0.65) + rng.randf_range(-0.2, 0.2)
-			var s_dir := Vector3(cos(s_ang) * 0.78, rng.randf_range(0.32, 0.68), sin(s_ang) * 0.78).normalized()
-			var s_len := p_len * rng.randf_range(0.44, 0.62)
-			var s_base := p_mid if si == 0 else p_mid.lerp(p_tip, 0.55)
-			var s_tip := s_base + s_dir * s_len
-			_add_tapered_tube(st_wood, [s_base, s_tip], [base_r * 0.22, 0.025], 4, false, s_base.y)
-			_add_leaf_cluster(st_leaf, s_tip, total_h * 0.20, 4, rng)
-
-		_add_leaf_cluster(st_leaf, p_tip, total_h * 0.22, 4, rng)
-
-
-static func _build_multistem_woodland_tree(st_wood: SurfaceTool, st_leaf: SurfaceTool, total_h: float, rng: RandomNumberGenerator) -> void:
-	# 3 diverging multi-stem woodland trunks + crooked bare branch accent (exact 6:30 understory look!)
-	var stem_count := 3
-	for si in range(stem_count):
-		var ang := (float(si) / float(stem_count)) * TAU + rng.randf_range(-0.35, 0.35)
-		var sh := total_h * rng.randf_range(0.76, 1.02)
-		var lean_r := total_h * rng.randf_range(0.10, 0.19)
-		var sr := clampf(sh * 0.019, 0.09, 0.22)
-		var pts: Array[Vector3] = []
-		var rads: Array[float] = []
-		for k in range(6):
-			var t := float(k) / 5.0
-			var y := lerpf(-0.40, sh * 0.84, t)
-			var r_out := lean_r * pow(t, 0.85)
-			pts.append(Vector3(cos(ang) * r_out, y, sin(ang) * r_out))
-			rads.append(maxf(sr * (1.55 if k == 0 else lerpf(1.0, 0.16, t)), 0.022))
-		_add_tapered_tube(st_wood, pts, rads, 6, true, 0.0)
-
-		# 3 sub-limbs + airy leaf puffs per stem
-		for bi in range(3):
-			var b_origin: Vector3 = pts[3 + (bi % 2)]
-			var bang := ang + rng.randf_range(-1.1, 1.1)
-			var bdir := Vector3(cos(bang) * 0.72, rng.randf_range(0.45, 0.82), sin(bang) * 0.72).normalized()
-			var blen := sh * rng.randf_range(0.20, 0.32)
-			var btip := b_origin + bdir * blen
-			_add_tapered_tube(st_wood, [b_origin, btip], [sr * 0.35, 0.014], 4, false, b_origin.y)
-			_add_leaf_cluster(st_leaf, btip, sh * 0.21, 3, rng)
-		_add_leaf_cluster(st_leaf, pts[pts.size() - 1], sh * 0.22, 3, rng)
-
-
-static func _build_willow_tree(st_wood: SurfaceTool, st_leaf: SurfaceTool, total_h: float, rng: RandomNumberGenerator) -> void:
-	_build_broadleaf_oak_tree(st_wood, st_leaf, total_h * 0.92, rng)
-	# Add graceful weeping leafy curtain strands around perimeter
-	var strand_count := 14
-	for i in range(strand_count):
-		var ang := (float(i) / float(strand_count)) * TAU + rng.randf_range(-0.18, 0.18)
-		var rad := total_h * rng.randf_range(0.24, 0.38)
-		var top_y := total_h * rng.randf_range(0.55, 0.76)
-		var base := Vector3(cos(ang) * rad, top_y, sin(ang) * rad)
-		var dir := Vector3(cos(ang) * 0.16, -0.98, sin(ang) * 0.16).normalized()
-		_add_arched_bough_card(st_leaf, base, dir, Vector3(cos(ang), 0.0, sin(ang)), total_h * 0.44, total_h * 0.18, 0.0, 0.10)
-
-
-static func _add_leaf_cluster(st_leaf: SurfaceTool, center: Vector3, radius: float, card_count: int, rng: RandomNumberGenerator) -> void:
-	var n_cards := maxi(card_count + 2, 5)
-	for i in range(n_cards):
-		var a := (float(i) / float(n_cards)) * TAU + rng.randf_range(-0.35, 0.35)
-		var pitch := rng.randf_range(-0.28, 0.62)
-		var dir := Vector3(cos(a) * cos(pitch), sin(pitch), sin(a) * cos(pitch)).normalized()
-		var offset := dir * (radius * rng.randf_range(-0.28, 0.10))
-		var len_c := radius * rng.randf_range(1.25, 1.65)
-		var wid_c := len_c * rng.randf_range(0.92, 1.20)
-		var tilt_up := Vector3(-sin(a) * rng.randf_range(-0.55, 0.55), 0.85, cos(a) * rng.randf_range(-0.55, 0.55)).normalized()
-		_add_arched_bough_card(st_leaf, center + offset, dir, tilt_up, len_c, wid_c, len_c * 0.14, 0.18)
-
-
-static func _build_woodland_fern_shrub_mesh(height: float) -> ArrayMesh:
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 6301009
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var fronds := 10
-	for i in range(fronds):
-		var a := (float(i) / float(fronds)) * TAU + rng.randf_range(-0.25, 0.25)
-		var pitch := rng.randf_range(0.28, 0.72)
-		var dir := Vector3(cos(a) * cos(pitch), sin(pitch), sin(a) * cos(pitch)).normalized()
-		var f_len := height * rng.randf_range(0.85, 1.30)
-		var f_wid := f_len * rng.randf_range(0.58, 0.82)
-		_add_arched_bough_card(st, Vector3(cos(a) * 0.08, -0.05, sin(a) * 0.08), dir, Vector3.UP, f_len, f_wid, f_len * 0.26, 0.18)
-	st.generate_normals()
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st.commit_to_arrays())
-	mesh.surface_set_name(0, "leaves")
+static func _create_foliage_material(species: String, is_ultra: bool) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = load(FOLIAGE_SHADER_PATH) as Shader
-	mat.set_shader_parameter("texture_albedo", _get_broadleaf_sprig_texture())
-	mat.set_shader_parameter("is_conifer", 0.0)
-	mat.set_shader_parameter("albedo", Color(0.82, 0.92, 0.74, 1.0))
-	mat.set_shader_parameter("alpha_scissor_threshold", 0.38)
-	mat.set_shader_parameter("wind_strength", 0.015)
-	mesh.surface_set_material(0, mat)
-	return mesh
+	var shader_path := FOLIAGE_ULTRA_SHADER_PATH if is_ultra else FOLIAGE_HIGH_SHADER_PATH
+	mat.shader = load(shader_path) as Shader
+	var is_conifer := (species == "conifer_pine" or species == "conifer_spruce")
+	var tex := _get_foliage_texture_for_species(species)
+	mat.set_shader_parameter("texture_albedo", tex)
+	mat.set_shader_parameter("use_vertex_canopy_ao", true)
+	mat.set_shader_parameter("spherical_normal_blend", 0.0)
+	mat.set_shader_parameter("alpha_scissor_threshold", 0.42 if is_conifer else 0.42)
+	mat.set_shader_parameter("alpha_antialiasing_edge", 0.20 if is_conifer else 0.28)
+	mat.set_shader_parameter("canopy_depth_ao", 0.56 if is_ultra else 0.48)
+	if is_ultra:
+		mat.set_shader_parameter("is_conifer", 1.0 if is_conifer else 0.0)
+
+	if species == "conifer_spruce":
+		# Rich deep blue-spruce evergreen preserving cohesive needle tufts & dark inner bough shadows
+		mat.set_shader_parameter("albedo", Color(0.68, 0.80, 0.72, 1.0))
+		mat.set_shader_parameter("backlight_color", Color(0.18, 0.28, 0.18))
+		mat.set_shader_parameter("backlight_strength", 0.34 if is_ultra else 0.22)
+	elif species == "conifer_pine":
+		# Rich sunlit Ponderosa/Scots pine preserving warm olive tips & deep forest interior
+		mat.set_shader_parameter("albedo", Color(0.78, 0.84, 0.68, 1.0))
+		mat.set_shader_parameter("backlight_color", Color(0.24, 0.34, 0.16))
+		mat.set_shader_parameter("backlight_strength", 0.38 if is_ultra else 0.24)
+	elif species == "aspen_birch":
+		mat.set_shader_parameter("albedo", Color(1.02, 1.06, 0.92, 1.0))
+		mat.set_shader_parameter("backlight_color", Color(0.28, 0.44, 0.18))
+		mat.set_shader_parameter("backlight_strength", 0.54 if is_ultra else 0.34)
+	elif species == "bush":
+		mat.set_shader_parameter("albedo", Color(0.86, 0.95, 0.80, 1.0))
+		mat.set_shader_parameter("backlight_color", Color(0.22, 0.38, 0.16))
+		mat.set_shader_parameter("backlight_strength", 0.42 if is_ultra else 0.26)
+	else:
+		# broadleaf_oak, woodland_multistem, willow
+		mat.set_shader_parameter("albedo", Color(0.94, 1.00, 0.88, 1.0))
+		mat.set_shader_parameter("backlight_color", Color(0.24, 0.40, 0.18))
+		mat.set_shader_parameter("backlight_strength", 0.50 if is_ultra else 0.30)
+	return mat
+
+
+# ============================================================================
+# 3. COSMOTREEGEN SPECIES RECIPES (Scaled foliage & branch detail for High vs Ultra)
+# ============================================================================
+
+static func _make_curve(points: Array) -> Curve:
+	var c := Curve.new()
+	for pt in points:
+		c.add_point(Vector2(float(pt[0]), float(pt[1])))
+	return c
+
+
+static func _make_roots_level() -> Resource:
+	var roots = COSMO_BRANCH_LEVEL.new()
+	roots.count = 4
+	roots.start = 0.0
+	roots.end = 0.03
+	roots.angle = 64.0
+	roots.length = 0.13
+	roots.radius = 0.44
+	roots.segments = 3
+	roots.gnarl = 0.35
+	roots.up_force = -0.96
+	return roots
+
+
+static func _build_cosmo_tree_archetype(species: String, total_h: float, seed_val: int, is_ultra: bool) -> ArrayMesh:
+	var tree = COSMO_TREE_GEN_SCRIPT.new()
+	tree.auto_generate = false
+	tree.noise_seed = seed_val
+	# Physical bark UV density (~0.94 tiles/m when fallback width=128) so 1024px bark tiles at true ~1.1m scale
+	tree.texel_density = 120.0
+	tree.generate_lod = false
+	tree.combine_trunk_and_foliage = false
+	tree.collision_type = 0 # NONE
+	tree.foliage_collision_type = 0 # NONE
+	tree.create_trunk = true
+	tree.create_foliage = true
+
+	var tp = COSMO_TRUNK_PARAMS.new()
+	tp.quality = 2 if is_ultra else 1
+	tp.flare = 0.65 if is_ultra else 0.45
+	tp.flare_height = 0.14
+	tp.flare_lobes = 0.55
+	if is_ultra:
+		tp.roots = _make_roots_level()
+
+	var fp = COSMO_FOLIAGE_PARAMS.new()
+	fp.type = 2 # LEAVES
+	fp.leaf_double = true
+	fp.leaf_tip = true
+	fp.leaf_canopy_normals = 0.80
+	fp.leaf_inner_ao = 0.36
+	fp.leaf_size_variance = 0.28
+
+	var tex := _get_foliage_texture_for_species(species)
+	var tex_aspect := 0.85
+	if tex != null and tex.get_height() > 0:
+		tex_aspect = clampf(float(tex.get_width()) / float(tex.get_height()), 0.48, 1.25)
+	fp.leaf_aspect = tex_aspect
+
+	var levels: Array = []
+
+	if species == "conifer_spruce":
+		# Sculpted tiered Alpine / Blue Spruce: cohesive layered bough pads with natural shadow gaps
+		tp.height = total_h * 0.94
+		tp.radius_bottom = clampf(total_h * 0.025, 0.16, 0.42)
+		tp.radius_top = 0.025
+		tp.lean = total_h * 0.015
+		tp.wobble = 0.08
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 15 if is_ultra else 11
+		b0.terminal = true
+		b0.start = 0.16
+		b0.end = 0.96
+		b0.angle = 76.0
+		b0.length = 0.31
+		b0.length_curve = _make_curve([[0.0, 1.0], [0.45, 0.72], [0.82, 0.34], [1.0, 0.10]])
+		b0.radius = 0.30
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.14
+		b0.up_force = -0.18
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 3 if is_ultra else 2
+		b1.terminal = true
+		b1.start = 0.20
+		b1.end = 0.95
+		b1.angle = 46.0
+		b1.length = 0.48
+		b1.radius = 0.45
+		b1.segments = 2 if is_ultra else 1
+		b1.gnarl = 0.15
+		b1.up_force = -0.06
+		levels = [b0, b1]
+
+		fp.leaf_count = 6 if is_ultra else 4
+		fp.leaf_size = total_h * (0.175 if is_ultra else 0.205)
+		fp.leaf_length_influence = 0.45
+		fp.leaf_start = 0.12
+		fp.leaf_angle = 50.0
+		fp.leaf_gravity = 0.18
+		fp.leaf_aspect = 0.85
+
+	elif species == "conifer_pine":
+		# Stately Golf-Course Pine: clear flaky lower trunk, sculpted layered bough pads above
+		tp.height = total_h * 0.90
+		tp.radius_bottom = clampf(total_h * 0.028, 0.18, 0.48)
+		tp.radius_top = 0.04
+		tp.lean = total_h * 0.035
+		tp.wobble = 0.14
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 10 if is_ultra else 8
+		b0.terminal = true
+		b0.start = 0.38
+		b0.end = 0.97
+		b0.angle = 66.0
+		b0.length = 0.39
+		b0.length_curve = _make_curve([[0.0, 0.75], [0.35, 1.0], [0.75, 0.62], [1.0, 0.25]])
+		b0.radius = 0.36
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.24
+		b0.up_force = 0.08
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 3 if is_ultra else 2
+		b1.terminal = true
+		b1.start = 0.24
+		b1.end = 0.96
+		b1.angle = 44.0
+		b1.length = 0.50
+		b1.radius = 0.48
+		b1.segments = 2 if is_ultra else 1
+		b1.gnarl = 0.22
+		b1.up_force = 0.18
+		levels = [b0, b1]
+
+		fp.leaf_count = 7 if is_ultra else 5
+		fp.leaf_size = total_h * (0.195 if is_ultra else 0.225)
+		fp.leaf_length_influence = 0.35
+		fp.leaf_start = 0.16
+		fp.leaf_angle = 46.0
+		fp.leaf_gravity = 0.10
+		fp.leaf_aspect = 0.85
+
+	elif species == "aspen_birch":
+		# Graceful tall white-bark Birch / Aspen with airy upward crown
+		tp.height = total_h * 0.80
+		tp.radius_bottom = clampf(total_h * 0.022, 0.14, 0.34)
+		tp.radius_top = 0.03
+		tp.lean = total_h * 0.045
+		tp.wobble = 0.18
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 8 if is_ultra else 6
+		b0.terminal = true
+		b0.start = 0.34
+		b0.end = 0.95
+		b0.angle = 44.0
+		b0.length = 0.44
+		b0.length_curve = _make_curve([[0.0, 0.85], [0.5, 1.0], [1.0, 0.45]])
+		b0.radius = 0.44
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.28
+		b0.up_force = 0.35
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 4 if is_ultra else 3
+		b1.terminal = true
+		b1.start = 0.15
+		b1.end = 0.96
+		b1.angle = 42.0
+		b1.length = 0.48
+		b1.radius = 0.52
+		b1.segments = 2 if is_ultra else 1
+		b1.gnarl = 0.30
+		b1.up_force = 0.22
+		levels = [b0, b1]
+
+		fp.leaf_count = 11 if is_ultra else 7
+		fp.leaf_size = total_h * (0.175 if is_ultra else 0.210)
+		fp.leaf_start = 0.12
+		fp.leaf_angle = 52.0
+		fp.leaf_gravity = 0.12
+
+	elif species == "willow":
+		# Wide spreading Weeping Willow with hanging curtain branchlets
+		tp.height = total_h * 0.62
+		tp.radius_bottom = clampf(total_h * 0.040, 0.22, 0.55)
+		tp.radius_top = 0.09
+		tp.lean = total_h * 0.04
+		tp.wobble = 0.16
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 7 if is_ultra else 5
+		b0.terminal = true
+		b0.start = 0.48
+		b0.end = 0.96
+		b0.angle = 56.0
+		b0.length = 0.62
+		b0.radius = 0.58
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.30
+		b0.up_force = 0.15
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 5 if is_ultra else 4
+		b1.terminal = true
+		b1.start = 0.20
+		b1.end = 0.98
+		b1.angle = 48.0
+		b1.length = 0.64
+		b1.radius = 0.40
+		b1.segments = 3 if is_ultra else 2
+		b1.gnarl = 0.20
+		b1.up_force = -0.82
+		levels = [b0, b1]
+
+		fp.leaf_count = 12 if is_ultra else 8
+		fp.leaf_size = total_h * (0.19 if is_ultra else 0.22)
+		fp.leaf_start = 0.08
+		fp.leaf_angle = 32.0
+		fp.leaf_gravity = 0.85
+
+	elif species == "woodland_multistem":
+		# Twin-trunk Ash / Maple hardwood with full domed compound-leaf canopy
+		tp.amount = 2
+		tp.spread = 0.85
+		tp.height = total_h * 0.66
+		tp.radius_bottom = clampf(total_h * 0.028, 0.16, 0.38)
+		tp.radius_top = 0.05
+		tp.lean = total_h * 0.075
+		tp.wobble = 0.16
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 6 if is_ultra else 5
+		b0.terminal = true
+		b0.start = 0.36
+		b0.end = 0.95
+		b0.angle = 50.0
+		b0.length = 0.52
+		b0.radius = 0.58
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.28
+		b0.up_force = 0.22
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 4 if is_ultra else 3
+		b1.terminal = true
+		b1.start = 0.15
+		b1.end = 0.96
+		b1.angle = 46.0
+		b1.length = 0.46
+		b1.radius = 0.52
+		b1.segments = 2 if is_ultra else 1
+		b1.gnarl = 0.32
+		b1.up_force = 0.18
+		levels = [b0, b1]
+
+		fp.leaf_count = 10 if is_ultra else 6
+		fp.leaf_size = total_h * (0.175 if is_ultra else 0.210)
+		fp.leaf_start = 0.12
+		fp.leaf_angle = 54.0
+		fp.leaf_gravity = 0.08
+
+	else:
+		# broadleaf_oak: Majestic full-crowned parkland Oak / Ash (3 branching levels!)
+		tp.height = total_h * 0.62
+		tp.radius_bottom = clampf(total_h * 0.038, 0.20, 0.54)
+		tp.radius_top = 0.08
+		tp.lean = total_h * 0.032
+		tp.wobble = 0.15
+
+		var b0 = COSMO_BRANCH_LEVEL.new()
+		b0.count = 7 if is_ultra else 6
+		b0.terminal = true
+		b0.start = 0.36
+		b0.end = 0.94
+		b0.angle = 54.0
+		b0.length = 0.54
+		b0.radius = 0.62
+		b0.segments = 3 if is_ultra else 2
+		b0.gnarl = 0.26
+		b0.up_force = 0.22
+
+		var b1 = COSMO_BRANCH_LEVEL.new()
+		b1.count = 4 if is_ultra else 3
+		b1.terminal = true
+		b1.start = 0.12
+		b1.end = 0.96
+		b1.angle = 46.0
+		b1.length = 0.45
+		b1.radius = 0.54
+		b1.segments = 2 if is_ultra else 1
+		b1.gnarl = 0.34
+		b1.up_force = 0.16
+
+		var b2 = COSMO_BRANCH_LEVEL.new()
+		b2.count = 3 if is_ultra else 2
+		b2.terminal = true
+		b2.start = 0.15
+		b2.end = 0.95
+		b2.angle = 42.0
+		b2.length = 0.44
+		b2.radius = 0.50
+		b2.segments = 1
+		b2.gnarl = 0.25
+		b2.up_force = 0.25
+		levels = [b0, b1, b2]
+
+		fp.leaf_count = 7 if is_ultra else 5
+		fp.leaf_size = total_h * (0.175 if is_ultra else 0.215)
+		fp.leaf_start = 0.15
+		fp.leaf_angle = 55.0
+		fp.leaf_gravity = 0.06
+		fp.leaf_aspect = maxf(tex_aspect, 0.65)
+
+	tree.trunk_params = tp
+	var typed_levels: Array[CosmoBranchLevel] = []
+	for lvl in levels:
+		typed_levels.append(lvl)
+	tree.branch_levels = typed_levels
+	tree.foliage_params = fp
+
+	var result = COSMO_TREE_BUILDER.build(tree)
+	tree.free()
+
+	var trunk_mesh: ArrayMesh = null
+	var foliage_mesh: ArrayMesh = null
+	if result != null and not result.lods.is_empty():
+		var lod0 = result.lods[0]
+		trunk_mesh = lod0.meshes.get(COSMO_TREE_BUILDER.Part.TRUNK, null)
+		foliage_mesh = lod0.meshes.get(COSMO_TREE_BUILDER.Part.FOLIAGE, null)
+
+	return _assemble_final_tree_mesh(trunk_mesh, foliage_mesh, species, total_h, is_ultra, -0.36)
+
+
+static func _build_cosmo_bush(target_h: float, variant: int, is_ultra: bool) -> ArrayMesh:
+	var tree = COSMO_TREE_GEN_SCRIPT.new()
+	tree.auto_generate = false
+	tree.noise_seed = 4200 + variant * 137
+	tree.generate_lod = false
+	tree.combine_trunk_and_foliage = false
+	tree.collision_type = 0
+	tree.foliage_collision_type = 0
+	tree.create_trunk = false
+	tree.create_foliage = true
+
+	var tp = COSMO_TRUNK_PARAMS.new()
+	tp.quality = 1
+	tp.height = target_h * 0.28
+	tp.radius_bottom = 0.05
+	tp.radius_top = 0.01
+	tp.lean = 0.0
+	tp.wobble = 0.0
+
+	var b0 = COSMO_BRANCH_LEVEL.new()
+	b0.count = 12 if is_ultra else 9
+	b0.start = 0.0
+	b0.end = 1.0
+	b0.angle = 56.0
+	b0.length = target_h * 2.2
+	b0.radius = 0.8
+	b0.segments = 1
+	b0.gnarl = 0.12
+	b0.up_force = 0.15
+
+	var fp = COSMO_FOLIAGE_PARAMS.new()
+	fp.type = 2 # LEAVES
+	fp.leaf_double = true
+	fp.leaf_tip = true
+	fp.leaf_count = 12 if is_ultra else 7
+	fp.leaf_size = target_h * (0.68 if is_ultra else 0.82)
+	fp.leaf_size_variance = 0.30
+	fp.leaf_start = 0.0
+	fp.leaf_angle = 48.0
+	fp.leaf_canopy_normals = 0.82
+	fp.leaf_inner_ao = 0.45
+	fp.leaf_aspect = 0.72
+
+	tree.trunk_params = tp
+	var typed_levels: Array[CosmoBranchLevel] = [b0]
+	tree.branch_levels = typed_levels
+	tree.foliage_params = fp
+
+	var result = COSMO_TREE_BUILDER.build(tree)
+	tree.free()
+
+	var foliage_mesh: ArrayMesh = null
+	if result != null and not result.lods.is_empty():
+		foliage_mesh = result.lods[0].meshes.get(COSMO_TREE_BUILDER.Part.FOLIAGE, null)
+
+	return _assemble_final_tree_mesh(null, foliage_mesh, "bush", target_h, is_ultra, -0.08)
+
+
+## Combines CosmoTreeGen's trunk + foliage surfaces into a normalized, tangent-enabled ArrayMesh
+## with Surface 0 = "trunk" and Surface 1 = "leaves" (or single surface for trunkless bushes).
+static func _assemble_final_tree_mesh(
+	trunk_mesh: ArrayMesh,
+	foliage_mesh: ArrayMesh,
+	species: String,
+	target_h: float,
+	is_ultra: bool,
+	ground_sink: float
+) -> ArrayMesh:
+	var combined_aabb := AABB()
+	var has_bounds := false
+	if trunk_mesh != null and trunk_mesh.get_surface_count() > 0:
+		combined_aabb = trunk_mesh.get_aabb()
+		has_bounds = true
+	if foliage_mesh != null and foliage_mesh.get_surface_count() > 0:
+		var fa := foliage_mesh.get_aabb()
+		combined_aabb = combined_aabb.merge(fa) if has_bounds else fa
+		has_bounds = true
+
+	var scale_factor := 1.0
+	if has_bounds and combined_aabb.size.y > 0.25:
+		scale_factor = clampf(target_h / combined_aabb.size.y, 0.55, 1.85)
+	var y_offset := (-combined_aabb.position.y * scale_factor + ground_sink) if has_bounds else ground_sink
+
+	var out := ArrayMesh.new()
+
+	if trunk_mesh != null and trunk_mesh.get_surface_count() > 0:
+		var st_t := SurfaceTool.new()
+		st_t.create_from(trunk_mesh, 0)
+		var t_arr := st_t.commit_to_arrays()
+		var t_verts: PackedVector3Array = t_arr[Mesh.ARRAY_VERTEX]
+		var t_norms: PackedVector3Array = t_arr[Mesh.ARRAY_NORMAL]
+		var disp_amp := (0.016 if species != "aspen_birch" else 0.008) if is_ultra else 0.008
+		for i in range(t_verts.size()):
+			var v := t_verts[i] * scale_factor + Vector3(0.0, y_offset, 0.0)
+			if i < t_norms.size():
+				# Subtle organic 3D fluted bark ridge displacement so trunk silhouettes aren't sterile CAD cones
+				var ang := atan2(v.z, v.x)
+				var radial_r := sqrt(v.x * v.x + v.z * v.z)
+				var trunk_mask := clampf(radial_r / 0.18, 0.0, 1.0) * (1.0 - smoothstep(target_h * 0.45, target_h * 0.75, v.y))
+				var flute := sin(ang * 7.0 + v.y * 1.6) * 0.55 + sin(ang * 13.0 - v.y * 2.9) * 0.45
+				v += t_norms[i] * (flute * disp_amp * trunk_mask)
+			t_verts[i] = v
+		t_arr[Mesh.ARRAY_VERTEX] = t_verts
+		var tmp_t := ArrayMesh.new()
+		tmp_t.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, t_arr)
+		var st_t2 := SurfaceTool.new()
+		st_t2.create_from(tmp_t, 0)
+		st_t2.generate_normals()
+		st_t2.generate_tangents()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_t2.commit_to_arrays())
+		var s_idx := out.get_surface_count() - 1
+		out.surface_set_name(s_idx, "trunk")
+		out.surface_set_material(s_idx, _create_trunk_material(species, is_ultra))
+
+	if foliage_mesh != null and foliage_mesh.get_surface_count() > 0:
+		var f_arr := foliage_mesh.surface_get_arrays(0)
+		var f_verts: PackedVector3Array = f_arr[Mesh.ARRAY_VERTEX]
+		for i in range(f_verts.size()):
+			f_verts[i] = f_verts[i] * scale_factor + Vector3(0.0, y_offset, 0.0)
+		f_arr[Mesh.ARRAY_VERTEX] = f_verts
+		var tmp_f := ArrayMesh.new()
+		tmp_f.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, f_arr)
+		var st_f := SurfaceTool.new()
+		st_f.create_from(tmp_f, 0)
+		st_f.generate_tangents()
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, st_f.commit_to_arrays())
+		var s_idx := out.get_surface_count() - 1
+		out.surface_set_name(s_idx, "leaves")
+		out.surface_set_material(s_idx, _create_foliage_material(species, is_ultra))
+
+	return out

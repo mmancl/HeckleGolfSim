@@ -2312,6 +2312,7 @@ func _setup_ui() -> void:
 
 	# 1. Top Scoreboard + Shot Timeline
 	var top_vbox := VBoxContainer.new()
+	top_vbox.name = "TopScoreboardGroup"
 	top_vbox.anchor_left = 0.5; top_vbox.anchor_right = 0.5
 	top_vbox.anchor_top = 0.0; top_vbox.anchor_bottom = 0.0
 	top_vbox.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -2408,6 +2409,22 @@ func _setup_ui() -> void:
 	ThemeManager.apply_nav_button_style(_stats_btn, 28)
 	_stats_btn.pressed.connect(_toggle_stats_visibility)
 	_hud_control.add_child(_stats_btn)
+
+	if has_node("/root/HudLayoutManager"):
+		var hlm = get_node("/root/HudLayoutManager")
+		hlm.register_group("training_actions", "Actions Bar", tl_bar, {
+			"default_window_size": Vector2i(260, 110)
+		})
+		hlm.register_group("training_scoreboard", "Scoreboard", top_vbox, {
+			"default_window_size": Vector2i(960, 165)
+		})
+		if _grid_canvas != null:
+			hlm.register_group("stats_panel", "Stats Panel", _grid_canvas, {
+				"content_rect_getter": Callable(_grid_canvas, "get_stats_content_rect"),
+				"on_pop_out": Callable(_grid_canvas, "set_compact_origin").bind(true),
+				"on_dock_back": Callable(_grid_canvas, "set_compact_origin").bind(false),
+				"default_window_size": Vector2i(356, 410)
+			})
 
 	# 3. Right Side: Compact Coach Card
 	var coach_panel := PanelContainer.new()

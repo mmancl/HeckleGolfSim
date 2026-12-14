@@ -405,8 +405,8 @@ void fragment() {
 	// -----------------------------------------------------------------------
 	if (green_w > 0.005) {
 		vec3 g_fine = texture(tex_green, uv_green).rgb;
-		// Distinct vibrant bentgrass hue: lighter, high-vitality chartreuse-emerald matching reference
-		vec3 col_green = g_fine * vec3(1.05, 1.32, 0.78);
+		// Distinct vibrant bentgrass hue: rich championship emerald without chalky white blowout
+		vec3 col_green = g_fine * vec3(0.76, 1.02, 0.56);
 
 		// Precision cross-cut tournament mowing pattern
 		float cut_a = sin(dot(v_world_pos.xz, mow_dir) * 4.2) * 0.5 + 0.5;
@@ -416,7 +416,7 @@ void fragment() {
 
 		// Velvety sheen based on view angle and putting surface nap
 		float view_sheen = abs(dot(view_dir.xz, mow_dir));
-		col_green *= (1.0 + (view_sheen - 0.5) * 0.16);
+		col_green *= (1.0 + (view_sheen - 0.5) * 0.08);
 
 		// Crisp distinctive putting green collar / fringe band framing the green perimeter
 		// Pure putting green inside green polygon (splat_green_raw ~ 1.0), distinct fringe
@@ -429,8 +429,8 @@ void fragment() {
 		vec3 nr_green = mix(vec3(0.0, 0.0, 1.0), texture(normal_green, uv_green).rgb * 2.0 - 1.0, 0.08);
 		blended_albedo += clamp(green_output, 0.0, 1.0) * green_w;
 		blended_normal += nr_green * green_w;
-		// Smooth bentgrass surface gives a soft, manicured sheen
-		blended_roughness += clamp(roughness_green - 0.38, 0.38, 0.52) * green_w;
+		// Matte velvety bentgrass prevents blinding white sky specular reflection
+		blended_roughness += clamp(roughness_green - 0.08, 0.72, 0.84) * green_w;
 		blended_ao += 0.98 * green_w;
 	}
 

@@ -538,6 +538,12 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				n.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 				if is_bush:
 					n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				if not is_ultra and not is_high and n.has_meta("orig_ultra_src_mesh"):
+					var src_mesh: Mesh = n.get_meta("orig_ultra_src_mesh") as Mesh
+					if src_mesh != null and n.mesh != src_mesh:
+						n.mesh = src_mesh
+						for so in range(n.get_surface_override_material_count()):
+							n.set_surface_override_material(so, null)
 				if not n.has_meta("orig_surface_mats"):
 					var orig_mats: Array = []
 					for s in range(n.mesh.get_surface_count()):
@@ -545,26 +551,55 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 						orig_mats.append(over_m if over_m != null else n.mesh.surface_get_material(s))
 					n.set_meta("orig_surface_mats", orig_mats)
 				var cached_n_mats: Array = n.get_meta("orig_surface_mats")
-				for s in range(n.mesh.get_surface_count()):
-					var orig_m: Material = cached_n_mats[s] if s < cached_n_mats.size() else n.mesh.surface_get_material(s)
-					var s_name = ""
-					if n.mesh is ArrayMesh:
-						s_name = (n.mesh as ArrayMesh).surface_get_name(s)
-					if is_low:
-						var low_m = _get_low_tree_material(orig_m, s_name, s)
-						if low_m != null:
-							n.set_surface_override_material(s, low_m)
-					elif is_med:
-						n.set_surface_override_material(s, orig_m)
-					elif is_ultra:
-						var ultra_m = _get_ultra_tree_material(orig_m, s_name, s)
-						n.set_surface_override_material(s, ultra_m if ultra_m != null else orig_m)
-					else:
-						var high_m = _get_realistic_tree_material(orig_m, s_name, s)
-						if high_m != null:
-							n.set_surface_override_material(s, high_m)
-						else:
+				var used_cosmo_tree_mesh := false
+				var is_hedge: bool = n_lower.contains("hedge") or str(parent_name).contains("hedge")
+				if (is_ultra or is_high) and not is_hedge and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd"):
+					if not n.has_meta("orig_ultra_src_mesh"):
+						n.set_meta("orig_ultra_src_mesh", n.mesh)
+					var src_m: Mesh = n.get_meta("orig_ultra_src_mesh") as Mesh
+					var u_lib = load("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
+					if u_lib != null and src_m != null:
+						var sig: String = (n.name + " " + str(parent_name) + " " + src_m.resource_path + " " + src_m.resource_name).to_lower()
+						if src_m.get_surface_count() > 0 and src_m.surface_get_material(0) != null:
+							sig += " " + src_m.surface_get_material(0).resource_path.to_lower()
+						if src_m.get_surface_count() > 1 and src_m.surface_get_material(1) != null:
+							sig += " " + src_m.surface_get_material(1).resource_path.to_lower()
+						var hint := "IndividualOak"
+						if sig.contains("willow"):
+							hint = "IndividualWillow"
+						elif sig.contains("birch"):
+							hint = "IndividualBirch"
+						elif sig.contains("pine") or sig.contains("tree-03") or sig.contains("branch-2"):
+							hint = "IndividualPine"
+						var tier_str := "Ultra" if is_ultra else "High"
+						var u_mesh: ArrayMesh = u_lib.get_bush_mesh(src_m, n.get_index(), tier_str) if is_bush else u_lib.get_tree_mesh_for_chunk(hint, src_m, n.get_index(), tier_str)
+						if u_mesh != null:
+							n.mesh = u_mesh
+							for so in range(n.get_surface_override_material_count()):
+								n.set_surface_override_material(so, null)
+							n.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF if is_bush else GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+							used_cosmo_tree_mesh = true
+				if not used_cosmo_tree_mesh:
+					for s in range(n.mesh.get_surface_count()):
+						var orig_m: Material = cached_n_mats[s] if s < cached_n_mats.size() else n.mesh.surface_get_material(s)
+						var s_name = ""
+						if n.mesh is ArrayMesh:
+							s_name = (n.mesh as ArrayMesh).surface_get_name(s)
+						if is_low:
+							var low_m = _get_low_tree_material(orig_m, s_name, s)
+							if low_m != null:
+								n.set_surface_override_material(s, low_m)
+						elif is_med:
 							n.set_surface_override_material(s, orig_m)
+						elif is_ultra:
+							var ultra_m = _get_ultra_tree_material(orig_m, s_name, s)
+							n.set_surface_override_material(s, ultra_m if ultra_m != null else orig_m)
+						else:
+							var high_m = _get_realistic_tree_material(orig_m, s_name, s)
+							if high_m != null:
+								n.set_surface_override_material(s, high_m)
+							else:
+								n.set_surface_override_material(s, orig_m)
 
 		# 5. Spatial MultiMesh Foliage Chunks (TreeChunk_*, BushChunk_*, RockChunk_*, ShorelineReedsMultiMesh)
 		elif n is MultiMeshInstance3D:
@@ -580,7 +615,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 								mmi.multimesh.mesh = ptg.create_shoreline_reed_cluster_mesh()
 								mmi.set_meta("reeds_version", 3)
 			var is_tree_chunk := m_name.begins_with("treechunk")
-			var is_bush_chunk := m_name.begins_with("bushchunk")
+			var is_bush_chunk := m_name.begins_with("bushchunk") or m_name.begins_with("thickroughbush")
 			var is_rock_chunk := m_name.begins_with("rockchunk")
 			if (is_tree_chunk or is_bush_chunk or is_rock_chunk) and mmi.multimesh != null and mmi.multimesh.mesh != null:
 				if is_tree_chunk:
@@ -648,16 +683,17 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 							orig_mats.append(std_mesh.surface_get_material(s))
 						mmi.set_meta("orig_surface_mats", orig_mats)
 
-					var used_ultra_mesh := false
-					if is_ultra and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd"):
+					var used_cosmo_mesh := false
+					if (is_ultra or is_high) and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd"):
 						var u_lib = load("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
 						if u_lib != null:
-							var u_mesh: ArrayMesh = u_lib.get_ultra_tree_mesh_for_chunk(mmi.name, std_mesh, mmi.get_index()) if is_tree_chunk else u_lib.get_ultra_bush_mesh(std_mesh)
+							var tier_str := "Ultra" if is_ultra else "High"
+							var u_mesh: ArrayMesh = u_lib.get_tree_mesh_for_chunk(mmi.name, std_mesh, mmi.get_index(), tier_str) if is_tree_chunk else u_lib.get_bush_mesh(std_mesh, mmi.get_index(), tier_str)
 							if u_mesh != null:
 								mmi.multimesh.mesh = u_mesh
-								used_ultra_mesh = true
+								used_cosmo_mesh = true
 
-					if not used_ultra_mesh:
+					if not used_cosmo_mesh:
 						if std_mesh != null and mmi.multimesh.mesh != std_mesh:
 							mmi.multimesh.mesh = std_mesh
 						var mesh := mmi.multimesh.mesh
@@ -704,13 +740,13 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_MEDIUM)
 			elif is_ultra:
 				n.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-				n.directional_shadow_max_distance = 520.0
+				n.directional_shadow_max_distance = 540.0
 				n.directional_shadow_blend_splits = true
-				n.directional_shadow_split_1 = 0.024
-				n.directional_shadow_split_2 = 0.095
-				n.directional_shadow_split_3 = 0.30
-				n.shadow_bias = 0.016
-				n.shadow_normal_bias = 1.50
+				n.directional_shadow_split_1 = 0.020
+				n.directional_shadow_split_2 = 0.082
+				n.directional_shadow_split_3 = 0.27
+				n.shadow_bias = 0.013
+				n.shadow_normal_bias = 1.20
 				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
 			else:
 				n.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
@@ -729,11 +765,13 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				n.environment.sky.radiance_size = Sky.RADIANCE_SIZE_512 if is_ultra else Sky.RADIANCE_SIZE_256
 			if is_low:
 				n.environment.ssao_enabled = false
+				n.environment.ssil_enabled = false
 				n.environment.ssr_enabled = false
 				n.environment.glow_enabled = false
 				n.environment.fog_enabled = false
 			elif is_med:
 				n.environment.ssao_enabled = not is_mobile()
+				n.environment.ssil_enabled = false
 				n.environment.ssao_radius = 1.8
 				n.environment.ssao_intensity = 1.0
 				n.environment.ssr_enabled = false
@@ -741,21 +779,33 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				n.environment.fog_enabled = false
 			elif is_ultra:
 				n.environment.ssao_enabled = true
-				n.environment.ssao_radius = 1.45
-				n.environment.ssao_intensity = 1.20
-				n.environment.ssao_power = 1.45
-				n.environment.ssao_detail = 0.65
-				n.environment.ssao_horizon = 0.07
+				n.environment.ssao_radius = 1.55
+				n.environment.ssao_intensity = 1.42
+				n.environment.ssao_power = 1.40
+				n.environment.ssao_detail = 0.72
+				n.environment.ssao_horizon = 0.06
+				n.environment.ssao_light_affect = 0.18
+				n.environment.ssil_enabled = true
+				n.environment.ssil_radius = 4.0
+				n.environment.ssil_intensity = 0.9
 				n.environment.glow_enabled = true
 				n.environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-				n.environment.ambient_light_sky_contribution = 0.54
-				n.environment.ambient_light_energy = 0.34
-				n.environment.ambient_light_color = Color(0.66, 0.79, 0.94)
-				n.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-				n.environment.tonemap_white = 6.5
-				n.environment.tonemap_exposure = 1.00
+				n.environment.ambient_light_sky_contribution = 0.58
+				n.environment.ambient_light_energy = 0.32
+				n.environment.ambient_light_color = Color(0.74, 0.81, 0.90)
+				if ClassDB.class_has_enum("Environment", "ToneMapper") and "TONE_MAPPER_AGX" in ClassDB.class_get_enum_constants("Environment", "ToneMapper"):
+					n.environment.tonemap_mode = 3 as Environment.ToneMapper
+				else:
+					n.environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+				n.environment.tonemap_white = 7.5
+				n.environment.tonemap_exposure = 1.04
+				n.environment.adjustment_enabled = true
+				n.environment.adjustment_contrast = 1.05
+				n.environment.adjustment_saturation = 0.94
+				n.environment.adjustment_brightness = 1.00
 			else:
 				n.environment.ssao_enabled = true
+				n.environment.ssil_enabled = false
 				n.environment.ssao_radius = 1.35
 				n.environment.ssao_intensity = 1.15
 				n.environment.ssao_power = 1.45
@@ -802,7 +852,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 	if ResourceLoader.exists("res://Courses/Range/teebox_marker_builder.gd"):
 		var tmb = load("res://Courses/Range/teebox_marker_builder.gd")
 		if tmb != null and tmb.has_method("apply_graphics_quality_to_markers"):
-			tmb.apply_graphics_quality_to_markers(scene_root, is_low)
+			tmb.apply_graphics_quality_to_markers(scene_root, is_low, quality)
 
 	# Update 3D golf flags realism and wind waving if present in scene
 	if ResourceLoader.exists("res://Courses/Range/flag_builder.gd"):
@@ -834,13 +884,18 @@ static func _apply_tier_collision_shapes(container: Node, is_low: bool, is_med: 
 static func _hide_ultra_only_nodes(scene_root: Node) -> void:
 	if scene_root == null:
 		return
-	for n_name in ["UltraWildflowersAndCrests", "UltraDistantMountains", "UltraBunkers"]:
+	for n_name in ["UltraWildflowersAndCrests", "UltraDistantMountains", "UltraBunkers", "UltraRockOutcrops"]:
 		var found := scene_root.find_children(n_name, "Node3D", true, false)
 		for nd in found:
 			(nd as Node3D).visible = false
 		var direct := scene_root.get_node_or_null(n_name) as Node3D
 		if direct != null:
 			direct.visible = false
+	if ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_enhancer.gd"):
+		var uce = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+		if uce != null:
+			uce.apply_ultra_horizon_skirt(scene_root, false)
+			uce.apply_ultra_water_and_reeds(scene_root, false)
 
 
 static var _ultra_cart_path_mat: ShaderMaterial = null
@@ -900,18 +955,21 @@ static func _apply_shoreline_reeds_visibility(scene_root: Node, visible: bool) -
 ## On Medium, Low, or mobile, thick rough blade nodes must not exist.
 static func _apply_deep_rough_blades(scene_root: Node, _is_med: bool) -> void:
 	const NODE_NAME := "DeepRoughGrassMedium"
-	var existing := scene_root.get_node_or_null(NODE_NAME)
-	if existing != null:
-		scene_root.remove_child(existing)
+	for existing in scene_root.find_children(NODE_NAME, "Node", true, false):
+		if existing.get_parent() != null:
+			existing.get_parent().remove_child(existing)
 		existing.queue_free()
+	var direct := scene_root.get_node_or_null(NODE_NAME)
+	if direct != null:
+		scene_root.remove_child(direct)
+		direct.queue_free()
 
 
 static func _hide_thick_rough_nodes(scene_root: Node) -> void:
 	if scene_root == null:
 		return
-	var thick_bushes := scene_root.get_node_or_null("ThickRoughBushes") as Node3D
-	if thick_bushes != null:
-		thick_bushes.visible = false
+	for n in scene_root.find_children("ThickRough*", "Node3D", true, false):
+		(n as Node3D).visible = false
 	for child in scene_root.get_children():
 		if child is Node3D and (child.name.begins_with("ThickRough_") or child.name.begins_with("ThickRoughBush")):
 			child.visible = false
@@ -1172,6 +1230,11 @@ static func _create_ultra_terrain_material(base_m: ShaderMaterial, n: MeshInstan
 	if n != null and n.has_meta("ultra_rough_map"):
 		mat.set_shader_parameter("ultra_rough_map", n.get_meta("ultra_rough_map"))
 		mat.set_shader_parameter("has_ultra_rough_map", true)
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_albedo.png"):
+		mat.set_shader_parameter("tex_rock", load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_albedo.png"))
+		mat.set_shader_parameter("has_rock_tex", true)
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png"):
+		mat.set_shader_parameter("normal_rock", load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png"))
 	mat.set_shader_parameter("enable_ultra_fescue_wildflowers", is_ultra_fescue_enabled_for_quality(scene_root, "Ultra"))
 	return mat
 

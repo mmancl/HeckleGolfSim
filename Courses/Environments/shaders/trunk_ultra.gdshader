@@ -2,14 +2,17 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 // ============================================================================
-// Ultra Photorealistic PBR Tree Bark & Root-Flare Shader (GSPro 4.0 6:25-6:40 Ref)
-// Uses real photo-scanned seamless bark PBR textures (albedo, tangent-space normal,
-// crevice height/cavity, and roughness) blended with natural species weathering:
-//   0 = Weathered Douglas-Fir / Pine (deep dark fissures, muted umber-cinnamon plates)
-//   1 = Weathered Mountain Aspen / Birch (warm ash-taupe upper bark w/ organic mottling,
-//       dark horizontal lenticels/knots & rough fissured charcoal lower trunk base)
-//   2 = Craggy Woodland Oak / Hardwood (deeply ridged weathered grey-brown bark & lichen)
-// Zero cartoon/flat procedural striping; faster than procedural FBM derivatives!
+// Ultra & High Photorealistic PBR Tree Bark Shader (with Steep Parallax Depth)
+// Uses dedicated species-specific 1024x1024 seamless photo PBR texture sets:
+//   0 = Ponderosa / Scots Pine (scaly warm umber & taupe plates, deep crevices)
+//   1 = Silver Birch / Mountain Aspen (authentic papery silver-cream bark w/
+//       real horizontal lenticels + craggy dark fissured root base)
+//   2 = Parkland Oak / Ash Hardwood (finely furrowed weathered grey-brown bark)
+// Features:
+//   - Tangent-space Steep Parallax Occlusion Mapping (POM) up close (< 28m) so
+//     bark ridges have real 3D physical relief instead of a flat pasted texture
+//   - World-scale micro-grain detail normal blending for razor-sharp close-ups
+//   - Per-tree UV & subtle color weathering variation + damp mossy root grounding
 // ============================================================================
 
 uniform int species_mode : hint_range(0, 2) = 0;
@@ -19,16 +22,16 @@ uniform sampler2D tex_bark_normal    : hint_normal,  filter_linear_mipmap_anisot
 uniform sampler2D tex_bark_height    : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_bark_roughness : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 bark_tint       : source_color = vec3(0.86, 0.80, 0.74);
-uniform vec3 fissure_tint    : source_color = vec3(0.16, 0.12, 0.09);
-uniform vec3 aspen_upper_col : source_color = vec3(0.62, 0.59, 0.54);
-uniform vec3 aspen_mottle_col: source_color = vec3(0.30, 0.28, 0.25);
-uniform vec3 moss_root_col   : source_color = vec3(0.14, 0.18, 0.09);
-uniform vec3 lichen_col      : source_color = vec3(0.42, 0.46, 0.36);
+uniform vec2 uv_scale        = vec2(1.0, 1.0);
+uniform vec3 bark_tint       : source_color = vec3(0.95, 0.93, 0.90);
+uniform vec3 fissure_tint    : source_color = vec3(0.14, 0.11, 0.09);
+uniform vec3 moss_root_col   : source_color = vec3(0.13, 0.17, 0.08);
+uniform vec3 lichen_col      : source_color = vec3(0.42, 0.46, 0.37);
 uniform vec3 aerial_haze_color : source_color = vec3(0.56, 0.68, 0.84);
 
-uniform float bark_bump_depth : hint_range(0.0, 2.5) = 1.35;
-uniform float roughness_base  : hint_range(0.4, 1.0) = 0.88;
+uniform float bark_bump_depth : hint_range(0.0, 2.5) = 1.25;
+uniform float parallax_depth  : hint_range(0.0, 0.08) = 0.024;
+uniform float roughness_base  : hint_range(0.4, 1.0) = 0.86;
 
 uniform vec2 wind_direction = vec2(0.85, 0.52);
 uniform float wind_speed    : hint_range(0.0, 5.0) = 0.75;
@@ -66,7 +69,7 @@ void vertex() {
 		? INSTANCE_CUSTOM.a
 		: fract(sin(dot(floor(inst_origin.xz * 0.25), vec2(12.9898, 78.233))) * 43758.5453);
 
-	// Synchronized wind sway with foliage_ultra.gdshader
+	// Synchronized wind sway with foliage shaders
 	vec2 wind_dir = length(wind_direction) > 0.01 ? normalize(wind_direction) : normalize(vec2(0.85, 0.52));
 	float h_norm = clamp(VERTEX.y / 8.0, 0.0, 1.0);
 	float flex = h_norm * h_norm;
@@ -78,113 +81,104 @@ void vertex() {
 }
 
 void fragment() {
-	// Per-tree vertical offset so adjacent trees never show identical repeating bark tiles
-	vec2 uv_main = vec2(UV.x, UV.y + v_tree_seed * 3.7);
-	vec2 uv_micro = uv_main * 2.6 + vec2(0.37, 0.61);
+	// Per-tree UV offset so neighboring trunks never tile identically
+	vec2 uv_base = UV * uv_scale + vec2(v_tree_seed * 1.73, v_tree_seed * 3.19);
 
-	vec3 photo_alb   = texture(tex_bark_albedo, uv_main).rgb;
-	vec3 photo_norm  = texture(tex_bark_normal, uv_main).rgb;
-	float photo_h    = texture(tex_bark_height, uv_main).r;
-	float photo_rgh  = texture(tex_bark_roughness, uv_main).r;
+	// Steep Parallax Occlusion Mapping (5-step tangent-space raymarch) within 28m
+	// Gives bark plates genuine 3D physical thickness & shadowed crevices when viewed up close
+	float pom_fade = 1.0 - smoothstep(10.0, 28.0, v_cam_dist);
+	float eff_pom = parallax_depth * pom_fade;
+	vec2 uv_main = uv_base;
+	if (eff_pom > 0.0005) {
+		vec3 view_ts = normalize(vec3(
+			dot(VIEW, TANGENT),
+			dot(VIEW, BINORMAL),
+			max(dot(VIEW, NORMAL), 0.22)
+		));
+		const int STEPS = 5;
+		float layer_depth = 1.0 / float(STEPS);
+		vec2 delta_uv = (view_ts.xy / max(view_ts.z, 0.35)) * eff_pom * layer_depth;
+		vec2 cur_uv = uv_base;
+		float cur_layer = 0.0;
+		float cur_h = 1.0 - texture(tex_bark_height, cur_uv).r;
+		for (int i = 0; i < STEPS; i++) {
+			if (cur_layer >= cur_h) {
+				break;
+			}
+			cur_uv -= delta_uv;
+			cur_h = 1.0 - texture(tex_bark_height, cur_uv).r;
+			cur_layer += layer_depth;
+		}
+		// Linear interpolation between the hit step and previous step for smooth parallax relief
+		vec2 prev_uv = cur_uv + delta_uv;
+		float after_d = cur_h - cur_layer;
+		float before_d = (1.0 - texture(tex_bark_height, prev_uv).r) - (cur_layer - layer_depth);
+		float weight = clamp(after_d / max(after_d - before_d, 0.0001), 0.0, 1.0);
+		uv_main = mix(cur_uv, prev_uv, weight);
+	}
 
-	// High-frequency close-up bark micro-grain to keep trunks razor-sharp within 1-5m
-	float detail_fade = 1.0 - smoothstep(8.0, 32.0, v_cam_dist);
+	vec3 photo_alb  = texture(tex_bark_albedo, uv_main).rgb;
+	vec3 photo_norm = texture(tex_bark_normal, uv_main).rgb * 2.0 - 1.0;
+	float photo_h   = texture(tex_bark_height, uv_main).r;
+	float photo_rgh = texture(tex_bark_roughness, uv_main).r;
+
+	// High-frequency close-up bark micro-grain (blended normal + micro luma within 22m)
+	float detail_fade = 1.0 - smoothstep(6.0, 24.0, v_cam_dist);
+	vec2 uv_micro = uv_main * 3.1 + vec2(0.41, 0.73);
+	vec3 micro_norm = texture(tex_bark_normal, uv_micro).rgb * 2.0 - 1.0;
 	float micro_h = texture(tex_bark_height, uv_micro).r;
-	float micro_luma = mix(1.0, 0.86 + micro_h * 0.28, detail_fade * 0.65);
+	vec3 combined_norm = normalize(vec3(
+		photo_norm.xy + micro_norm.xy * (0.32 * detail_fade),
+		max(photo_norm.z, 0.35)
+	));
+	float micro_luma = mix(1.0, 0.90 + micro_h * 0.20, detail_fade * 0.55);
 
-	// Subtle macro natural weathering variation along trunk height & circumference
-	float macro_n = gnoise(vec2(v_world_pos.x * 0.7 + v_world_pos.z * 0.7, v_local_pos.y * 0.55)) * 0.5 + 0.5;
-	float cavity = smoothstep(0.12, 0.72, photo_h);
+	// Subtle macro weathering variation along trunk height & circumference (breaks up tiling completely!)
+	float macro_n = gnoise(vec2(v_world_pos.x * 0.45 + v_world_pos.z * 0.45, v_local_pos.y * 0.42)) * 0.5 + 0.5;
+	float macro_luma = mix(0.86, 1.12, macro_n);
 
 	vec3 col = photo_alb;
-	vec3 nmap_out = photo_norm;
 	float height_out = photo_h;
-	float rough_out = mix(0.76, 0.97, clamp(photo_rgh * 0.65 + (1.0 - cavity) * 0.35, 0.0, 1.0));
+	float rough_out = photo_rgh;
 	float bump_scale = bark_bump_depth;
 
 	if (species_mode == 1) {
-		// ------------------------------------------------------------------
-		// WEATHERED MOUNTAIN ASPEN / BIRCH (GSPro 6:35 Right Trunk)
-		// Natural warm ash-taupe upper bark with organic weathered grey-brown
-		// blotches, horizontal lenticel dashes/scars, and craggy dark fissured
-		// lower trunk base (0..2.4m) using real photographic bark texture!
-		// ------------------------------------------------------------------
-		float photo_luma = dot(photo_alb, vec3(0.299, 0.587, 0.114));
-		float paper_grain = clamp(0.84 + (photo_luma - 0.35) * 0.55, 0.72, 1.14);
-
-		// Organic dark weathered patches & horizontal lenticels (irregular, never stripes)
-		float mottle_n = gnoise(vec2(UV.x * 3.5 + v_tree_seed * 5.0, UV.y * 2.2)) * 0.6 +
-		                 gnoise(vec2(UV.x * 8.5, UV.y * 5.5 + v_tree_seed * 9.0)) * 0.4;
-		float mottle_m = smoothstep(0.15, 0.68, mottle_n * 0.5 + 0.5);
-
-		float lent_warp = gnoise(vec2(UV.x * 2.4, UV.y * 4.0)) * 0.35;
-		float lent_raw = gnoise(vec2(UV.x * 4.5 + v_tree_seed * 7.0, (UV.y + lent_warp) * 24.0));
-		float lent_break = smoothstep(-0.1, 0.45, gnoise(vec2(UV.x * 9.0, UV.y * 6.5)));
-		float lenticel = smoothstep(0.48, 0.78, lent_raw) * lent_break;
-
-		// Occasional dark knot eye scars where old lower branches dropped off
-		float knot_n = gnoise(vec2(UV.x * 3.2 + v_tree_seed * 11.0, UV.y * 2.8));
-		float knot_m = smoothstep(0.62, 0.84, knot_n) * smoothstep(0.30, 0.75, photo_h);
-
-		vec3 upper_aspen = mix(aspen_upper_col * 0.90, aspen_upper_col * 1.06, macro_n) * paper_grain;
-		upper_aspen = mix(upper_aspen, aspen_mottle_col * paper_grain, mottle_m * 0.42);
-		upper_aspen = mix(upper_aspen, fissure_tint * 1.15, clamp(lenticel * 0.62 + knot_m * 0.72, 0.0, 0.85));
-
-		// Rough craggy dark charcoal-taupe bark on lower 0..2.3m (authentic mature aspen base!)
-		float base_jit = gnoise(vec2(UV.x * 4.0 + v_tree_seed * 3.0, UV.y * 1.2)) * 0.55;
-		float lower_crag = 1.0 - smoothstep(0.55, 2.35, v_local_pos.y + base_jit);
-		float crag_blend = clamp(lower_crag * (0.65 + (1.0 - cavity) * 0.55), 0.0, 1.0);
-
-		vec3 lower_bark = mix(fissure_tint, photo_alb * vec3(0.92, 0.90, 0.86), cavity * 0.82 + 0.18);
-		col = mix(upper_aspen, lower_bark, crag_blend) * micro_luma;
-
-		// Blend normal map: subtle papery relief on upper trunk, deep craggy normal at base
-		vec3 flat_n = vec3(0.5, 0.5, 1.0);
-		vec3 papery_n = mix(flat_n, photo_norm, 0.34);
-		nmap_out = mix(papery_n, photo_norm, crag_blend);
-		height_out = mix(0.76 - lenticel * 0.25 - knot_m * 0.30, photo_h, crag_blend);
-		rough_out = mix(0.84, rough_out, crag_blend);
-		bump_scale = mix(0.75, bark_bump_depth, crag_blend);
+		// Authentic Silver Birch / Mountain Aspen photo bark + natural dark craggy root base (0..1.5m)
+		vec3 birch_tint = mix(vec3(0.92, 0.91, 0.88), vec3(1.02, 1.00, 0.96), fract(v_tree_seed * 17.3));
+		vec3 upper_birch = photo_alb * bark_tint * birch_tint * mix(0.92, 1.06, macro_n);
+		// Natural dark fissured corky bark at the very base of mature birch trunks
+		float base_jit = gnoise(vec2(UV.x * 5.0 + v_tree_seed * 3.0, v_local_pos.y * 1.8)) * 0.42;
+		float lower_crag = 1.0 - smoothstep(0.25, 1.65, v_local_pos.y + base_jit);
+		vec3 dark_base = mix(fissure_tint * 1.15, upper_birch * vec3(0.36, 0.34, 0.31), photo_h);
+		col = mix(upper_birch, dark_base, lower_crag * 0.82) * micro_luma;
+		bump_scale = mix(bark_bump_depth * 0.72, bark_bump_depth * 1.15, lower_crag);
+		rough_out = mix(photo_rgh, 0.94, lower_crag);
 	} else if (species_mode == 0) {
-		// ------------------------------------------------------------------
-		// WEATHERED DOUGLAS-FIR / PINE BARK (GSPro 6:35 Left Trunk)
-		// Authentic muted dark umber-brown photo bark, deep charcoal crevices,
-		// subtly weathered grey-brown outer scales & faint warm inner seams
-		// (NEVER bright cartoon orange!)
-		// ------------------------------------------------------------------
-		// Subtle warm-umber vs cool-weathered-ash per-tree bark diversity
-		vec3 sp_tint = mix(bark_tint * vec3(0.88, 0.88, 0.90), bark_tint * vec3(1.06, 0.98, 0.92), fract(v_tree_seed * 13.7));
-		vec3 plate_col = photo_alb * sp_tint * mix(0.86, 1.12, macro_n);
-		// Sun-weathered dusty grey-umber outer bark flakes on raised plate tops
-		float outer_flake = smoothstep(0.64, 0.92, photo_h);
-		vec3 dusty_scale = vec3(dot(plate_col, vec3(0.35, 0.45, 0.20))) * vec3(1.12, 1.04, 0.95);
-		plate_col = mix(plate_col, dusty_scale, outer_flake * 0.28);
-		// Deep shadowed charcoal-brown bark fissures
-		col = mix(fissure_tint, plate_col, smoothstep(0.06, 0.58, photo_h)) * micro_luma;
+		// Ponderosa / Scots Pine: rich flaky umber-cinnamon plates & deep dark crevices
+		vec3 pine_var = mix(vec3(0.88, 0.87, 0.86), vec3(1.05, 0.98, 0.92), fract(v_tree_seed * 13.7));
+		col = photo_alb * bark_tint * pine_var * macro_luma * micro_luma;
+		// Gentle deep-fissure darkening without crushing mid-tone bark plates
+		col = mix(col * 0.58, col, smoothstep(0.04, 0.34, photo_h));
 	} else {
-		// ------------------------------------------------------------------
-		// CRAGGY WOODLAND OAK / HARDWOOD BARK
-		// Photo-scanned deeply furrowed grey-brown bark with natural per-tree
-		// warm-umber / cool-slate variation & subtle crustose lichen flecks
-		// ------------------------------------------------------------------
-		vec3 hw_tint = mix(bark_tint * vec3(0.84, 0.84, 0.86), bark_tint * vec3(1.05, 0.98, 0.88), fract(v_tree_seed * 19.3));
-		vec3 plate_col = photo_alb * hw_tint * mix(0.85, 1.13, macro_n);
-		col = mix(fissure_tint, plate_col, smoothstep(0.08, 0.62, photo_h)) * micro_luma;
+		// Parkland Oak / Ash Hardwood: finely furrowed weathered grey-brown bark
+		vec3 oak_var = mix(vec3(0.86, 0.87, 0.89), vec3(1.05, 1.01, 0.94), fract(v_tree_seed * 19.3));
+		col = photo_alb * bark_tint * oak_var * macro_luma * micro_luma;
+		col = mix(col * 0.62, col, smoothstep(0.04, 0.36, photo_h));
 	}
 
-	// Subtle pale grey-green woodland lichen flecks on weathered north/shaded bark plates
-	float lichen_n = gnoise(vec2(UV.x * 7.5 + v_tree_seed * 11.0, UV.y * 5.0)) * 0.5 + 0.5;
-	float shade_side = smoothstep(-0.2, 0.6, -v_world_norm.x * 0.6 - v_world_norm.z * 0.8);
-	float lichen_m = smoothstep(0.70, 0.88, lichen_n) * smoothstep(0.45, 0.80, height_out) * shade_side * smoothstep(0.8, 3.0, v_local_pos.y);
-	col = mix(col, lichen_col * (0.75 + 0.35 * height_out), lichen_m * 0.34);
+	// Subtle pale grey-green woodland lichen on weathered shaded trunk sides
+	float lichen_n = gnoise(vec2(uv_base.x * 4.5 + v_tree_seed * 11.0, uv_base.y * 3.5)) * 0.5 + 0.5;
+	float shade_side = smoothstep(-0.15, 0.65, -v_world_norm.x * 0.6 - v_world_norm.z * 0.8);
+	float lichen_m = smoothstep(0.72, 0.89, lichen_n) * smoothstep(0.45, 0.82, height_out) * shade_side * smoothstep(0.8, 3.0, v_local_pos.y);
+	col = mix(col, lichen_col * (0.78 + 0.32 * height_out), lichen_m * (species_mode == 1 ? 0.14 : 0.28));
 
-	// Damp dark moss & soil root-collar grounding settling realistically into lower bark crevices (0..0.95m)
-	float root_raw = 1.0 - smoothstep(-0.08, 0.95, v_local_pos.y + gnoise(v_world_pos.xz * 3.5) * 0.22);
-	float root_crevice = clamp(root_raw * (0.55 + (1.0 - height_out) * 0.70), 0.0, 1.0);
-	col = mix(col, moss_root_col * (0.65 + 0.45 * height_out), root_crevice * 0.52);
-	float root_ao = mix(1.0, 0.46, root_raw);
+	// Damp dark moss & soil root-collar grounding settling realistically into lower bark crevices (0..0.85m)
+	float root_raw = 1.0 - smoothstep(-0.08, 0.85, v_local_pos.y + gnoise(v_world_pos.xz * 3.5) * 0.20);
+	float root_crevice = clamp(root_raw * (0.50 + (1.0 - height_out) * 0.65), 0.0, 1.0);
+	col = mix(col, moss_root_col * (0.65 + 0.45 * height_out), root_crevice * 0.48);
+	float root_ao = mix(1.0, 0.45, root_raw);
 
-	// Subtle dark branch-collar occlusion & gentle vertical height shading
+	// Natural per-tree value diversity
 	float tree_val = 0.88 + 0.22 * fract(v_tree_seed * 23.17);
 	col *= tree_val;
 
@@ -198,10 +192,10 @@ void fragment() {
 	col = mix(col, aerial_haze_color, aerial);
 
 	ALBEDO = clamp(col, 0.0, 1.0);
-	NORMAL_MAP = nmap_out;
-	NORMAL_MAP_DEPTH = bump_scale * (1.0 - smoothstep(28.0, 110.0, v_cam_dist) * 0.60);
-	ROUGHNESS = clamp(max(rough_out, roughness_base * 0.85), 0.72, 0.98);
-	SPECULAR = 0.06;
-	AO = clamp(mix(0.46, 1.0, height_out) * root_ao, 0.30, 1.0);
-	AO_LIGHT_AFFECT = 0.55;
+	NORMAL_MAP = combined_norm * 0.5 + 0.5;
+	NORMAL_MAP_DEPTH = bump_scale * (1.0 - smoothstep(24.0, 105.0, v_cam_dist) * 0.55);
+	ROUGHNESS = clamp(max(rough_out, roughness_base * 0.82), 0.72, 0.98);
+	SPECULAR = 0.05;
+	AO = clamp(mix(0.56, 1.0, height_out) * mix(0.62, 1.0, root_ao), 0.45, 1.0);
+	AO_LIGHT_AFFECT = 0.42;
 }

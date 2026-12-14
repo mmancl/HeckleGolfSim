@@ -11,12 +11,12 @@ class_name UltraFidelityGrass
 ##   5. Resting Ball-Lie Halo: Soft warm amber ground glow when ball is nestled in tall rough
 ## Zero CPU MultiMesh rebuilds occur while the ball is in flight or rolling.
 
-const REG_ROUGH_COUNT: int = 1200
-const MED_ROUGH_COUNT: int = 1500
-const NEAR_FESCUE_RADIUS: float = 18.0
-const NEAR_FESCUE_CELL: float = 0.48
-const FAR_FESCUE_RADIUS: float = 45.0
-const FAR_FESCUE_CELL: float = 1.80
+const REG_ROUGH_COUNT: int = 2600
+const MED_ROUGH_COUNT: int = 1800
+const NEAR_FESCUE_RADIUS: float = 27.0
+const NEAR_FESCUE_CELL: float = 0.54
+const FAR_FESCUE_RADIUS: float = 74.0
+const FAR_FESCUE_CELL: float = 1.95
 
 var _scene_root: Node = null
 var _terrain_mesh_inst: MeshInstance3D = null
@@ -36,6 +36,8 @@ var _bunker_polys: Array = []
 var _water_polys: Array = []
 var _cart_path_segments: Array = []
 var _cart_path_grid: Dictionary = {}
+var _path_exclusion_idx: Dictionary = {}
+var _uce_script = null
 const CART_PATH_GRID_CELL: float = 25.0
 
 var _is_driving_range: bool = false
@@ -238,68 +240,13 @@ func _discover_terrain_and_hazards() -> void:
 					_bunker_polys.append(entry)
 
 	_cart_path_segments.clear()
-	for meta_key_cfg in [["cart_path_polylines", 1.75], ["road_polylines", 4.8]]:
-		var m_key: String = meta_key_cfg[0]
-		var m_rad: float = float(meta_key_cfg[1])
-		if _scene_root.has_meta(m_key):
-			var meta_lines = _scene_root.get_meta(m_key)
-			if meta_lines is Array:
-				for raw_line in meta_lines:
-					if (raw_line is PackedVector2Array or raw_line is Array) and raw_line.size() >= 2:
-						var pts := PackedVector2Array()
-						for p in raw_line:
-							if p is Vector2:
-								pts.append(p)
-							elif p is Vector3:
-								pts.append(Vector2(p.x, p.z))
-						for i in range(pts.size() - 1):
-							var a: Vector2 = pts[i]
-							var b: Vector2 = pts[i + 1]
-							_cart_path_segments.append({
-								"a": a,
-								"b": b,
-								"radius": m_rad,
-								"aabb": Rect2(minf(a.x, b.x) - m_rad, minf(a.y, b.y) - m_rad, absf(b.x - a.x) + m_rad * 2.0, absf(b.y - a.y) + m_rad * 2.0)
-							})
-	# Also extract segments from road StaticBody3D / MeshInstance3D nodes if road_polylines metadata is absent
-	for rd in _scene_root.find_children("*", "MeshInstance3D", true, false):
-		var mi := rd as MeshInstance3D
-		var rn := mi.name.to_lower()
-		var pn := mi.get_parent().name.to_lower() if mi.get_parent() != null else ""
-		if (mi.is_in_group("roads") or rn.begins_with("road_") or pn.begins_with("road_")) and mi.mesh != null and mi.mesh.get_surface_count() > 0:
-			var arrays := mi.mesh.surface_get_arrays(0)
-			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			if verts.size() >= 12:
-				var stride := maxi(6, verts.size() / 40)
-				for vi in range(0, verts.size() - stride, stride):
-					var p0 := mi.global_transform * verts[vi]
-					var p1 := mi.global_transform * verts[vi + stride]
-					var a := Vector2(p0.x, p0.z)
-					var b := Vector2(p1.x, p1.z)
-					if a.distance_squared_to(b) > 0.5 and a.distance_squared_to(b) < 2500.0:
-						var r := 4.8
-						_cart_path_segments.append({
-							"a": a,
-							"b": b,
-							"radius": r,
-							"aabb": Rect2(minf(a.x, b.x) - r, minf(a.y, b.y) - r, absf(b.x - a.x) + r * 2.0, absf(b.y - a.y) + r * 2.0)
-						})
-
-	var inv_cell := 1.0 / CART_PATH_GRID_CELL
 	_cart_path_grid.clear()
-	for seg in _cart_path_segments:
-		var aabb: Rect2 = seg["aabb"]
-		var min_gx := int(floor(aabb.position.x * inv_cell))
-		var max_gx := int(floor(aabb.end.x * inv_cell))
-		var min_gy := int(floor(aabb.position.y * inv_cell))
-		var max_gy := int(floor(aabb.end.y * inv_cell))
-		for gy in range(min_gy, max_gy + 1):
-			for gx in range(min_gx, max_gx + 1):
-				var key := Vector2i(gx, gy)
-				if not _cart_path_grid.has(key):
-					_cart_path_grid[key] = [seg]
-				else:
-					_cart_path_grid[key].append(seg)
+	_path_exclusion_idx.clear()
+	_uce_script = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+	if _uce_script != null:
+		_path_exclusion_idx = _uce_script.build_path_exclusion_index(_scene_root, 0.95, 1.25)
+		_cart_path_segments = _path_exclusion_idx.get("segments", [])
+		_cart_path_grid = _path_exclusion_idx.get("grid", {})
 
 
 func _create_ultra_grass_material(params: Dictionary) -> ShaderMaterial:
@@ -320,24 +267,24 @@ func _create_ultra_grass_material(params: Dictionary) -> ShaderMaterial:
 
 func _build_regular_rough_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.09, 0.18, 0.07),
-		"mid_color": Color(0.17, 0.32, 0.13),
-		"tip_color": Color(0.24, 0.39, 0.16),
-		"straw_tip_color": Color(0.32, 0.42, 0.19),
-		"straw_patch_influence": 0.12,
-		"dry_tip_amount": 0.08,
-		"backlight_color": Color(0.28, 0.48, 0.16),
-		"backlight_strength": 0.62,
+		"root_color": Color(0.14, 0.22, 0.07),
+		"mid_color": Color(0.24, 0.35, 0.10),
+		"tip_color": Color(0.33, 0.43, 0.13),
+		"straw_tip_color": Color(0.42, 0.44, 0.18),
+		"straw_patch_influence": 0.16,
+		"dry_tip_amount": 0.10,
+		"backlight_color": Color(0.24, 0.40, 0.19),
+		"backlight_strength": 0.48,
 		"wind_strength": 0.016,
-		"fade_start_distance": 11.5,
-		"max_render_distance": 18.5,
+		"fade_start_distance": 20.0,
+		"max_render_distance": 29.0,
 		"seed_stalk_probability": 0.0,
 		"wildflower_probability": 0.0,
 		"mask_allow_fairway": false,
 	})
 	if mat == null:
 		return
-	var mesh := create_ultra_tussock_mesh(18, 0.24, 0.042, 0.072, 0.010, 0.038, 0, 0)
+	var mesh := create_ultra_tussock_mesh(18, 0.24, 0.042, 0.074, 0.010, 0.038, 0, 0)
 	mesh.surface_set_material(0, mat)
 
 	var mm := MultiMesh.new()
@@ -358,24 +305,24 @@ func _build_regular_rough_multimesh() -> void:
 
 func _build_medium_rough_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.11, 0.19, 0.07),
-		"mid_color": Color(0.26, 0.37, 0.14),
-		"tip_color": Color(0.36, 0.43, 0.17),
-		"straw_tip_color": Color(0.48, 0.45, 0.21),
-		"straw_patch_influence": 0.48,
-		"dry_tip_amount": 0.30,
-		"backlight_color": Color(0.38, 0.50, 0.18),
-		"backlight_strength": 0.72,
+		"root_color": Color(0.12, 0.18, 0.07),
+		"mid_color": Color(0.25, 0.33, 0.13),
+		"tip_color": Color(0.36, 0.40, 0.17),
+		"straw_tip_color": Color(0.49, 0.45, 0.22),
+		"straw_patch_influence": 0.54,
+		"dry_tip_amount": 0.34,
+		"backlight_color": Color(0.30, 0.43, 0.21),
+		"backlight_strength": 0.56,
 		"wind_strength": 0.024,
-		"fade_start_distance": 21.0,
-		"max_render_distance": 34.0,
-		"seed_stalk_probability": 0.10,
-		"wildflower_probability": 0.38,
+		"fade_start_distance": 26.0,
+		"max_render_distance": 42.0,
+		"seed_stalk_probability": 0.12,
+		"wildflower_probability": 0.04,
 		"mask_allow_fairway": false,
 	})
 	if mat == null:
 		return
-	var mesh := create_ultra_tussock_mesh(34, 0.34, 0.12, 0.23, 0.011, 0.13, 1, 2)
+	var mesh := create_ultra_tussock_mesh(34, 0.34, 0.12, 0.24, 0.011, 0.13, 1, 1)
 	mesh.surface_set_material(0, mat)
 
 	var mm := MultiMesh.new()
@@ -396,25 +343,25 @@ func _build_medium_rough_multimesh() -> void:
 
 func _build_deep_fescue_near_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.14, 0.20, 0.08),
-		"mid_color": Color(0.30, 0.38, 0.15),
-		"tip_color": Color(0.47, 0.44, 0.20),
-		"straw_tip_color": Color(0.60, 0.53, 0.27),
-		"panicle_color": Color(0.68, 0.60, 0.34),
-		"straw_patch_influence": 0.88,
-		"dry_tip_amount": 0.66,
-		"backlight_color": Color(0.50, 0.56, 0.22),
-		"backlight_strength": 0.86,
+		"root_color": Color(0.14, 0.19, 0.08),
+		"mid_color": Color(0.30, 0.36, 0.15),
+		"tip_color": Color(0.49, 0.44, 0.21),
+		"straw_tip_color": Color(0.64, 0.54, 0.28),
+		"panicle_color": Color(0.70, 0.60, 0.34),
+		"straw_patch_influence": 0.90,
+		"dry_tip_amount": 0.70,
+		"backlight_color": Color(0.44, 0.49, 0.24),
+		"backlight_strength": 0.70,
 		"wind_strength": 0.034,
-		"fade_start_distance": 13.5,
-		"max_render_distance": 20.0,
-		"seed_stalk_probability": 0.32,
-		"wildflower_probability": 0.30,
+		"fade_start_distance": 20.0,
+		"max_render_distance": 28.5,
+		"seed_stalk_probability": 0.36,
+		"wildflower_probability": 0.03,
 		"mask_allow_fairway": false,
 	})
 	if mat == null:
 		return
-	var mesh := create_ultra_tussock_mesh(50, 0.38, 0.25, 0.54, 0.011, 0.26, 2, 1)
+	var mesh := create_ultra_tussock_mesh(50, 0.40, 0.28, 0.62, 0.011, 0.28, 2, 1)
 	mesh.surface_set_material(0, mat)
 
 	var side := int(NEAR_FESCUE_RADIUS * 2.0 / NEAR_FESCUE_CELL)
@@ -436,25 +383,25 @@ func _build_deep_fescue_near_multimesh() -> void:
 
 func _build_deep_fescue_far_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.15, 0.21, 0.08),
-		"mid_color": Color(0.31, 0.38, 0.15),
-		"tip_color": Color(0.48, 0.44, 0.20),
-		"straw_tip_color": Color(0.60, 0.53, 0.27),
-		"panicle_color": Color(0.68, 0.60, 0.34),
-		"straw_patch_influence": 0.88,
-		"dry_tip_amount": 0.68,
-		"backlight_color": Color(0.48, 0.54, 0.22),
-		"backlight_strength": 0.80,
+		"root_color": Color(0.15, 0.20, 0.08),
+		"mid_color": Color(0.31, 0.37, 0.15),
+		"tip_color": Color(0.50, 0.45, 0.21),
+		"straw_tip_color": Color(0.64, 0.54, 0.28),
+		"panicle_color": Color(0.70, 0.60, 0.34),
+		"straw_patch_influence": 0.90,
+		"dry_tip_amount": 0.70,
+		"backlight_color": Color(0.42, 0.47, 0.24),
+		"backlight_strength": 0.66,
 		"wind_strength": 0.034,
-		"fade_start_distance": 28.0,
-		"max_render_distance": 46.0,
-		"seed_stalk_probability": 0.26,
-		"wildflower_probability": 0.24,
+		"fade_start_distance": 50.0,
+		"max_render_distance": 76.0,
+		"seed_stalk_probability": 0.28,
+		"wildflower_probability": 0.03,
 		"mask_allow_fairway": false,
 	})
 	if mat == null:
 		return
-	var mesh := create_ultra_tussock_mesh(22, 0.75, 0.27, 0.56, 0.0155, 0.28, 1, 1)
+	var mesh := create_ultra_tussock_mesh(22, 0.78, 0.29, 0.62, 0.0155, 0.29, 1, 1)
 	mesh.surface_set_material(0, mat)
 
 	var side := int(FAR_FESCUE_RADIUS * 2.0 / FAR_FESCUE_CELL)
@@ -552,11 +499,11 @@ func _refresh_anchor(force: bool) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(floor(grid_center.x * 0.5)) * 73856093 ^ int(floor(grid_center.z * 0.5)) * 19349663
 
-	# 1. Regular Rough Turf (0 - 18m)
+	# 1. Regular Rough Turf (0 - 28m)
 	if _reg_mmi != null and _reg_mmi.multimesh != null:
 		var mm := _reg_mmi.multimesh
 		for i in range(REG_ROUGH_COUNT):
-			var r := sqrt(rng.randf()) * 17.5
+			var r := sqrt(rng.randf()) * 28.0
 			var theta := rng.randf_range(0.0, TAU)
 			var wx := grid_center.x + cos(theta) * r
 			var wz := grid_center.z + sin(theta) * r
@@ -570,11 +517,11 @@ func _refresh_anchor(force: bool) -> void:
 			mm.set_instance_transform(i, Transform3D(basis, Vector3(wx, wy, wz)))
 			mm.set_instance_custom_data(i, Color(rng.randf_range(0.90, 1.06), rng.randf_range(0.94, 1.06), rng.randf_range(0.90, 1.04), rng.randf_range(0.05, 0.99)))
 
-	# 2. Medium-Height Rough + Wildflowers (0 - 36m)
+	# 2. Medium-Height Rough + Wildflowers (0 - 42m)
 	if _fescue_enabled and _med_mmi != null and _med_mmi.multimesh != null:
 		var mm := _med_mmi.multimesh
 		for i in range(MED_ROUGH_COUNT):
-			var r := sqrt(rng.randf()) * 36.0
+			var r := sqrt(rng.randf()) * 42.0
 			var theta := rng.randf_range(0.0, TAU)
 			var wx := grid_center.x + cos(theta) * r
 			var wz := grid_center.z + sin(theta) * r
@@ -731,27 +678,9 @@ func _is_excluded_turf(wx: float, wz: float, exclude_fairway: bool, nearby_bunke
 	return false
 
 
-func _is_on_cart_path(wx: float, wz: float, nearby_segments = null) -> bool:
-	var segs: Array = []
-	if nearby_segments != null:
-		segs = nearby_segments
-	elif not _cart_path_grid.is_empty():
-		var key := Vector2i(int(floor(wx / CART_PATH_GRID_CELL)), int(floor(wz / CART_PATH_GRID_CELL)))
-		if not _cart_path_grid.has(key):
-			return false
-		segs = _cart_path_grid[key]
-	else:
-		segs = _cart_path_segments
-	if segs.is_empty():
-		return false
-	var pt := Vector2(wx, wz)
-	for seg in segs:
-		var aabb: Rect2 = seg["aabb"]
-		if aabb.has_point(pt):
-			var closest := Geometry2D.get_closest_point_to_segment(pt, seg["a"], seg["b"])
-			var r: float = seg["radius"]
-			if pt.distance_squared_to(closest) <= r * r:
-				return true
+func _is_on_cart_path(wx: float, wz: float, _nearby_segments = null) -> bool:
+	if _uce_script != null and not _path_exclusion_idx.is_empty():
+		return _uce_script.is_point_on_path_or_road(wx, wz, _path_exclusion_idx)
 	return false
 
 

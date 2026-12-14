@@ -2656,23 +2656,25 @@ func hit() -> void:
 	var on_wrong_green = _is_position_on_wrong_green(global_position)
 	var is_on_green = (not on_wrong_green) and (lie_type == "green" or lie_type == "fringe" or _is_position_on_fringe(global_position) or current_selected_club.to_lower() in ["pt", "putt", "putter"])
 
-	if is_on_green:
-		target_pos = get_target_hole_position()
-	elif course != null and "aim_target_pos" in course and course.aim_target_pos is Vector3 and not course.aim_target_pos.is_zero_approx():
+	if course != null and "aim_target_pos" in course and course.aim_target_pos is Vector3 and not course.aim_target_pos.is_zero_approx():
 		target_pos = course.aim_target_pos
 	else:
 		target_pos = get_target_hole_position()
 	
 	# Determine distance and payload
 	var dist_yards := 150.0
+	var horizontal_dist_yards := 150.0
+	var elev_diff_m := 0.0
 	if not target_pos.is_zero_approx():
 		var p1_flat = Vector2(global_position.x, global_position.z)
 		var p2_flat = Vector2(target_pos.x, target_pos.z)
-		var horizontal_dist_yards = p1_flat.distance_to(p2_flat) * 1.09361
-		var elevation_diff_yards = (target_pos.y - global_position.y) * 1.09361
+		horizontal_dist_yards = maxf(0.15, p1_flat.distance_to(p2_flat) * 1.09361)
+		elev_diff_m = target_pos.y - global_position.y
+		var elevation_diff_yards = elev_diff_m * 1.09361
 		dist_yards = maxf(1.0, horizontal_dist_yards + elevation_diff_yards)
 	elif is_on_green:
 		dist_yards = 5.0
+		horizontal_dist_yards = 5.0
 
 	var is_putter_sel := current_selected_club.to_lower() in ["pt", "putt", "putter"] or current_selected_club.to_lower().begins_with("putt")
 	var club = current_selected_club if not current_selected_club.is_empty() else ("Pt" if is_on_green else "Dr")
@@ -2681,12 +2683,15 @@ func hit() -> void:
 	var distance_menu_script = load("res://UI/distance_menu.gd")
 	var data: Dictionary = {}
 	if distance_menu_script != null and distance_menu_script.has_method("build_shot_payload"):
-		data = distance_menu_script.build_shot_payload(dist_yards, club)
+		data = distance_menu_script.build_shot_payload(dist_yards, club, {
+			"HorizontalDistanceYards": horizontal_dist_yards,
+			"ElevationDiffM": elev_diff_m,
+		})
 	else:
 		if is_putter_sel or (current_selected_club.is_empty() and is_on_green):
-			var putt_speed = 1.8 * sqrt(dist_yards)
+			var putt_speed = PuttAutoAimSolver.compute_putt_speed_for_distance_mph(horizontal_dist_yards, elev_diff_m)
 			data = {
-				"Speed": clampf(putt_speed, 2.0, 40.0),
+				"Speed": clampf(putt_speed, PuttAutoAimSolver.MIN_PUTT_SPEED_MPH, PuttAutoAimSolver.MAX_PUTT_SPEED_MPH),
 				"VLA": 0.0,
 				"HLA": 0.0,
 				"TotalSpin": 50.0,

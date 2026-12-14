@@ -22,8 +22,8 @@ uniform float dry_tip_amount : hint_range(0.0, 1.0) = 0.55;
 
 uniform float roughness : hint_range(0.0, 1.0) = 0.56;
 uniform float specular : hint_range(0.0, 1.0) = 0.16;
-uniform vec3 backlight_color : source_color = vec3(0.42, 0.56, 0.18);
-uniform float backlight_strength : hint_range(0.0, 2.5) = 0.78;
+uniform vec3 backlight_color : source_color = vec3(0.32, 0.48, 0.22);
+uniform float backlight_strength : hint_range(0.0, 2.5) = 0.65;
 
 uniform vec2 wind_direction = vec2(0.85, 0.52);
 uniform float wind_speed : hint_range(0.0, 5.0) = 1.05;
@@ -139,6 +139,10 @@ void fragment() {
 		discard;
 	}
 
+	vec2 cloud_uv = v_world_xz * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
+	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
+	float cloud_shade = mix(1.0, 0.86, smoothstep(0.08, 0.58, cloud_n));
+
 	if (v_vert_color.r >= 0.85) {
 		if (v_vert_color.b >= 0.5) {
 			vec2 p_uv = UV * 2.0 - 1.0;
@@ -151,16 +155,18 @@ void fragment() {
 			float species_n = gnoise(v_world_xz * 0.95 + vec2(31.0, 12.0)) * 0.5 + 0.5;
 			bool is_white = (species_n > 0.76) || (fract(v_seed * 13.7) > 0.84);
 			vec3 petal_col = is_white ? white_flower_color : buttercup_color;
-			ALBEDO = mix(flower_center_color, petal_col, smoothstep(0.14, 0.40, r));
+			ALBEDO = mix(flower_center_color, petal_col, smoothstep(0.14, 0.40, r)) * cloud_shade;
 			ROUGHNESS = 0.54;
 			SPECULAR = 0.14;
 			AO = 0.95;
+			AO_LIGHT_AFFECT = 0.45;
 			BACKLIGHT = petal_col * 0.35;
 		} else {
-			ALBEDO = mix(root_color, mid_color, 0.55) * v_instance_tint;
+			ALBEDO = mix(root_color, mid_color, 0.55) * v_instance_tint * cloud_shade;
 			ROUGHNESS = 0.78;
 			SPECULAR = 0.08;
-			AO = mix(0.65, 0.96, v_height_pct);
+			AO = mix(0.55, 0.96, v_height_pct);
+			AO_LIGHT_AFFECT = 0.45;
 			BACKLIGHT = backlight_color * 0.25;
 		}
 	} else if (v_vert_color.r >= 0.55) {
@@ -172,18 +178,20 @@ void fragment() {
 			discard;
 		}
 		vec3 plume_col = mix(straw_tip_color * 0.88, panicle_color * 1.12, v_straw_patch * 0.60 + plume_v * 0.40);
-		ALBEDO = clamp(plume_col, 0.0, 1.0);
+		ALBEDO = clamp(plume_col * cloud_shade, 0.0, 1.0);
 		ROUGHNESS = 0.74;
 		SPECULAR = 0.10;
 		AO = 0.92;
-		BACKLIGHT = panicle_color * (backlight_strength * 0.75);
+		AO_LIGHT_AFFECT = 0.45;
+		BACKLIGHT = panicle_color * (backlight_strength * 0.75 * cloud_shade);
 	} else if (v_vert_color.r >= 0.25) {
 		vec3 culm_col = mix(mid_color, straw_tip_color, smoothstep(0.20, 0.95, v_height_pct) * (0.55 + 0.45 * v_straw_patch));
-		ALBEDO = clamp(culm_col * v_instance_tint, 0.0, 1.0);
+		ALBEDO = clamp(culm_col * v_instance_tint * cloud_shade, 0.0, 1.0);
 		ROUGHNESS = 0.66;
 		SPECULAR = 0.12;
-		AO = mix(0.60, 1.0, v_height_pct);
-		BACKLIGHT = backlight_color * (backlight_strength * 0.55);
+		AO = mix(0.52, 1.0, v_height_pct);
+		AO_LIGHT_AFFECT = 0.50;
+		BACKLIGHT = backlight_color * (backlight_strength * 0.55 * cloud_shade);
 	} else {
 		float patch_straw = v_straw_patch * straw_patch_influence;
 		vec3 local_mid = mix(mid_color, mix(mid_color, straw_tip_color * 0.92, 0.48), patch_straw);
@@ -198,7 +206,7 @@ void fragment() {
 			blade_col = mix(blade_col, straw_tip_color * 1.04, dry_blend * (0.50 + 0.38 * patch_straw));
 		}
 
-		blade_col *= v_instance_tint;
+		blade_col *= v_instance_tint * cloud_shade;
 
 		float blade_noise = fract(sin(v_seed * 43.12 + v_vert_color.g * 19.3) * 43758.5453);
 		blade_col *= (0.91 + 0.18 * blade_noise);
@@ -210,8 +218,8 @@ void fragment() {
 		ALBEDO = clamp(blade_col, 0.0, 1.0);
 		ROUGHNESS = mix(roughness + 0.10, roughness - 0.06, v_height_pct);
 		SPECULAR = specular * v_height_pct;
-		AO = mix(0.48, 1.0, smoothstep(0.0, 0.65, v_height_pct));
-		AO_LIGHT_AFFECT = 0.40;
-		BACKLIGHT = backlight_color * backlight_strength * (0.28 + 0.72 * v_height_pct);
+		AO = mix(0.42, 1.0, smoothstep(0.0, 0.62, v_height_pct));
+		AO_LIGHT_AFFECT = 0.60;
+		BACKLIGHT = backlight_color * backlight_strength * (0.28 + 0.72 * v_height_pct) * cloud_shade;
 	}
 }

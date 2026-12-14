@@ -45,6 +45,22 @@ const TEE_COLOR_MAP_MUTED: Dictionary = {
 	"purple": Color(0.48, 0.22, 0.62)
 }
 
+# Grounded championship enamel tee colors (used on Ultra graphics)
+const TEE_COLOR_MAP_ULTRA: Dictionary = {
+	"black": Color(0.11, 0.11, 0.12),
+	"blue": Color(0.12, 0.25, 0.46),
+	"white": Color(0.88, 0.86, 0.81),
+	"red": Color(0.58, 0.14, 0.14),
+	"gold": Color(0.70, 0.54, 0.16),
+	"yellow": Color(0.74, 0.60, 0.16),
+	"orange": Color(0.76, 0.36, 0.12),
+	"green": Color(0.14, 0.36, 0.16),
+	"silver": Color(0.64, 0.65, 0.67),
+	"grey": Color(0.64, 0.65, 0.67),
+	"gray": Color(0.64, 0.65, 0.67),
+	"purple": Color(0.42, 0.18, 0.54)
+}
+
 # Backward compatibility alias
 const TEE_COLOR_MAP: Dictionary = TEE_COLOR_MAP_VIBRANT
 
@@ -64,43 +80,93 @@ const CADDY_DEPTH: float = DIVOT_BOX_DEPTH
 const CADDY_HEIGHT: float = DIVOT_BOX_HEIGHT
 
 
-## Helper to detect if Low graphics quality is currently active
-static func is_low_quality() -> bool:
+static var _contact_ao_tex: ImageTexture = null
+
+
+## Helper to detect active graphics quality string
+static func get_active_quality() -> String:
 	if Engine.has_singleton("GlobalSettings"):
 		var gs = Engine.get_singleton("GlobalSettings")
 		if gs != null and gs.has_method("get_graphics_quality"):
-			return gs.get_graphics_quality() == "Low"
+			return str(gs.get_graphics_quality())
 	var main_loop = Engine.get_main_loop()
 	if main_loop is SceneTree and main_loop.root != null and main_loop.root.has_node("GlobalSettings"):
 		var gs_node = main_loop.root.get_node("GlobalSettings")
 		if gs_node != null and gs_node.has_method("get_graphics_quality"):
-			return gs_node.get_graphics_quality() == "Low"
-	return false
+			return str(gs_node.get_graphics_quality())
+	return "High"
+
+
+## Helper to detect if Low graphics quality is currently active
+static func is_low_quality() -> bool:
+	return get_active_quality() == "Low"
+
+
+static func _get_contact_ao_texture() -> ImageTexture:
+	if _contact_ao_tex != null:
+		return _contact_ao_tex
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var half := float(sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx := (float(x) - half) / half
+			var dy := (float(y) - half) / half
+			var r := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - smoothstep(0.15, 0.96, r), 0.0, 1.0)
+			a = pow(a, 1.6) * 0.62
+			img.set_pixel(x, y, Color(0.03, 0.05, 0.02, a))
+	_contact_ao_tex = ImageTexture.create_from_image(img)
+	return _contact_ao_tex
+
+
+static func _create_contact_ao_quad(size_xz: Vector2, y_offset: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	mi.name = "MarkerContactAO"
+	var qm := QuadMesh.new()
+	qm.size = size_xz
+	qm.orientation = PlaneMesh.FACE_Y
+	mi.mesh = qm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_texture = _get_contact_ao_texture()
+	mat.albedo_color = Color(1.0, 1.0, 1.0, 1.0)
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(0.0, y_offset, 0.0)
+	return mi
 
 
 ## Get Godot Color for a tee name, adapted for current graphics setting
-static func get_tee_color(tee_name: String, is_low: bool = false) -> Color:
+static func get_tee_color(tee_name: String, is_low: bool = false, quality: String = "") -> Color:
 	var key = tee_name.strip_edges().to_lower()
-	var map = TEE_COLOR_MAP_MUTED if is_low else TEE_COLOR_MAP_VIBRANT
+	var use_ultra := (quality == "Ultra")
+	var map = TEE_COLOR_MAP_MUTED if is_low else (TEE_COLOR_MAP_ULTRA if use_ultra else TEE_COLOR_MAP_VIBRANT)
 	if map.has(key):
 		return map[key]
-	var fallback = Color(0.18, 0.35, 0.62) if is_low else Color(0.14, 0.44, 0.90)
+	var fallback = Color(0.18, 0.35, 0.62) if is_low else (Color(0.12, 0.25, 0.46) if use_ultra else Color(0.14, 0.44, 0.90))
 	var col = Color.from_string(tee_name, fallback)
 	if is_low:
 		col = col.lerp(Color(0.4, 0.4, 0.4), 0.25)
+	elif use_ultra:
+		col = col.lerp(Color(0.24, 0.24, 0.22), 0.18)
 	return col
 
 
 ## Creates a circular/spherical golf tee marker matching the reference image
 static func create_circle_marker(tee_name: String, radius: float = SPHERE_RADIUS, is_low: Variant = null) -> Node3D:
-	var use_low = is_low_quality() if is_low == null else bool(is_low)
+	var active_q := get_active_quality()
+	var use_low = (active_q == "Low") if is_low == null else bool(is_low)
+	var use_ultra = (not use_low) and (active_q == "Ultra")
 	var root := Node3D.new()
 	root.name = "CircleMarker_" + tee_name.capitalize()
 	root.set_meta("tee_color_name", tee_name)
 	root.set_meta("is_tee_marker", true)
 	root.set_meta("is_circle_marker", true)
 	
-	var tee_col = get_tee_color(tee_name, use_low)
+	var tee_col = get_tee_color(tee_name, use_low, "Ultra" if use_ultra else "")
 	
 	# 1. Main Colored Sphere
 	var sphere_mesh := MeshInstance3D.new()
@@ -113,10 +179,18 @@ static func create_circle_marker(tee_name: String, radius: float = SPHERE_RADIUS
 	var sphere_mat := StandardMaterial3D.new()
 	sphere_mat.albedo_color = tee_col
 	# On low graphics: higher roughness and non-metallic to eliminate harsh blown-out specular highlights
-	sphere_mat.roughness = 0.50 if use_low else 0.26
-	sphere_mat.metallic = 0.0 if use_low else 0.06
+	sphere_mat.roughness = 0.50 if use_low else (0.42 if use_ultra else 0.26)
+	sphere_mat.metallic = 0.0 if use_low else (0.04 if use_ultra else 0.06)
+	if use_ultra:
+		sphere_mat.clearcoat_enabled = true
+		sphere_mat.clearcoat = 0.25
+		sphere_mat.clearcoat_roughness = 0.35
 	sphere_mesh.material_override = sphere_mat
 	root.add_child(sphere_mesh)
+
+	var ao_quad := _create_contact_ao_quad(Vector2(0.26, 0.26), -radius + 0.004)
+	ao_quad.visible = not use_low
+	root.add_child(ao_quad)
 	
 	# 2. Base Collar / Pedestal Ring
 	var collar_mesh := MeshInstance3D.new()
@@ -173,7 +247,9 @@ static func create_wood_block(tee_name: String, _block_size: Vector3 = Vector3.Z
 ## with 4 corner post legs, vertical slat panels, and an overhanging horizontal slatted lid
 ## matching the reference photo.
 static func create_divot_bucket(is_low: Variant = null) -> Node3D:
-	var use_low = is_low_quality() if is_low == null else bool(is_low)
+	var active_q := get_active_quality()
+	var use_low = (active_q == "Low") if is_low == null else bool(is_low)
+	var use_ultra = (not use_low) and (active_q == "Ultra")
 	var root := Node3D.new()
 	root.name = "DivotBucket"
 	root.set_meta("is_divot_bucket", true)
@@ -181,21 +257,22 @@ static func create_divot_bucket(is_low: Variant = null) -> Node3D:
 	root.set_meta("is_divot_caddy", true)
 	
 	# Materials:
+	# Ultra: Grounded weathered forest-hunter-green painted wood/composite
 	# Medium / High: Rich recycled-plastic composite green with subtle sheen
 	# Low Graphics: Grounded, muted matte green with higher roughness and zero metallic to avoid glow
 	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.13, 0.21, 0.15) if use_low else Color(0.11, 0.26, 0.14)
-	post_mat.roughness = 0.75 if use_low else 0.62
+	post_mat.albedo_color = Color(0.13, 0.21, 0.15) if use_low else (Color(0.09, 0.16, 0.10) if use_ultra else Color(0.11, 0.26, 0.14))
+	post_mat.roughness = 0.75 if use_low else (0.72 if use_ultra else 0.62)
 	post_mat.metallic = 0.0
 	
 	var box_mat := StandardMaterial3D.new()
-	box_mat.albedo_color = Color(0.14, 0.23, 0.16) if use_low else Color(0.12, 0.28, 0.15)
-	box_mat.roughness = 0.75 if use_low else 0.60
+	box_mat.albedo_color = Color(0.14, 0.23, 0.16) if use_low else (Color(0.09, 0.17, 0.10) if use_ultra else Color(0.12, 0.28, 0.15))
+	box_mat.roughness = 0.75 if use_low else (0.72 if use_ultra else 0.60)
 	box_mat.metallic = 0.0
 	
 	var lid_mat := StandardMaterial3D.new()
-	lid_mat.albedo_color = Color(0.15, 0.24, 0.17) if use_low else Color(0.14, 0.30, 0.17)
-	lid_mat.roughness = 0.75 if use_low else 0.58
+	lid_mat.albedo_color = Color(0.15, 0.24, 0.17) if use_low else (Color(0.10, 0.19, 0.12) if use_ultra else Color(0.14, 0.30, 0.17))
+	lid_mat.roughness = 0.75 if use_low else (0.70 if use_ultra else 0.58)
 	lid_mat.metallic = 0.0
 	
 	var groove_mat := StandardMaterial3D.new()
@@ -427,6 +504,10 @@ static func create_divot_bucket(is_low: Variant = null) -> Node3D:
 	col.shape = shape
 	body.add_child(col)
 	root.add_child(body)
+
+	var ao_quad := _create_contact_ao_quad(Vector2(0.56, 0.44), -0.166)
+	ao_quad.visible = not use_low
+	root.add_child(ao_quad)
 	
 	return root
 
@@ -631,35 +712,43 @@ static func update_course_teebox_markers(
 
 
 ## Dynamically updates existing teebox markers in scene when graphics quality changes
-static func apply_graphics_quality_to_markers(scene_root: Node, is_low: bool) -> void:
+static func apply_graphics_quality_to_markers(scene_root: Node, is_low: bool, quality: String = "") -> void:
 	if scene_root == null:
 		return
 	var markers_container = scene_root.find_child("TeeboxMarkers", true, false)
 	if markers_container == null:
 		return
+	var use_ultra := (not is_low) and (quality == "Ultra" or (quality == "" and get_active_quality() == "Ultra"))
 		
 	for cluster in markers_container.get_children():
 		for item in cluster.get_children():
+			var ao_node := item.get_node_or_null("MarkerContactAO") as MeshInstance3D
+			if ao_node != null:
+				ao_node.visible = not is_low
 			if item.has_meta("is_tee_marker"):
 				var t_name: String = str(item.get_meta("tee_color_name", "Blue"))
 				var sphere_node = item.get_node_or_null("MarkerSphere") as MeshInstance3D
 				if sphere_node != null and sphere_node.material_override is StandardMaterial3D:
 					var mat = sphere_node.material_override as StandardMaterial3D
-					mat.albedo_color = get_tee_color(t_name, is_low)
-					mat.roughness = 0.50 if is_low else 0.26
-					mat.metallic = 0.0 if is_low else 0.06
+					mat.albedo_color = get_tee_color(t_name, is_low, "Ultra" if use_ultra else "")
+					mat.roughness = 0.50 if is_low else (0.42 if use_ultra else 0.26)
+					mat.metallic = 0.0 if is_low else (0.04 if use_ultra else 0.06)
+					mat.clearcoat_enabled = use_ultra
+					if use_ultra:
+						mat.clearcoat = 0.25
+						mat.clearcoat_roughness = 0.35
 			elif item.has_meta("is_divot_box") or item.has_meta("is_divot_caddy") or item.has_meta("is_divot_bucket"):
 				if item.has_meta("box_materials"):
 					var mats: Dictionary = item.get_meta("box_materials")
 					if mats.has("post") and mats["post"] is StandardMaterial3D:
-						mats["post"].albedo_color = Color(0.13, 0.21, 0.15) if is_low else Color(0.11, 0.26, 0.14)
-						mats["post"].roughness = 0.75 if is_low else 0.62
+						mats["post"].albedo_color = Color(0.13, 0.21, 0.15) if is_low else (Color(0.09, 0.16, 0.10) if use_ultra else Color(0.11, 0.26, 0.14))
+						mats["post"].roughness = 0.75 if is_low else (0.72 if use_ultra else 0.62)
 					if mats.has("box") and mats["box"] is StandardMaterial3D:
-						mats["box"].albedo_color = Color(0.14, 0.23, 0.16) if is_low else Color(0.12, 0.28, 0.15)
-						mats["box"].roughness = 0.75 if is_low else 0.60
+						mats["box"].albedo_color = Color(0.14, 0.23, 0.16) if is_low else (Color(0.09, 0.17, 0.10) if use_ultra else Color(0.12, 0.28, 0.15))
+						mats["box"].roughness = 0.75 if is_low else (0.72 if use_ultra else 0.60)
 					if mats.has("lid") and mats["lid"] is StandardMaterial3D:
-						mats["lid"].albedo_color = Color(0.15, 0.24, 0.17) if is_low else Color(0.14, 0.30, 0.17)
-						mats["lid"].roughness = 0.75 if is_low else 0.58
+						mats["lid"].albedo_color = Color(0.15, 0.24, 0.17) if is_low else (Color(0.10, 0.19, 0.12) if use_ultra else Color(0.14, 0.30, 0.17))
+						mats["lid"].roughness = 0.75 if is_low else (0.70 if use_ultra else 0.58)
 					if mats.has("groove") and mats["groove"] is StandardMaterial3D:
 						mats["groove"].albedo_color = Color(0.07, 0.12, 0.08) if is_low else Color(0.05, 0.11, 0.06)
 						mats["groove"].roughness = 0.85 if is_low else 0.70

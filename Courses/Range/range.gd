@@ -59,6 +59,15 @@ var _aim_is_manual: bool = false
 var aim_line: MeshInstance3D = null
 var _last_aim_line_start: Vector3 = Vector3.INF
 var _last_aim_line_end: Vector3 = Vector3.INF
+var _putt_aim_line_mesh: MeshInstance3D = null
+var _putt_path_line_mesh: MeshInstance3D = null
+var _putt_auto_aim_dirty: bool = true
+var _putt_auto_aim_force_reaim: bool = false
+var _putt_guide_update_timer: float = 0.0
+var _last_putt_guide_ball_pos: Vector3 = Vector3.INF
+var _last_putt_guide_hole_pos: Vector3 = Vector3.INF
+var _last_putt_guide_aim_pos: Vector3 = Vector3.INF
+var _last_putt_solve_result: Dictionary = {}
 var current_aim_distance_yards: float = 0.0
 var current_aim_elevation_diff_m: float = -9999.0
 
@@ -1041,6 +1050,8 @@ func _ready() -> void:
 	add_child(aim_line)
 	aim_line.visible = false
 
+	_create_putt_guide_meshes()
+
 	# Load course.json to position the player at the Tee Box of Hole 1 (if in practice mode)
 	var course_json_path = ""
 	var course_mgr = get_node_or_null("/root/CourseManager")
@@ -1470,7 +1481,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 			return
 		elif event.is_action_pressed("hit_shot"):
-			if is_free_camera_active():
+			if is_free_camera_active() or is_hole_flyover_active():
 				get_viewport().set_input_as_handled()
 				return
 			if has_node("Player"):
@@ -1629,7 +1640,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 
 	if event is InputEventMouseButton and (event.button_index == MOUSE_BUTTON_LEFT or event.button_index == MOUSE_BUTTON_RIGHT):
-		if is_free_camera_active():
+		if is_free_camera_active() or is_hole_flyover_active():
 			return
 		if event.pressed:
 			if GlobalSettings.is_chipping_minigame and event.button_index == MOUSE_BUTTON_LEFT:
@@ -1860,12 +1871,14 @@ func _process_screen_aiming(delta: float) -> void:
 	var ball_pos = $Player.ball.global_position
 	var diff = aim_target_pos - ball_pos
 	var dist_xz = Vector2(diff.x, diff.z).length()
-	if dist_xz < 0.5:
-		if not current_hole_location.is_zero_approx() and ball_pos.distance_to(current_hole_location) > 0.5:
+	var is_putting_now := is_putting_view()
+	var min_init_dist := 0.15 if is_putting_now else 0.5
+	if dist_xz < min_init_dist:
+		if not current_hole_location.is_zero_approx() and ball_pos.distance_to(current_hole_location) > min_init_dist:
 			var hole_diff = current_hole_location - ball_pos
 			dist_xz = Vector2(hole_diff.x, hole_diff.z).length()
 		else:
-			dist_xz = 50.0
+			dist_xz = 2.0 if is_putting_now else 50.0
 
 	if not _continuous_aim_angle_init:
 		_continuous_aim_angle_rad = atan2(diff.z, diff.x)
@@ -1904,7 +1917,7 @@ func _process_screen_aiming(delta: float) -> void:
 func _process_keyboard_aiming(delta: float) -> void:
 	if not has_node("Player") or $Player.ball == null or _shot_active:
 		return
-	if is_any_dialog_open() or is_free_camera_active():
+	if is_any_dialog_open() or is_free_camera_active() or is_hole_flyover_active():
 		return
 
 	var turn_input: float = 0.0
@@ -1977,12 +1990,14 @@ func _process_keyboard_aiming(delta: float) -> void:
 	var ball_pos = $Player.ball.global_position
 	var diff = aim_target_pos - ball_pos
 	var dist_xz = Vector2(diff.x, diff.z).length()
-	if dist_xz < 0.5:
-		if not current_hole_location.is_zero_approx() and ball_pos.distance_to(current_hole_location) > 0.5:
+	var is_putting_now := is_putting_view()
+	var min_init_dist := 0.15 if is_putting_now else 0.5
+	if dist_xz < min_init_dist:
+		if not current_hole_location.is_zero_approx() and ball_pos.distance_to(current_hole_location) > min_init_dist:
 			var hole_diff = current_hole_location - ball_pos
 			dist_xz = Vector2(hole_diff.x, hole_diff.z).length()
 		else:
-			dist_xz = 50.0
+			dist_xz = 2.0 if is_putting_now else 50.0
 
 	if not _continuous_aim_angle_init:
 		_continuous_aim_angle_rad = atan2(diff.z, diff.x)
@@ -1993,8 +2008,11 @@ func _process_keyboard_aiming(delta: float) -> void:
 		_continuous_aim_angle_rad += d_angle
 
 	if dist_input != 0.0:
-		var d_dist = 40.0 * delta * dist_input
-		dist_xz = clamp(dist_xz + d_dist, 5.0, 650.0)
+		var is_putting_aim := is_putting_view()
+		var aim_dist_speed := 3.5 if is_putting_aim else 40.0
+		var min_aim_dist := 0.3 if is_putting_aim else 5.0
+		var d_dist = aim_dist_speed * delta * dist_input
+		dist_xz = clamp(dist_xz + d_dist, min_aim_dist, 650.0)
 
 	var current_angle = _continuous_aim_angle_rad
 	var new_diff_x = cos(current_angle) * dist_xz
@@ -2039,14 +2057,18 @@ func _apply_aim_step(turn_deg: float, dist_m: float) -> void:
 	var ball_pos = $Player.ball.global_position
 	var diff = aim_target_pos - ball_pos
 	var dist_xz = Vector2(diff.x, diff.z).length()
-	if dist_xz < 0.5:
-		dist_xz = 50.0
+	var is_putting_step_init := is_putting_view()
+	if dist_xz < (0.15 if is_putting_step_init else 0.5):
+		dist_xz = 2.0 if is_putting_step_init else 50.0
 
 	var current_angle = atan2(diff.z, diff.x)
 	if turn_deg != 0.0:
 		current_angle += deg_to_rad(turn_deg)
 	if dist_m != 0.0:
-		dist_xz = clamp(dist_xz + dist_m, 5.0, 650.0)
+		var is_putting_step := is_putting_view()
+		var step_delta := dist_m * 0.15 if (is_putting_step and absf(dist_m) > 2.0) else dist_m
+		var min_step_dist := 0.3 if is_putting_step else 5.0
+		dist_xz = clamp(dist_xz + step_delta, min_step_dist, 650.0)
 
 	var new_diff_x = cos(current_angle) * dist_xz
 	var new_diff_z = sin(current_angle) * dist_xz
@@ -2347,6 +2369,9 @@ func _process(delta: float) -> void:
 			imm.clear_surfaces()
 			_last_aim_line_start = Vector3.INF
 			_last_aim_line_end = Vector3.INF
+
+	# Update Auto Aim Putt aim direction and dual 3D guide lines (straight aim + curved ball path)
+	_update_auto_aim_putt_visuals(delta)
 
 	# Update player marker position and aim distance display dynamically
 	if has_node("PlayerMarker") and $Player and $Player.ball:
@@ -3348,12 +3373,21 @@ func is_free_camera_active() -> bool:
 	return _free_camera != null and is_instance_valid(_free_camera) and _free_camera.is_active
 
 
+func is_hole_flyover_active() -> bool:
+	var mp_ctrl = get_node_or_null("MultiplayerController")
+	return mp_ctrl != null and mp_ctrl.has_method("is_hole_flyover_active") and bool(mp_ctrl.call("is_hole_flyover_active"))
+
+
 func toggle_free_camera() -> void:
 	set_free_camera_mode(not is_free_camera_active())
 
 
 func set_free_camera_mode(enabled: bool) -> void:
 	if enabled:
+		if is_hole_flyover_active():
+			var mp_ctrl = get_node_or_null("MultiplayerController")
+			if mp_ctrl != null and mp_ctrl.has_method("cancel_hole_flyover"):
+				mp_ctrl.call("cancel_hole_flyover", true)
 		if is_aerial_view:
 			_on_map_button_pressed()
 		if _free_camera == null or not is_instance_valid(_free_camera):
@@ -3436,6 +3470,10 @@ func set_free_camera_active(val: bool) -> void:
 
 
 func _on_map_button_pressed() -> void:
+	if not is_aerial_view and is_hole_flyover_active():
+		var mp_ctrl = get_node_or_null("MultiplayerController")
+		if mp_ctrl != null and mp_ctrl.has_method("cancel_hole_flyover"):
+			mp_ctrl.call("cancel_hole_flyover", true)
 	if not is_aerial_view and is_free_camera_active():
 		set_free_camera_mode(false)
 	is_aerial_view = !is_aerial_view
@@ -5742,7 +5780,11 @@ func _on_club_selected(club_name: String) -> void:
 	if is_driving_range and has_node("Player") and $Player.has_method("clear_tracers"):
 		$Player.clear_tracers()
 	if not _shot_active and not is_aerial_view:
-		if not _is_updating_auto_club and not _aim_is_manual and not current_hole_location.is_zero_approx():
+		if is_pt and is_auto_aim_putt_enabled() and not current_hole_location.is_zero_approx():
+			_putt_auto_aim_dirty = true
+			_putt_auto_aim_force_reaim = true
+			apply_auto_aim_putt(true)
+		elif not _is_updating_auto_club and not _aim_is_manual and not current_hole_location.is_zero_approx():
 			apply_default_aim(club_name)
 		else:
 			update_camera_offset()
@@ -6683,6 +6725,15 @@ func apply_default_aim(club_name: String = "") -> Vector3:
 	if current_hole_location.is_zero_approx():
 		return aim_target_pos
 
+	var effective_club := club_name.strip_edges().to_lower()
+	var is_putt_club := (effective_club in ["pt", "putt", "putter"] or effective_club.begins_with("putt")) if not effective_club.is_empty() else is_putting_view()
+	if is_putt_club and is_auto_aim_putt_enabled():
+		_putt_auto_aim_dirty = true
+		_putt_auto_aim_force_reaim = true
+		var solved := apply_auto_aim_putt(true)
+		if bool(solved.get("valid", false)):
+			return aim_target_pos
+
 	var ball_pos = $Player.ball.global_position
 	var target_pos = get_default_aim_target(ball_pos, club_name)
 
@@ -6732,6 +6783,283 @@ func apply_default_aim(club_name: String = "") -> Vector3:
 
 	_aim_is_manual = false
 	return aim_target_pos
+
+
+func _create_putt_guide_meshes() -> void:
+	if _putt_aim_line_mesh == null or not is_instance_valid(_putt_aim_line_mesh):
+		_putt_aim_line_mesh = MeshInstance3D.new()
+		_putt_aim_line_mesh.name = "PuttAimLineMesh"
+		_putt_aim_line_mesh.mesh = ImmediateMesh.new()
+		var aim_mat := StandardMaterial3D.new()
+		aim_mat.vertex_color_use_as_albedo = true
+		aim_mat.shading_mode = StandardMaterial3D.SHADING_MODE_UNSHADED
+		aim_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		aim_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		aim_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		aim_mat.render_priority = 4
+		_putt_aim_line_mesh.material_override = aim_mat
+		_putt_aim_line_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_putt_aim_line_mesh.layers = 1
+		_putt_aim_line_mesh.visible = false
+		add_child(_putt_aim_line_mesh)
+
+	if _putt_path_line_mesh == null or not is_instance_valid(_putt_path_line_mesh):
+		_putt_path_line_mesh = MeshInstance3D.new()
+		_putt_path_line_mesh.name = "PuttPathLineMesh"
+		_putt_path_line_mesh.mesh = ImmediateMesh.new()
+		var path_mat := StandardMaterial3D.new()
+		path_mat.vertex_color_use_as_albedo = true
+		path_mat.shading_mode = StandardMaterial3D.SHADING_MODE_UNSHADED
+		path_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		path_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		path_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+		path_mat.render_priority = 5
+		_putt_path_line_mesh.material_override = path_mat
+		_putt_path_line_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_putt_path_line_mesh.layers = 1
+		_putt_path_line_mesh.visible = false
+		add_child(_putt_path_line_mesh)
+
+
+func is_auto_aim_putt_enabled() -> bool:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.range_settings != null and "auto_aim_putt_enabled" in gs.range_settings:
+			return bool(gs.range_settings.auto_aim_putt_enabled.value)
+	return false
+
+
+func set_auto_aim_putt_enabled(enabled: bool) -> void:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.range_settings != null and "auto_aim_putt_enabled" in gs.range_settings:
+			if bool(gs.range_settings.auto_aim_putt_enabled.value) != enabled:
+				gs.range_settings.auto_aim_putt_enabled.set_value(enabled)
+	if not enabled:
+		_hide_putt_guide_meshes()
+		_last_putt_solve_result.clear()
+		return
+	_putt_auto_aim_dirty = true
+	_putt_auto_aim_force_reaim = true
+	_last_putt_guide_ball_pos = Vector3.INF
+	_last_putt_guide_hole_pos = Vector3.INF
+	_last_putt_guide_aim_pos = Vector3.INF
+	if not is_driving_range and not is_aerial_view and is_putting_view() and not _shot_active:
+		apply_auto_aim_putt(true)
+
+
+func _hide_putt_guide_meshes() -> void:
+	if _putt_aim_line_mesh != null and is_instance_valid(_putt_aim_line_mesh):
+		_putt_aim_line_mesh.visible = false
+	if _putt_path_line_mesh != null and is_instance_valid(_putt_path_line_mesh):
+		_putt_path_line_mesh.visible = false
+
+
+func _rebuild_putt_ribbon_mesh(
+	mesh_inst: MeshInstance3D,
+	points: PackedVector3Array,
+	inner_half_width: float,
+	outer_half_width: float,
+	core_color: Color
+) -> void:
+	if mesh_inst == null or not is_instance_valid(mesh_inst):
+		return
+	var imm := mesh_inst.mesh as ImmediateMesh
+	if imm == null:
+		return
+	imm.clear_surfaces()
+	if points.size() < 2:
+		mesh_inst.visible = false
+		return
+
+	var edge_color := Color(core_color.r, core_color.g, core_color.b, 0.0)
+	imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var count := points.size()
+	for i in range(count - 1):
+		var p0 := points[i]
+		var p1 := points[i + 1]
+		var seg := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z)
+		if seg.length_squared() < 0.000001:
+			continue
+		var dir := seg.normalized()
+		var side := Vector3(-dir.z, 0.0, dir.x)
+
+		# Taper alpha gently near the very end of the line
+		var t0 := float(i) / float(count - 1)
+		var t1 := float(i + 1) / float(count - 1)
+		var fade0 := 1.0 - clampf((t0 - 0.85) / 0.15, 0.0, 1.0) * 0.45
+		var fade1 := 1.0 - clampf((t1 - 0.85) / 0.15, 0.0, 1.0) * 0.45
+		var c0 := Color(core_color.r, core_color.g, core_color.b, core_color.a * fade0)
+		var c1 := Color(core_color.r, core_color.g, core_color.b, core_color.a * fade1)
+
+		var p0_lo := p0 - side * outer_half_width
+		var p0_li := p0 - side * inner_half_width
+		var p0_ri := p0 + side * inner_half_width
+		var p0_ro := p0 + side * outer_half_width
+
+		var p1_lo := p1 - side * outer_half_width
+		var p1_li := p1 - side * inner_half_width
+		var p1_ri := p1 + side * inner_half_width
+		var p1_ro := p1 + side * outer_half_width
+
+		# Left feathered edge quad
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p0_lo)
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_li)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_li)
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p0_lo)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_li)
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p1_lo)
+
+		# Center core quad
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_li)
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_ri)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_ri)
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_li)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_ri)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_li)
+
+		# Right feathered edge quad
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_ri)
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p0_ro)
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p1_ro)
+		imm.surface_set_color(c0);         imm.surface_add_vertex(p0_ri)
+		imm.surface_set_color(edge_color); imm.surface_add_vertex(p1_ro)
+		imm.surface_set_color(c1);         imm.surface_add_vertex(p1_ri)
+
+	imm.surface_end()
+	mesh_inst.visible = true
+
+
+func apply_auto_aim_putt(reaim_ball: bool = true) -> Dictionary:
+	if is_driving_range or not has_node("Player") or $Player.ball == null:
+		_hide_putt_guide_meshes()
+		return {"valid": false}
+	if current_hole_location.is_zero_approx():
+		_hide_putt_guide_meshes()
+		return {"valid": false}
+
+	_create_putt_guide_meshes()
+	var ball_pos: Vector3 = $Player.ball.global_position
+	var hole_pos: Vector3 = current_hole_location
+	var dist_2d := Vector2(hole_pos.x - ball_pos.x, hole_pos.z - ball_pos.z).length()
+	if dist_2d < 0.08 or dist_2d > 65.0:
+		_hide_putt_guide_meshes()
+		return {"valid": false}
+
+	var height_cb := Callable(self, "get_height")
+	var result: Dictionary = PuttAutoAimSolver.solve_putt(ball_pos, hole_pos, height_cb)
+	if not bool(result.get("valid", false)):
+		_hide_putt_guide_meshes()
+		return result
+
+	_last_putt_solve_result = result
+	if reaim_ball:
+		var solved_aim_pos: Vector3 = result.get("aim_target_pos", hole_pos)
+		var solved_yaw_deg: float = float(result.get("aim_yaw_offset_deg", 0.0))
+		aim_target_pos = solved_aim_pos
+		_aim_is_manual = false
+		update_dof_focus()
+		if has_node("AimMarker"):
+			$AimMarker.global_position = aim_target_pos
+		$Player.ball.aim_yaw_offset_deg = solved_yaw_deg
+
+		var dist_yards = int(ball_pos.distance_to(aim_target_pos) * 1.09361)
+		set_aim_distance(dist_yards)
+
+		var yaw_rad := deg_to_rad(solved_yaw_deg)
+		var cam_pos = get_address_camera_position(ball_pos, yaw_rad, true, false)
+		var target_look = get_camera_target_look(aim_target_pos, ball_pos, true)
+		if not is_aerial_view:
+			if has_node("PhantomCamera3D"):
+				$PhantomCamera3D.follow_mode = PhantomCamera3D.FollowMode.NONE
+				$PhantomCamera3D.look_at_mode = PhantomCamera3D.LookAtMode.NONE
+				$PhantomCamera3D.global_position = cam_pos
+				$PhantomCamera3D.look_at(target_look)
+				if $PhantomCamera3D.camera_3d_resource != null:
+					$PhantomCamera3D.camera_3d_resource.fov = GlobalSettings.range_settings.camera_fov.value
+			if has_node("Camera3D"):
+				$Camera3D.global_position = cam_pos
+				$Camera3D.look_at(target_look)
+				$Camera3D.fov = GlobalSettings.range_settings.camera_fov.value
+			if has_node("/root/ScreenOffsetManager"):
+				ScreenOffsetManager.on_ready_for_shot()
+
+	# Draw thin straight aim direction line and wider curved predicted ball path ribbon
+	var aim_pts: PackedVector3Array = result.get("aim_line_points", PackedVector3Array())
+	var path_pts: PackedVector3Array = result.get("path_points", PackedVector3Array())
+	_rebuild_putt_ribbon_mesh(_putt_aim_line_mesh, aim_pts, 0.008, 0.020, Color(0.45, 1.0, 0.65, 0.55))
+	_rebuild_putt_ribbon_mesh(_putt_path_line_mesh, path_pts, 0.022, 0.048, Color(0.28, 0.96, 0.54, 0.72))
+
+	_last_putt_guide_ball_pos = ball_pos
+	_last_putt_guide_hole_pos = hole_pos
+	_last_putt_guide_aim_pos = aim_target_pos
+	_putt_auto_aim_dirty = false
+	_putt_auto_aim_force_reaim = false
+	return result
+
+
+func _update_auto_aim_putt_visuals(delta: float) -> void:
+	if is_driving_range or not is_auto_aim_putt_enabled():
+		_hide_putt_guide_meshes()
+		return
+	if is_aerial_view or _shot_active or not has_node("Player") or $Player.ball == null:
+		_hide_putt_guide_meshes()
+		return
+	if $Player.get_ball_state() != PhysicsEnums.BallState.REST:
+		_hide_putt_guide_meshes()
+		return
+	if not is_putting_view() or current_hole_location.is_zero_approx():
+		_hide_putt_guide_meshes()
+		return
+
+	var ball_pos: Vector3 = $Player.ball.global_position
+	var hole_pos: Vector3 = current_hole_location
+	var ball_moved := ball_pos.distance_squared_to(_last_putt_guide_ball_pos) > 0.0004
+	var hole_moved := hole_pos.distance_squared_to(_last_putt_guide_hole_pos) > 0.0004
+	var aim_moved := aim_target_pos.distance_squared_to(_last_putt_guide_aim_pos) > 0.0004
+
+	if ball_moved or hole_moved or _putt_auto_aim_dirty:
+		if not _aim_is_manual or _putt_auto_aim_force_reaim:
+			apply_auto_aim_putt(true)
+		else:
+			_redraw_manual_putt_guides(ball_pos, hole_pos)
+	elif aim_moved:
+		_putt_guide_update_timer += delta
+		if not is_actively_aiming() or _putt_guide_update_timer >= 0.05:
+			_putt_guide_update_timer = 0.0
+			_redraw_manual_putt_guides(ball_pos, hole_pos)
+	else:
+		if _putt_aim_line_mesh != null and is_instance_valid(_putt_aim_line_mesh) and _putt_aim_line_mesh.mesh != null and (_putt_aim_line_mesh.mesh as ImmediateMesh).get_surface_count() > 0:
+			_putt_aim_line_mesh.visible = true
+		if _putt_path_line_mesh != null and is_instance_valid(_putt_path_line_mesh) and _putt_path_line_mesh.mesh != null and (_putt_path_line_mesh.mesh as ImmediateMesh).get_surface_count() > 0:
+			_putt_path_line_mesh.visible = true
+
+
+func _redraw_manual_putt_guides(ball_pos: Vector3, hole_pos: Vector3) -> void:
+	_create_putt_guide_meshes()
+	var height_cb := Callable(self, "get_height")
+	var aim_dist_m := Vector2(aim_target_pos.x - ball_pos.x, aim_target_pos.z - ball_pos.z).length()
+	var solved_aim_pos: Vector3 = _last_putt_solve_result.get("aim_target_pos", hole_pos)
+	var solved_aim_dist_m := Vector2(solved_aim_pos.x - ball_pos.x, solved_aim_pos.z - ball_pos.z).length()
+	var solved_spd := float(_last_putt_solve_result.get("launch_speed_mps", -1.0))
+	if absf(aim_dist_m - solved_aim_dist_m) > 0.10:
+		solved_spd = -1.0
+	var guides: Dictionary = PuttAutoAimSolver.predict_putt_guides_for_aim(
+		ball_pos, aim_target_pos, hole_pos, height_cb, {}, solved_spd
+	)
+	if not bool(guides.get("valid", false)):
+		_hide_putt_guide_meshes()
+		return
+	var aim_pts: PackedVector3Array = guides.get("aim_line_points", PackedVector3Array())
+	var path_pts: PackedVector3Array = guides.get("path_points", PackedVector3Array())
+	_rebuild_putt_ribbon_mesh(_putt_aim_line_mesh, aim_pts, 0.008, 0.020, Color(0.45, 1.0, 0.65, 0.55))
+	_rebuild_putt_ribbon_mesh(_putt_path_line_mesh, path_pts, 0.022, 0.048, Color(0.28, 0.96, 0.54, 0.72))
+	_last_putt_guide_ball_pos = ball_pos
+	_last_putt_guide_hole_pos = hole_pos
+	_last_putt_guide_aim_pos = aim_target_pos
+	_putt_auto_aim_dirty = false
+	_putt_auto_aim_force_reaim = false
 
 
 var _cached_dist_nearest_green_pos: Vector3 = Vector3.INF

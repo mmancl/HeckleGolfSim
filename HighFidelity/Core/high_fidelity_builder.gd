@@ -23,38 +23,78 @@ static func is_supported() -> bool:
 	return not MobilePerformance.is_mobile()
 
 
+static func _resolve_course_root(scene_root: Node) -> Node:
+	if scene_root == null:
+		return null
+	var root := scene_root
+	if root is Window:
+		var tree := root.get_tree() if root.is_inside_tree() else null
+		var active_scene: Node = tree.current_scene if tree != null else null
+		if active_scene == null or not is_instance_valid(active_scene):
+			var sm := root.get_node_or_null("SceneManager")
+			if sm != null and sm.get("current_scene") is Node and is_instance_valid(sm.get("current_scene")):
+				active_scene = sm.get("current_scene") as Node
+		if active_scene != null and active_scene != root and is_instance_valid(active_scene):
+			root = active_scene
+		else:
+			return null
+
+	# If root is a wrapper (e.g. CourseManager containing the loaded course scene as a child),
+	# resolve down to the actual course scene holding UnifiedTerrain / MultiMeshFoliageContainer
+	# so HighFidelityBuilder, Ultra* nodes, and course metadata live on the same root.
+	if root.get_node_or_null("UnifiedTerrain") == null and root.get_node_or_null("MultiMeshFoliageContainer") == null:
+		for child in root.get_children():
+			if child is Node3D:
+				if child.get_node_or_null("UnifiedTerrain") != null \
+					or child.get_node_or_null("MultiMeshFoliageContainer") != null \
+					or child.get_node_or_null("HighFidelityBuilder") != null \
+					or child.has_meta("cart_path_polylines") \
+					or child.has_meta("course_details_baked"):
+					return child
+		var terrain := root.find_child("UnifiedTerrain", true, false)
+		if terrain != null and terrain.get_parent() != null and terrain.get_parent() != root:
+			return terrain.get_parent()
+	return root
+
+
 static func apply_high_fidelity(scene_root: Node, quality: String = "High") -> Node3D:
 	if scene_root == null or not is_supported():
 		return null
 
 	# Never attach HighFidelityBuilder directly to the SceneTree root Window (/root);
-	# otherwise grass/lighting would persist across scene transitions (e.g. Course -> Driving Range).
-	if scene_root is Window:
-		var tree := scene_root.get_tree() if scene_root.is_inside_tree() else null
-		var active_scene: Node = tree.current_scene if tree != null else null
-		if active_scene == null or not is_instance_valid(active_scene):
-			var sm := scene_root.get_node_or_null("SceneManager")
-			if sm != null and sm.get("current_scene") is Node and is_instance_valid(sm.get("current_scene")):
-				active_scene = sm.get("current_scene") as Node
-		if scene_root.get_node_or_null("HighFidelityBuilder") != null:
-			remove_high_fidelity(scene_root)
-		if active_scene != null and active_scene != scene_root and is_instance_valid(active_scene):
-			scene_root = active_scene
-		else:
-			return null
+	# resolve to the actual course/range scene so toggling quality never duplicates builders.
+	if scene_root is Window and scene_root.get_node_or_null("HighFidelityBuilder") != null:
+		remove_high_fidelity(scene_root)
+	var target_root := _resolve_course_root(scene_root)
+	if target_root == null or not is_instance_valid(target_root):
+		return null
 
 	var target_mode := "Ultra" if quality == "Ultra" else "High"
-	var existing = scene_root.get_node_or_null("HighFidelityBuilder")
+
+	# Clean up any stray HighFidelityBuilder attached to an ancestor/wrapper (e.g. CourseManager)
+	var search_root := scene_root
+	if search_root is Window:
+		search_root = target_root.get_parent() if target_root.get_parent() != null else target_root
+	var all_builders := search_root.find_children("HighFidelityBuilder", "Node", true, false)
+	for b in all_builders:
+		if is_instance_valid(b) and b.get_parent() != target_root:
+			if b.has_method("teardown"):
+				b.call("teardown", b.get_parent())
+			if b.get_parent() != null:
+				b.get_parent().remove_child(b)
+			b.queue_free()
+
+	var existing = target_root.get_node_or_null("HighFidelityBuilder")
 	if existing != null:
 		if existing.has_method("refresh"):
-			existing.refresh(scene_root, target_mode)
+			existing.refresh(target_root, target_mode)
 		return existing
 
 	var script = load("res://HighFidelity/Core/high_fidelity_builder.gd") as GDScript
 	var builder = script.new() as Node3D
 	builder.name = "HighFidelityBuilder"
-	scene_root.add_child(builder)
-	builder.call("setup", scene_root, target_mode)
+	target_root.add_child(builder)
+	builder.call("setup", target_root, target_mode)
 	return builder
 
 
@@ -62,15 +102,38 @@ static func remove_high_fidelity(scene_root: Node) -> void:
 	if scene_root == null:
 		return
 
-	var existing = scene_root.get_node_or_null("HighFidelityBuilder")
-	if existing != null:
-		if existing.has_method("teardown"):
-			existing.call("teardown", scene_root)
-		scene_root.remove_child(existing)
-		existing.queue_free()
-	else:
-		HighFidelityLightingScript.remove(scene_root)
-	_set_detail_nodes_visible(scene_root, false, false, false)
+	var roots_to_clean: Array[Node] = [scene_root]
+	var resolved := _resolve_course_root(scene_root)
+	if resolved != null and not roots_to_clean.has(resolved):
+		roots_to_clean.append(resolved)
+
+	var found_any := false
+	for r in roots_to_clean:
+		if r == null or not is_instance_valid(r):
+			continue
+		var builders: Array[Node] = []
+		var direct = r.get_node_or_null("HighFidelityBuilder")
+		if direct != null:
+			builders.append(direct)
+		for b in r.find_children("HighFidelityBuilder", "Node", true, false):
+			if not builders.has(b):
+				builders.append(b)
+		for b in builders:
+			if not is_instance_valid(b):
+				continue
+			found_any = true
+			var parent := b.get_parent()
+			if b.has_method("teardown"):
+				b.call("teardown", parent if parent != null else r)
+			if parent != null:
+				parent.remove_child(b)
+			b.queue_free()
+
+	if not found_any:
+		HighFidelityLightingScript.remove(resolved if resolved != null else scene_root)
+	for r in roots_to_clean:
+		if r != null and is_instance_valid(r):
+			_set_detail_nodes_visible(r, false, false, false)
 
 
 func setup(scene_root: Node, mode: String = "High") -> void:
@@ -92,6 +155,9 @@ func setup(scene_root: Node, mode: String = "High") -> void:
 	var show_ultra_mtn := is_ultra and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
 	if is_ultra:
 		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
+	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra)
+	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra)
 	if show_ultra_fescue:
 		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
 	if show_ultra_mtn:
@@ -123,6 +189,9 @@ func refresh(scene_root: Node, mode: String = "High") -> void:
 	var show_ultra_mtn := is_ultra and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
 	if is_ultra:
 		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
+	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra)
+	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra)
 	if show_ultra_fescue:
 		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
 	if show_ultra_mtn:
@@ -171,6 +240,8 @@ func _rebuild_grass_for_mode(scene_root: Node, is_ultra: bool, show_ultra_fescue
 
 func teardown(scene_root: Node) -> void:
 	HighFidelityLightingScript.remove(scene_root)
+	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, false)
+	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, false)
 	_set_detail_nodes_visible(scene_root, false, false, false)
 	if grass_node != null:
 		grass_node.queue_free()
@@ -183,41 +254,49 @@ func teardown(scene_root: Node) -> void:
 static func _set_detail_nodes_visible(scene_root: Node, vis: bool, show_ultra_fescue: bool = false, show_ultra_mtn: bool = false, show_ultra_bunkers: bool = false) -> void:
 	if scene_root == null:
 		return
-	var ultra_bunkers := scene_root.get_node_or_null("UltraBunkers") as Node3D
-	var has_ultra_bunkers := (ultra_bunkers != null and ultra_bunkers.get_child_count() > 0)
-	if ultra_bunkers != null:
-		ultra_bunkers.visible = vis and show_ultra_bunkers and has_ultra_bunkers
-	var bunkers := scene_root.get_node_or_null("HighFidelityBunkers") as Node3D
-	if bunkers != null:
-		bunkers.visible = vis and not (show_ultra_bunkers and has_ultra_bunkers)
-	var reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as Node3D
-	if reeds != null:
-		var is_low := false
-		var main_loop = Engine.get_main_loop()
-		if main_loop is SceneTree and (main_loop as SceneTree).root != null:
-			var gs = (main_loop as SceneTree).root.get_node_or_null("GlobalSettings")
-			if gs != null and gs.has_method("get_graphics_quality"):
-				is_low = (gs.get_graphics_quality() == "Low")
-		reeds.visible = not is_low
-	var thick_grass := scene_root.get_node_or_null("ThickRoughGrassMultiMesh") as Node3D
-	if thick_grass != null:
-		thick_grass.visible = false
-	var thick_bushes := scene_root.get_node_or_null("ThickRoughBushes") as Node3D
-	if thick_bushes != null:
-		thick_bushes.visible = vis
+	var ultra_bunkers_list := scene_root.find_children("UltraBunkers", "Node3D", true, false)
+	var direct_ub := scene_root.get_node_or_null("UltraBunkers") as Node3D
+	if direct_ub != null and not ultra_bunkers_list.has(direct_ub):
+		ultra_bunkers_list.append(direct_ub)
+	var has_ultra_bunkers := false
+	for ub in ultra_bunkers_list:
+		var ub3 := ub as Node3D
+		if ub3.get_child_count() > 0:
+			has_ultra_bunkers = true
+		ub3.visible = vis and show_ultra_bunkers and ub3.get_child_count() > 0
 
-	var ultra_crests := scene_root.get_node_or_null("UltraWildflowersAndCrests") as Node3D
-	if ultra_crests != null:
-		ultra_crests.visible = vis and show_ultra_fescue
-	var ultra_mtns := scene_root.get_node_or_null("UltraDistantMountains") as Node3D
-	if ultra_mtns != null:
-		ultra_mtns.visible = vis and show_ultra_mtn
+	var hf_bunkers_list := scene_root.find_children("HighFidelityBunkers", "Node3D", true, false)
+	var direct_hb := scene_root.get_node_or_null("HighFidelityBunkers") as Node3D
+	if direct_hb != null and not hf_bunkers_list.has(direct_hb):
+		hf_bunkers_list.append(direct_hb)
+	for hb in hf_bunkers_list:
+		(hb as Node3D).visible = vis and not (show_ultra_bunkers and has_ultra_bunkers)
 
-	for child in scene_root.get_children():
-		if child is Node3D and child.name.begins_with("ThickRoughGrass"):
-			child.visible = false
-		elif child is Node3D and (child.name.begins_with("ThickRough_") or child.name.begins_with("ThickRoughBush")):
-			child.visible = vis
+	var is_low := false
+	var main_loop = Engine.get_main_loop()
+	if main_loop is SceneTree and (main_loop as SceneTree).root != null:
+		var gs = (main_loop as SceneTree).root.get_node_or_null("GlobalSettings")
+		if gs != null and gs.has_method("get_graphics_quality"):
+			is_low = (gs.get_graphics_quality() == "Low")
+	for rd in scene_root.find_children("ShorelineReedsMultiMesh", "Node3D", true, false):
+		(rd as Node3D).visible = not is_low
+	var direct_reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as Node3D
+	if direct_reeds != null:
+		direct_reeds.visible = not is_low
+
+	for tg in scene_root.find_children("ThickRoughGrass*", "Node3D", true, false):
+		(tg as Node3D).visible = false
+	for tb in scene_root.find_children("ThickRoughBush*", "Node3D", true, false):
+		(tb as Node3D).visible = vis
+	for tr_n in scene_root.find_children("ThickRough_*", "Node3D", true, false):
+		(tr_n as Node3D).visible = vis
+
+	for uc in scene_root.find_children("UltraWildflowersAndCrests", "Node3D", true, false):
+		(uc as Node3D).visible = vis and show_ultra_fescue
+	for um in scene_root.find_children("UltraDistantMountains", "Node3D", true, false):
+		(um as Node3D).visible = vis and show_ultra_mtn
+	for ur in scene_root.find_children("UltraRockOutcrops", "Node3D", true, false):
+		(ur as Node3D).visible = vis and show_ultra_bunkers
 
 	for tname in ["UnifiedTerrain", "DynamicGround", "RoughGround", "Terrain", "TerrainMesh"]:
 		var terrain := scene_root.find_child(tname, true, false) as MeshInstance3D

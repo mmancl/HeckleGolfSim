@@ -36,6 +36,7 @@ uniform float backlight_strength : hint_range(0.0, 2.0) = 0.30;
 uniform float canopy_depth_ao : hint_range(0.0, 1.0) = 0.45;
 uniform float sun_top_boost : hint_range(0.0, 1.0) = 0.12;
 uniform float spherical_normal_blend : hint_range(0.0, 1.0) = 0.82;
+uniform bool use_vertex_canopy_ao = false;
 
 // Wind sway (Tuned for realistic natural breeze without circular motion)
 uniform vec2 wind_direction = vec2(0.85, 0.52);
@@ -44,29 +45,31 @@ uniform float wind_strength : hint_range(0.0, 0.30) = 0.035;
 uniform float leaf_flutter_speed : hint_range(0.0, 15.0) = 3.2;
 uniform float leaf_flutter_strength : hint_range(0.0, 0.05) = 0.0035;
 
-// Alpha scissor
+// Alpha scissor + alpha-to-coverage edge smoothing
 uniform float alpha_scissor_threshold : hint_range(0.0, 1.0) = 0.42;
+uniform float alpha_antialiasing_edge : hint_range(0.0, 1.0) = 0.30;
 
 varying vec3 v_world_pos;
 varying vec3 v_local_vertex;
 varying vec4 v_instance_custom;
 varying float v_tree_seed;
+varying float v_canopy_ao;
 
 void vertex() {
 	v_local_vertex = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_instance_custom = INSTANCE_CUSTOM;
+	v_canopy_ao = COLOR.r;
 
 	vec3 instance_origin = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
 	v_tree_seed = INSTANCE_CUSTOM.a > 0.001
 		? INSTANCE_CUSTOM.a
 		: fract(sin(dot(floor(instance_origin.xz * 0.25), vec2(12.9898, 78.233))) * 43758.5453);
 
-	// Hemispherical canopy normal: blends sub-lobe normals with overall crown dome normal
-	// so billowy clusters catch sunlight smoothly like real volumetric 3D tree crowns
-	vec3 canopy_center = vec3(0.0, 3.8, 0.0);
-	vec3 radial_dir = normalize(VERTEX - canopy_center);
-	if (VERTEX.y > 0.8) {
+	// Hemispherical canopy normal for legacy meshes; CosmoTreeGen meshes already carry exact ellipsoid normals
+	if (!use_vertex_canopy_ao && VERTEX.y > 0.8 && spherical_normal_blend > 0.001) {
+		vec3 canopy_center = vec3(0.0, 3.8, 0.0);
+		vec3 radial_dir = normalize(VERTEX - canopy_center);
 		NORMAL = normalize(mix(NORMAL, radial_dir, spherical_normal_blend));
 	}
 
@@ -95,12 +98,18 @@ void vertex() {
 }
 
 void fragment() {
-	vec4 tex = texture(texture_albedo, UV);
+	vec2 tex_size = vec2(max(textureSize(texture_albedo, 0), ivec2(1)));
+	vec2 texel_uv = UV * tex_size;
+	float mip = 0.5 * log2(max(max(dot(dFdx(texel_uv), dFdx(texel_uv)), dot(dFdy(texel_uv), dFdy(texel_uv))), 1.0));
+	float max_mip = max(log2(min(tex_size.x, tex_size.y)) - 1.2, 0.0);
+	vec4 tex = textureLod(texture_albedo, UV, clamp(mip, 0.0, max_mip));
 	float final_alpha = tex.a * albedo.a;
 
-	// Crisp, clean alpha scissor without noisy procedural gaps
+	// Crisp alpha scissor + MSAA alpha-to-coverage edge smoothing
 	ALPHA = final_alpha;
 	ALPHA_SCISSOR_THRESHOLD = alpha_scissor_threshold;
+	ALPHA_ANTIALIASING_EDGE = alpha_antialiasing_edge;
+	ALPHA_TEXTURE_COORDINATE = texel_uv;
 
 	// Double-sided normal correction: ensure backfaces reflect light outward with the crown dome
 	if (!FRONT_FACING) {
@@ -115,17 +124,24 @@ void fragment() {
 	}
 
 	// 1. 3D Canopy Volumetric Self-Occlusion: deeper interior leaves are naturally in shadow
-	float dist_from_center = length(v_local_vertex - vec3(0.0, 3.8, 0.0));
-	float canopy_depth = clamp(dist_from_center / 2.6, 1.0 - canopy_depth_ao, 1.0);
+	float canopy_depth = 1.0;
+	if (use_vertex_canopy_ao) {
+		canopy_depth = clamp(mix(1.0 - canopy_depth_ao, 1.0, v_canopy_ao), 0.44, 1.0);
+	} else {
+		float dist_from_center = length(v_local_vertex - vec3(0.0, 3.8, 0.0));
+		canopy_depth = clamp(dist_from_center / 2.6, 1.0 - canopy_depth_ao, 1.0);
+	}
 
 	// 2. Vertical Sunlight Gradient: gentle, warm top-of-canopy light
 	float height_grad = smoothstep(1.5, 6.2, v_local_vertex.y);
 	vec3 sun_tint = mix(vec3(0.90, 0.94, 0.88), vec3(1.02, 1.04, 0.96), height_grad * (0.80 + sun_top_boost));
 
-	// 3. MultiMesh / Species Chlorophyll Tint (natural, gentle variation)
+	// 3. MultiMesh / Species Chlorophyll Tint + subtle per-cluster sunlit crown variation
 	vec3 instance_tint = v_instance_custom.a > 0.001 ? v_instance_custom.rgb : vec3(1.0);
+	float cluster_var = sin(v_local_vertex.x * 2.1 + v_local_vertex.z * 1.7 + v_local_vertex.y * 1.3 + v_tree_seed * 11.0);
+	vec3 organic_var = vec3(1.0 + cluster_var * 0.06, 1.0 + cluster_var * 0.04, 1.0 - cluster_var * 0.04);
 
-	ALBEDO = clamp(base_col * canopy_depth * sun_tint * instance_tint, 0.0, 1.0);
+	ALBEDO = clamp(base_col * canopy_depth * sun_tint * instance_tint * organic_var, 0.0, 1.0);
 
 	// 4. Subsurface Backlight Transmission: subtle translucent warmth on outer sunlit leaves
 	BACKLIGHT = backlight_color * instance_tint * (backlight_strength * canopy_depth);

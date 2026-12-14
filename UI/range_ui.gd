@@ -100,6 +100,9 @@ var _range_shot_count: int = 0
 var _averages_collapse_btn: Button = null
 var _averages_collapsed: bool = false
 var _last_counted_shot_sig: String = ""
+var _grid_canvas: Control = null
+var _club_selector: Control = null
+var _edit_hud_btn: Button = null
 
 const PuttingMJPEGReaderClass = preload("res://UI/PuttingCamera/mjpeg_stream_reader.gd")
 var _putting_mjpeg_reader: Node = null
@@ -205,6 +208,8 @@ var _saved_swing_frames: Array[Dictionary] = []
 
 # Called when the node enters the scene tree for the first time.
 func _ready() -> void:
+	add_to_group("hud_subwindow_owners")
+	_grid_canvas = get_node_or_null("GridCanvas")
 	if has_node("OverlayLayer"):
 		$OverlayLayer.layer = 100
 	if has_node("SettingsLayer"):
@@ -372,6 +377,7 @@ func _ready() -> void:
 		hide_helpers_btn.pressed.connect(func():
 			toggles_scroll.visible = not toggles_scroll.visible
 			if toggles_scroll.visible:
+				_update_hit_distance_button_visibility()
 				apply_circular_button_style(hide_helpers_btn, Color(0.06, 0.25, 0.38, 0.94))
 			else:
 				apply_circular_button_style(hide_helpers_btn, Color(0.055, 0.095, 0.145, 0.90))
@@ -424,6 +430,7 @@ func _ready() -> void:
 				else:
 					menu.visible = true
 					var p = get_parent()
+					menu.course_node = p
 					if p and p.has_node("Player"):
 						menu.current_ball_node = p.get_node("Player").get("ball")
 					if p and "aim_target_pos" in p:
@@ -814,9 +821,28 @@ func _ready() -> void:
 		toggles_container.add_child(stuck_ball_btn)
 		_stuck_ball_btn = stuck_ball_btn
 
+		# Edit HUD Layout Button (Drag & Drop / Pop-Out)
+		var edit_hud_btn = Button.new()
+		edit_hud_btn.name = "EditHudLayoutButton"
+		edit_hud_btn.text = "Edit HUD Layout"
+		edit_hud_btn.tooltip_text = "Drag & drop HUD groups or pop them out to separate windows"
+		edit_hud_btn.custom_minimum_size = Vector2(180, 52)
+		apply_material_button_style(edit_hud_btn, Color(0.11, 0.22, 0.34, 0.92))
+		_UIIcons.apply_button_icon(edit_hud_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+		edit_hud_btn.pressed.connect(func():
+			if has_node("/root/HudLayoutManager"):
+				get_node("/root/HudLayoutManager").toggle_edit_mode()
+		)
+		toggles_container.add_child(edit_hud_btn)
+		_edit_hud_btn = edit_hud_btn
+		if has_node("/root/HudLayoutManager"):
+			var hlm = get_node("/root/HudLayoutManager")
+			if not hlm.edit_mode_changed.is_connected(_on_hud_edit_mode_changed):
+				hlm.edit_mode_changed.connect(_on_hud_edit_mode_changed)
 
 		# Position ClubSelector directly underneath SettingsButton and HideHelpersButton
 		var club_sel = get_node_or_null("GridCanvas/ClubSelector")
+		_club_selector = club_sel
 		if club_sel != null:
 			club_sel.reparent($OverlayLayer)
 			club_sel.anchor_left = 1.0
@@ -945,9 +971,12 @@ func _ready() -> void:
 			var setting = gs.range_settings.debug_show_hit_distance
 			if not setting.setting_changed.is_connected(_on_debug_hit_distance_setting_changed):
 				setting.setting_changed.connect(_on_debug_hit_distance_setting_changed)
+		if gs.range_settings != null and not gs.range_settings.settings_changed.is_connected(_update_hit_distance_button_visibility):
+			gs.range_settings.settings_changed.connect(_update_hit_distance_button_visibility)
 
 	_update_hit_distance_button_visibility()
 	call_deferred("_update_hud_focus_neighbors")
+	call_deferred("_register_hud_layout_groups")
 
 
 
@@ -1019,7 +1048,7 @@ func set_data(data: Dictionary, is_final_rest: bool = false) -> void:
 	var is_imperial: bool = GlobalSettings.range_settings.range_units.value == PhysicsEnums.Units.IMPERIAL if has_node("/root/GlobalSettings") else true
 
 	var has_shot: bool = _is_valid_shot_data(data)
-	var grid = get_node_or_null("GridCanvas")
+	var grid = get_grid_canvas()
 	if grid != null:
 		for child in grid.get_children():
 			if child.name == "ClubSelector" or child.name == "AddRemoveButton":
@@ -1250,7 +1279,7 @@ func _prepare_modal_shot_data(data: Dictionary) -> Dictionary:
 		modal_data["player"] = p_name
 
 	if not modal_data.has("Club") or str(modal_data["Club"]).is_empty():
-		var club_sel = find_child("ClubSelector", true, false)
+		var club_sel = _get_club_selector_node()
 		if club_sel != null and "current_club" in club_sel and club_sel.current_club != null and not club_sel.current_club.text.is_empty():
 			modal_data["Club"] = club_sel.current_club.text
 		elif get_parent() != null and get_parent().has_method("_get_selected_club"):
@@ -1500,7 +1529,7 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 			modal.setup_modal(modal_data, recorded_frames, is_suggestions_only)
 			_detach_swing_replay_modal(modal)
 		else:
-			var club_sel = find_child("ClubSelector", true, false)
+			var club_sel = _get_club_selector_node()
 			if club_sel != null and club_sel.has_method("close_grid"):
 				club_sel.close_grid()
 			modal.z_index = 500
@@ -1609,7 +1638,7 @@ func _attach_swing_replay_modal(modal: Control) -> void:
 	modal.is_detached = false
 	modal.z_index = 500
 	if not modal.is_inside_tree():
-		var club_sel = find_child("ClubSelector", true, false)
+		var club_sel = _get_club_selector_node()
 		if club_sel != null and club_sel.has_method("close_grid"):
 			club_sel.close_grid()
 		$OverlayLayer.add_child(modal)
@@ -1860,7 +1889,7 @@ func _setup_range_header_bar() -> void:
 	bar_hb.add_child(reset_tgt_btn)
 
 	var cust_stats_btn: Button = make_quick_btn.call("CustomizeStatsQuickBtn", "sliders", "Customize Stats — Choose visible telemetry tiles", func():
-		var gc := get_node_or_null("GridCanvas")
+		var gc := get_grid_canvas()
 		if gc != null and gc.has_method("open_stats_modal"):
 			gc.call("open_stats_modal")
 	)
@@ -1950,7 +1979,7 @@ func _populate_profile_selector(preferred_selection: String = "") -> void:
 	_update_club_selector_bag(active_name)
 
 func _update_club_selector_bag(player_name: String) -> void:
-	var club_sel = find_child("ClubSelector", true, false)
+	var club_sel = _get_club_selector_node()
 	if club_sel != null and club_sel.has_method("update_bag_for_player"):
 		club_sel.update_bag_for_player(player_name)
 
@@ -2367,12 +2396,13 @@ func toggle_prev_shot_analysis() -> void:
 
 
 func is_stats_visible() -> bool:
-	var dist_panel = get_node_or_null("GridCanvas/Distance")
+	var grid = get_grid_canvas()
+	var dist_panel = grid.get_node_or_null("Distance") if grid != null else null
 	return dist_panel.visible if dist_panel != null else true
 
 
 func set_stats_visible(show_stats: bool) -> void:
-	var grid = get_node_or_null("GridCanvas")
+	var grid = get_grid_canvas()
 	if grid != null:
 		for child in grid.get_children():
 			if child.name != "ClubSelector":
@@ -2466,12 +2496,17 @@ func _get_shot_analysis_window_position(window_size: Vector2i) -> Vector2i:
 	return usable_rect.position + Vector2i(24, 48)
 
 
+func has_open_subwindow() -> bool:
+	var detached_replay_open := _detached_window != null and is_instance_valid(_detached_window)
+	var analysis_window_open := _shot_data_window != null and is_instance_valid(_shot_data_window) and _shot_data_window.visible
+	return detached_replay_open or analysis_window_open
+
+
 func _update_subwindow_embedding() -> void:
 	if not DisplayServer.has_feature(DisplayServer.FEATURE_SUBWINDOWS) or get_tree() == null or get_tree().root == null:
 		return
-	var detached_replay_open := _detached_window != null and is_instance_valid(_detached_window)
-	var analysis_window_open := _shot_data_window != null and is_instance_valid(_shot_data_window) and _shot_data_window.visible
-	if detached_replay_open or analysis_window_open:
+	var hud_popouts: bool = has_node("/root/HudLayoutManager") and bool(get_node("/root/HudLayoutManager").has_popped_out_windows())
+	if has_open_subwindow() or hud_popouts:
 		get_tree().root.gui_embed_subwindows = false
 	else:
 		get_tree().root.gui_embed_subwindows = bool(ProjectSettings.get_setting("display/window/subwindows/embed_subwindows", true))
@@ -2588,7 +2623,7 @@ func _show_exit_confirm_dialog() -> void:
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("SpeakHomeButtonHeckle", {"game_mode": "range"})
 
-	var club_sel = find_child("ClubSelector", true, false)
+	var club_sel = _get_club_selector_node()
 	if club_sel != null and club_sel.has_method("close_grid"):
 		club_sel.close_grid()
 
@@ -3343,7 +3378,7 @@ func _update_button_shifts() -> void:
 		_shot_data_btn.offset_left = left_edge
 		_shot_data_btn.offset_right = left_edge + 64
 
-	var grid = get_node_or_null("GridCanvas")
+	var grid = get_grid_canvas()
 	if grid != null:
 		if grid.has_method("set_golfer_camera_active"):
 			grid.call("set_golfer_camera_active", modal_open)
@@ -5655,6 +5690,11 @@ func show_dispersion(shots: Array[Dictionary], club_name: String) -> void:
 		_dispersion_overlay.offset_right = 236.0
 		_dispersion_overlay.offset_bottom = 326.0
 		$OverlayLayer.add_child(_dispersion_overlay)
+		if has_node("/root/HudLayoutManager"):
+			get_node("/root/HudLayoutManager").register_group("dispersion_overlay", "Shot Dispersion", _dispersion_overlay, {
+				"fill_popout": true,
+				"default_window_size": Vector2i(260, 290)
+			})
 
 	_dispersion_overlay.visible = true
 	_dispersion_overlay.update_data(shots, club_name)
@@ -5679,11 +5719,12 @@ func _get_range_header_quick_buttons() -> Array[Control]:
 
 
 func _update_hud_focus_neighbors() -> void:
-	var add_remove_btn: Control = get_node_or_null("GridCanvas/AddRemoveButton")
+	var grid = get_grid_canvas()
+	var add_remove_btn: Control = grid.get_node_or_null("AddRemoveButton") if grid != null else null
 	var header_btns: Array[Control] = _get_range_header_quick_buttons()
 	var header_first: Control = header_btns[0] if not header_btns.is_empty() else null
 	var header_last: Control = header_btns[header_btns.size() - 1] if not header_btns.is_empty() else null
-	var club_sel = get_node_or_null("OverlayLayer/ClubSelector")
+	var club_sel = _get_club_selector_node()
 	var club_btn: Control = null
 	if club_sel != null and "club_button" in club_sel:
 		club_btn = club_sel.club_button
@@ -5975,4 +6016,76 @@ func _update_helpers_scroll_layout() -> void:
 		var is_mob = MobilePerformance.is_mobile()
 		dist_shift = 220 if is_mob else 160
 
+	if has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("helpers_panel"):
+		return
 	_right_panel.offset_left = -280 - shift - dist_shift
+
+
+func get_grid_canvas() -> Control:
+	if _grid_canvas != null and is_instance_valid(_grid_canvas):
+		return _grid_canvas
+	_grid_canvas = get_node_or_null("GridCanvas")
+	return _grid_canvas
+
+
+func _get_club_selector_node() -> Control:
+	if _club_selector != null and is_instance_valid(_club_selector):
+		return _club_selector
+	return find_child("ClubSelector", true, false) as Control
+
+
+func _on_hud_edit_mode_changed(enabled: bool) -> void:
+	if _edit_hud_btn != null and is_instance_valid(_edit_hud_btn):
+		if enabled:
+			_edit_hud_btn.text = "HUD Layout: EDITING"
+			apply_material_button_style(_edit_hud_btn, Color(0.06, 0.34, 0.48, 0.96))
+		else:
+			_edit_hud_btn.text = "Edit HUD Layout"
+			apply_material_button_style(_edit_hud_btn, Color(0.11, 0.22, 0.34, 0.92))
+
+
+func _register_hud_layout_groups() -> void:
+	if not has_node("/root/HudLayoutManager"):
+		return
+	var hlm = get_node("/root/HudLayoutManager")
+	var grid := get_grid_canvas()
+	if grid != null:
+		hlm.register_group("stats_panel", "Stats Panel", grid, {
+			"content_rect_getter": Callable(grid, "get_stats_content_rect"),
+			"on_pop_out": Callable(grid, "set_compact_origin").bind(true),
+			"on_dock_back": Callable(grid, "set_compact_origin").bind(false),
+			"default_window_size": Vector2i(356, 410)
+		})
+
+	if _golfer_cam_panel != null and is_instance_valid(_golfer_cam_panel):
+		hlm.register_group("golfer_camera", "Golfer Camera", _golfer_cam_panel, {
+			"default_window_size": Vector2i(400, 380)
+		})
+
+	var bottom_bar := get_node_or_null("BottomBarContainer") as Control
+	if bottom_bar != null:
+		hlm.register_group("averages_bar", "Averages & Analysis", bottom_bar, {
+			"default_window_size": Vector2i(760, 130),
+			"is_visible_getter": func():
+				return (_averages_panel != null and is_instance_valid(_averages_panel) and _averages_panel.visible) \
+					or (_averages_collapse_btn != null and is_instance_valid(_averages_collapse_btn) and _averages_collapse_btn.visible) \
+					or (_prev_shot_btn != null and is_instance_valid(_prev_shot_btn) and _prev_shot_btn.visible)
+		})
+
+	if is_driving_range():
+		var club_sel := _get_club_selector_node()
+		if club_sel != null:
+			hlm.register_group("club_selector", "Club Selector", club_sel, {
+				"default_window_size": Vector2i(400, 460)
+			})
+		if _range_header_bar != null and is_instance_valid(_range_header_bar):
+			hlm.register_group("range_header", "Session Bar", _range_header_bar, {
+				"default_window_size": Vector2i(420, 120)
+			})
+		if _right_panel != null and is_instance_valid(_right_panel):
+			hlm.register_group("helpers_panel", "Helpers Menu", _right_panel, {
+				"fill_popout": true,
+				"default_window_size": Vector2i(320, 560),
+				"is_visible_getter": func():
+					return _toggles_scroll != null and is_instance_valid(_toggles_scroll) and _toggles_scroll.visible
+			})

@@ -6,6 +6,7 @@ var _vbox: VBoxContainer
 var _close_btn: Button
 var aim_target_node = null
 var current_ball_node = null
+var course_node = null
 
 var _include_club_data_cb: CheckBox = null
 var _face_angle_spin: SpinBox = null
@@ -282,13 +283,15 @@ static func build_shot_payload(distance_yards: float, selected_club: String = "D
 	var payload = interpolate_payload(distance_yards)
 	var data: Dictionary = {}
 
-	if selected_club.to_lower() in ["pt", "putt", "putter"]:
-		# Special handling for putter: no vertical loft, immediate ground rollout
-		# Deceleration formula v = sqrt(2 * friction * g * distance_meters)
-		# Green rolling friction u_kr is ~0.03. For in-game realism, speed_mph = 1.8 * sqrt(distance_yards)
-		var putt_speed = 1.8 * sqrt(distance_yards)
+	if selected_club.to_lower() in ["pt", "putt", "putter"] or selected_club.to_lower().begins_with("putt"):
+		# Special handling for putter: no vertical loft, immediate ground rollout.
+		# Compute exact launch speed using OpenFairway's putting rolling friction,
+		# green speed, rain, progressive high-speed resistance, and elevation grade.
+		var horiz_yards := float(extra_metrics.get("HorizontalDistanceYards", distance_yards))
+		var elev_diff_m := float(extra_metrics.get("ElevationDiffM", 0.0))
+		var putt_speed := PuttAutoAimSolver.compute_putt_speed_for_distance_mph(horiz_yards, elev_diff_m)
 		data = {
-			"Speed": clampf(putt_speed, 2.0, 40.0),
+			"Speed": clampf(putt_speed, PuttAutoAimSolver.MIN_PUTT_SPEED_MPH, PuttAutoAimSolver.MAX_PUTT_SPEED_MPH),
 			"VLA": 0.0,
 			"HLA": 0.0,
 			"TotalSpin": 50.0,
@@ -314,21 +317,34 @@ static func build_shot_payload(distance_yards: float, selected_club: String = "D
 	return data
 
 func _on_hit_aim_distance() -> void:
-	if aim_target_node == null or current_ball_node == null:
+	var live_target = aim_target_node
+	if course_node != null and is_instance_valid(course_node) and "aim_target_pos" in course_node:
+		var course_aim = course_node.get("aim_target_pos")
+		if course_aim is Vector3 and not (course_aim as Vector3).is_zero_approx():
+			live_target = course_aim
+
+	if live_target == null or current_ball_node == null:
 		print("Distance Menu: Aim target or ball node not set!")
 		return
 
 	var ball_pos = current_ball_node.global_position
 	var target_pos = Vector3.ZERO
-	if aim_target_node is Vector3:
-		target_pos = aim_target_node
+	if live_target is Vector3:
+		target_pos = live_target
 	else:
-		target_pos = aim_target_node.global_position
+		target_pos = live_target.global_position
 
+	var p1_flat = Vector2(ball_pos.x, ball_pos.z)
+	var p2_flat = Vector2(target_pos.x, target_pos.z)
+	var horiz_yards = maxf(0.15, p1_flat.distance_to(p2_flat) * 1.09361)
+	var elev_diff_m = target_pos.y - ball_pos.y
 	var distance_yards = calculate_aim_distance_yards(ball_pos, target_pos)
-	_inject_shot_for_distance(distance_yards)
+	_inject_shot_for_distance(distance_yards, {
+		"HorizontalDistanceYards": horiz_yards,
+		"ElevationDiffM": elev_diff_m,
+	})
 
-func _inject_shot_for_distance(distance_yards: float) -> void:
+func _inject_shot_for_distance(distance_yards: float, shot_overrides: Dictionary = {}) -> void:
 	var selected_club = _get_selected_club()
 	var extra_metrics = {
 		"FaceAngle": _face_angle_spin.value if _face_angle_spin != null else 0.0,
@@ -336,6 +352,8 @@ func _inject_shot_for_distance(distance_yards: float) -> void:
 		"HorizontalFaceImpact": _impact_h_spin.value if _impact_h_spin != null else 0.0,
 		"VerticalFaceImpact": _impact_v_spin.value if _impact_v_spin != null else 0.0
 	}
+	for k in shot_overrides.keys():
+		extra_metrics[k] = shot_overrides[k]
 	var data = build_shot_payload(distance_yards, selected_club, extra_metrics)
 	emit_signal("inject_shot", data)
 	close()
@@ -504,10 +522,16 @@ func _apply_material_button_style(btn: Button, bg_color: Color):
 
 
 func _get_selected_club() -> String:
-	var root = get_tree().root
-	var club_selector = _find_node_by_name(root, "ClubSelector")
-	if club_selector and club_selector.current_club:
-		return club_selector.current_club.text
+	var tree = get_tree()
+	var root = tree.root if tree != null else null
+	if root != null:
+		var club_selector = _find_node_by_name(root, "ClubSelector")
+		if club_selector and club_selector.current_club:
+			return club_selector.current_club.text
+	if current_ball_node != null and "current_selected_club" in current_ball_node:
+		var ball_club := str(current_ball_node.get("current_selected_club"))
+		if not ball_club.is_empty():
+			return ball_club
 	return "Dr" # fallback
 
 

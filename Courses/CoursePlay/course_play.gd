@@ -139,9 +139,13 @@ var tension_btn: Button = null
 var dist_btn: Button = null
 var rollout_btn: Button = null
 var track_averages_btn: Button = null
+var auto_aim_putt_btn: Button = null
+var hole_flyover_btn: Button = null
+var _hole_flyover_camera: Camera3D = null
 var stuck_ball_btn: Button = null
 var _screen_offset_ctrl: Control = null
 var club_selector_node: Control = null
+var edit_hud_btn: Button = null
 
 var course_instance: Node = null
 var active_ball: Node = null
@@ -211,6 +215,8 @@ func _ready() -> void:
 	MultiplayerManager.shot_recorded.connect(func(_p, _s):
 		_update_distance_queue()
 		_dismiss_hole_intro_card_early()
+		if is_hole_flyover_active():
+			cancel_hole_flyover(false)
 	)
 	MultiplayerManager.catch_up_mode_changed.connect(func(_active, _name, _c, _t):
 		_update_catch_up_hud()
@@ -247,6 +253,8 @@ func _ready() -> void:
 			var setting = gs.range_settings.debug_show_hit_distance
 			if not setting.setting_changed.is_connected(_on_debug_hit_distance_setting_changed):
 				setting.setting_changed.connect(_on_debug_hit_distance_setting_changed)
+		if gs.range_settings != null and not gs.range_settings.settings_changed.is_connected(_update_hit_distance_button_visibility):
+			gs.range_settings.settings_changed.connect(_update_hit_distance_button_visibility)
 
 	_setup_hud()
 	_setup_career_mode_hooks()
@@ -1503,6 +1511,7 @@ func _setup_hud() -> void:
 			else:
 				dist_menu.visible = true
 				dist_menu.current_ball_node = active_ball
+				dist_menu.course_node = course_instance
 				if course_instance != null and "aim_target_pos" in course_instance:
 					dist_menu.aim_target_node = course_instance.get("aim_target_pos")
 			_update_hit_distance_button_state()
@@ -1865,6 +1874,63 @@ func _setup_hud() -> void:
 		var gs = get_node("/root/GlobalSettings")
 		if gs.range_settings != null and not gs.range_settings.settings_changed.is_connected(_update_graphics_toggle_btn_state):
 			gs.range_settings.settings_changed.connect(_update_graphics_toggle_btn_state)
+		if gs.range_settings != null and not gs.range_settings.settings_changed.is_connected(_update_hole_flyover_btn_state):
+			gs.range_settings.settings_changed.connect(_update_hole_flyover_btn_state)
+
+	# Hole Flyover Toggle Button
+	hole_flyover_btn = Button.new()
+	hole_flyover_btn.name = "HoleFlyoverToggleButton"
+	var is_flyover_on: bool = is_hole_flyover_enabled()
+	hole_flyover_btn.text = "Hole Flyover: ON" if is_flyover_on else "Hole Flyover: OFF"
+	_UIIcons.apply_button_icon(hole_flyover_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	hole_flyover_btn.tooltip_text = "Automatically play an aerial flyover down the hole path at the start of each hole"
+	hole_flyover_btn.custom_minimum_size = Vector2(180, 56)
+	apply_material_button_style(
+		hole_flyover_btn,
+		Color(0.2, 0.55, 0.78, 0.90) if is_flyover_on else Color(0.35, 0.35, 0.35, 0.85)
+	)
+	hole_flyover_btn.pressed.connect(func():
+		var new_val := not is_hole_flyover_enabled()
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "hole_flyover_enabled" in GlobalSettings.range_settings:
+			GlobalSettings.range_settings.hole_flyover_enabled.set_value(new_val)
+			GlobalSettings.save_settings()
+		_update_hole_flyover_btn_state()
+		if not new_val and is_hole_flyover_active():
+			cancel_hole_flyover(true)
+	)
+	toggles_container.add_child(hole_flyover_btn)
+
+	# Auto Aim Putt Toggle Button
+	auto_aim_putt_btn = Button.new()
+	auto_aim_putt_btn.name = "AutoAimPuttButton"
+	var is_auto_aim_putt_on: bool = (
+		bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings
+		else false
+	)
+	auto_aim_putt_btn.text = "Auto Aim Putt: ON" if is_auto_aim_putt_on else "Auto Aim Putt: OFF"
+	_UIIcons.apply_button_icon(auto_aim_putt_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	auto_aim_putt_btn.tooltip_text = "Automatically aim putts for green break and display the aim line and predicted ball path"
+	auto_aim_putt_btn.custom_minimum_size = Vector2(180, 56)
+	apply_material_button_style(
+		auto_aim_putt_btn,
+		Color(0.18, 0.62, 0.34, 0.90) if is_auto_aim_putt_on else Color(0.35, 0.35, 0.35, 0.85)
+	)
+	auto_aim_putt_btn.pressed.connect(func():
+		var new_val := false
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings:
+			new_val = not bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
+			GlobalSettings.range_settings.auto_aim_putt_enabled.set_value(new_val)
+			GlobalSettings.save_settings()
+		auto_aim_putt_btn.text = "Auto Aim Putt: ON" if new_val else "Auto Aim Putt: OFF"
+		apply_material_button_style(
+			auto_aim_putt_btn,
+			Color(0.18, 0.62, 0.34, 0.90) if new_val else Color(0.35, 0.35, 0.35, 0.85)
+		)
+		if course_instance != null and course_instance.has_method("set_auto_aim_putt_enabled"):
+			course_instance.call("set_auto_aim_putt_enabled", new_val)
+	)
+	toggles_container.add_child(auto_aim_putt_btn)
 
 	# Stuck Ball Relief Button
 	var s_btn = Button.new()
@@ -1893,6 +1959,24 @@ func _setup_hud() -> void:
 		apply_material_button_style(scorecard_btn, Color(0.72, 0.56, 0.24, 0.85)) # Gold color
 		scorecard_btn.pressed.connect(_on_scorecard_toggle_pressed)
 		toggles_container.add_child(scorecard_btn)
+
+	# Edit HUD Layout Button (Drag & Drop / Pop-Out)
+	edit_hud_btn = Button.new()
+	edit_hud_btn.name = "EditHudLayoutButton"
+	edit_hud_btn.text = "Edit HUD Layout"
+	edit_hud_btn.tooltip_text = "Drag & drop HUD groups or pop them out to separate windows"
+	edit_hud_btn.custom_minimum_size = Vector2(180, 52)
+	apply_material_button_style(edit_hud_btn, Color(0.11, 0.22, 0.34, 0.92))
+	_UIIcons.apply_button_icon(edit_hud_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+	edit_hud_btn.pressed.connect(func():
+		if has_node("/root/HudLayoutManager"):
+			get_node("/root/HudLayoutManager").toggle_edit_mode()
+	)
+	toggles_container.add_child(edit_hud_btn)
+	if has_node("/root/HudLayoutManager"):
+		var hlm = get_node("/root/HudLayoutManager")
+		if not hlm.edit_mode_changed.is_connected(_on_hud_edit_mode_changed):
+			hlm.edit_mode_changed.connect(_on_hud_edit_mode_changed)
 
 	# If in practice mode, create practice buttons (initially hidden, shown only in map view)
 	if MultiplayerManager.practice_mode_active and not GlobalSettings.is_chipping_minigame:
@@ -2991,13 +3075,50 @@ func _setup_hud() -> void:
 		margin.add_child(hud_overview)
 	_update_hud_tooltips()
 	call_deferred("_update_hud_focus_neighbors")
+	call_deferred("_register_hud_layout_groups")
+
+
+func _on_hud_edit_mode_changed(enabled: bool) -> void:
+	if edit_hud_btn != null and is_instance_valid(edit_hud_btn):
+		if enabled:
+			edit_hud_btn.text = "HUD Layout: EDITING"
+			apply_material_button_style(edit_hud_btn, Color(0.06, 0.34, 0.48, 0.96))
+		else:
+			edit_hud_btn.text = "Edit HUD Layout"
+			apply_material_button_style(edit_hud_btn, Color(0.11, 0.22, 0.34, 0.92))
+
+
+func _register_hud_layout_groups() -> void:
+	if not has_node("/root/HudLayoutManager"):
+		return
+	var hlm = get_node("/root/HudLayoutManager")
+	if hud_top_left_widget != null and is_instance_valid(hud_top_left_widget):
+		hlm.register_group("course_hud_header", "Hole & Score", hud_top_left_widget, {
+			"default_window_size": Vector2i(420, 175)
+		})
+	if _minimap_group != null and is_instance_valid(_minimap_group):
+		hlm.register_group("course_minimap", "Minimap & Distances", _minimap_group, {
+			"default_window_size": Vector2i(470, 410)
+		})
+	if club_selector_node != null and is_instance_valid(club_selector_node):
+		hlm.register_group("club_selector", "Club Selector", club_selector_node, {
+			"default_window_size": Vector2i(400, 460)
+		})
+	if right_panel != null and is_instance_valid(right_panel):
+		hlm.register_group("helpers_panel", "Helpers Menu", right_panel, {
+			"fill_popout": true,
+			"default_window_size": Vector2i(320, 560),
+			"is_visible_getter": func():
+				return toggles_scroll != null and is_instance_valid(toggles_scroll) and toggles_scroll.visible
+		})
 
 
 func _update_hud_focus_neighbors() -> void:
 	var add_remove_btn: Control = null
 	var prev_shot_btn: Control = null
 	if range_ui != null and is_instance_valid(range_ui):
-		add_remove_btn = range_ui.get_node_or_null("GridCanvas/AddRemoveButton")
+		var gc = range_ui.call("get_grid_canvas") if range_ui.has_method("get_grid_canvas") else range_ui.get_node_or_null("GridCanvas")
+		add_remove_btn = gc.get_node_or_null("AddRemoveButton") if gc != null else null
 		prev_shot_btn = range_ui.get_node_or_null("BottomBarContainer/PrevShotAnalysisButton")
 		if prev_shot_btn == null and "_prev_shot_btn" in range_ui:
 			prev_shot_btn = range_ui.get("_prev_shot_btn")
@@ -4091,6 +4212,69 @@ func _update_track_averages_btn_state() -> void:
 		apply_material_button_style(track_averages_btn, c)
 
 
+func is_hole_flyover_enabled() -> bool:
+	if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "hole_flyover_enabled" in GlobalSettings.range_settings:
+		return bool(GlobalSettings.range_settings.hole_flyover_enabled.value)
+	return true
+
+
+func _update_hole_flyover_btn_state() -> void:
+	if hole_flyover_btn == null or not is_instance_valid(hole_flyover_btn):
+		return
+	var enabled := is_hole_flyover_enabled()
+	hole_flyover_btn.text = "Hole Flyover: ON" if enabled else "Hole Flyover: OFF"
+	apply_material_button_style(
+		hole_flyover_btn,
+		Color(0.2, 0.55, 0.78, 0.90) if enabled else Color(0.35, 0.35, 0.35, 0.85)
+	)
+
+
+func is_hole_flyover_active() -> bool:
+	return _hole_flyover_camera != null and is_instance_valid(_hole_flyover_camera) and bool(_hole_flyover_camera.get("is_active"))
+
+
+func start_hole_flyover(tee_pos: Vector3, pin_pos: Vector3, hole_config: Dictionary = {}) -> bool:
+	if is_free_camera_active():
+		return false
+	if _hole_flyover_camera == null or not is_instance_valid(_hole_flyover_camera):
+		var flyover_script = load("res://Utils/hole_flyover_camera.gd")
+		if flyover_script == null:
+			return false
+		_hole_flyover_camera = flyover_script.new()
+		_hole_flyover_camera.name = "HoleFlyoverCamera3D"
+		add_child(_hole_flyover_camera)
+		if not _hole_flyover_camera.flyover_finished.is_connected(_on_hole_flyover_ended):
+			_hole_flyover_camera.flyover_finished.connect(_on_hole_flyover_ended)
+		if not _hole_flyover_camera.flyover_cancelled.is_connected(_on_hole_flyover_ended):
+			_hole_flyover_camera.flyover_cancelled.connect(_on_hole_flyover_ended)
+
+	var main_cam: Camera3D = null
+	if course_instance != null and course_instance.has_node("Camera3D"):
+		main_cam = course_instance.get_node_or_null("Camera3D") as Camera3D
+	if main_cam == null and get_viewport() != null:
+		main_cam = get_viewport().get_camera_3d()
+
+	return bool(_hole_flyover_camera.call("start_flyover", tee_pos, pin_pos, hole_config, main_cam, course_instance))
+
+
+func cancel_hole_flyover(restore_ball_view: bool = true) -> void:
+	if _hole_flyover_camera != null and is_instance_valid(_hole_flyover_camera) and bool(_hole_flyover_camera.get("is_active")):
+		if not restore_ball_view:
+			if _hole_flyover_camera.flyover_cancelled.is_connected(_on_hole_flyover_ended):
+				_hole_flyover_camera.flyover_cancelled.disconnect(_on_hole_flyover_ended)
+			_hole_flyover_camera.call("cancel", false)
+			_hole_flyover_camera.flyover_cancelled.connect(_on_hole_flyover_ended)
+		else:
+			_hole_flyover_camera.call("cancel", true)
+
+
+func _on_hole_flyover_ended() -> void:
+	if not is_free_camera_active() and not (course_instance != null and "is_aerial_view" in course_instance and bool(course_instance.is_aerial_view)):
+		reset_to_standard_ball_view()
+	if has_node("/root/AnnouncerEngine"):
+		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
+
+
 func toggle_free_camera() -> void:
 	set_free_camera_mode(not is_free_camera_active())
 
@@ -4101,6 +4285,8 @@ func is_free_camera_active() -> bool:
 
 func set_free_camera_mode(enabled: bool) -> void:
 	if enabled:
+		if is_hole_flyover_active():
+			cancel_hole_flyover(true)
 		if course_instance != null and "is_aerial_view" in course_instance and course_instance.is_aerial_view:
 			if course_instance.has_method("toggle_aerial_view"):
 				course_instance.toggle_aerial_view()
@@ -4757,6 +4943,8 @@ func _update_minimap_position() -> void:
 		return
 	if _is_minimap_enlarged:
 		return
+	if has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("course_minimap"):
+		return
 
 	var top_y = _get_normal_minimap_top_y()
 	var group_h = _get_normal_minimap_height()
@@ -5026,7 +5214,14 @@ func _on_active_player_changed(player: Dictionary) -> void:
 				var is_putting = is_default_club_putter() or is_player_on_green() or is_player_on_fringe()
 				var target_aim = course_instance.get("aim_target_pos")
 				if is_putting and course_instance.get("current_hole_location") != null:
-					target_aim = course_instance.get("current_hole_location")
+					if course_instance.has_method("is_auto_aim_putt_enabled") and course_instance.call("is_auto_aim_putt_enabled") and course_instance.has_method("apply_auto_aim_putt"):
+						var auto_res: Dictionary = course_instance.call("apply_auto_aim_putt", false)
+						if bool(auto_res.get("valid", false)):
+							target_aim = auto_res.get("aim_target_pos", course_instance.get("current_hole_location"))
+						else:
+							target_aim = course_instance.get("current_hole_location")
+					else:
+						target_aim = course_instance.get("current_hole_location")
 				elif GlobalSettings.is_chipping_minigame and target_aim != null and not target_aim.is_zero_approx():
 					pass
 				elif course_instance.has_method("apply_default_aim"):
@@ -5182,6 +5377,14 @@ func _on_active_player_changed(player: Dictionary) -> void:
 		var hole_num = MultiplayerManager.get_hole_number(hole_idx)
 		var hole_par = int(round(float(active_hole.get("Par", 4))))
 		_show_hole_intro_card(hole_num, hole_par, dist, course_name, hole_name)
+
+		var is_chipping := has_node("/root/GlobalSettings") and bool(GlobalSettings.is_chipping_minigame)
+		var is_aerial := course_instance != null and "is_aerial_view" in course_instance and bool(course_instance.is_aerial_view)
+		if is_hole_flyover_enabled() and not is_chipping and not is_aerial and not hud_scorecard.visible and int(player.get("strokes", 0)) == 0:
+			var pin_loc: Vector3 = course_instance.get("current_hole_location") if (course_instance != null and course_instance.get("current_hole_location") != null) else MultiplayerManager.current_pin_position
+			var tee_start: Vector3 = active_ball.global_position if (active_ball != null and not active_ball.global_position.is_zero_approx()) else player.get("position", Vector3.ZERO)
+			if not pin_loc.is_zero_approx():
+				start_hole_flyover(tee_start, pin_loc, active_hole)
 
 
 func _get_distance_to_hole_for_player(p: Dictionary, hole_id: String) -> int:
@@ -6019,6 +6222,8 @@ func _on_gimme_awarded(player: Dictionary, extra_strokes: int) -> void:
 
 
 func _on_hole_completed(scores: Array) -> void:
+	if is_hole_flyover_active():
+		cancel_hole_flyover(true)
 	_cancel_computer_turn()
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
@@ -6120,6 +6325,8 @@ func _on_career_shot_recorded(_p: Dictionary, _s: Dictionary) -> void:
 
 
 func _on_game_over(scores: Array) -> void:
+	if is_hole_flyover_active():
+		cancel_hole_flyover(true)
 	_cancel_computer_turn()
 	if has_node("/root/AnnouncerEngine"):
 		get_node("/root/AnnouncerEngine").call("ResetIdleTimer")
@@ -6265,7 +6472,7 @@ func _process_computer_turn(delta: float, ball_is_moving: bool) -> void:
 		_cancel_computer_turn()
 		return
 
-	if ball_is_moving:
+	if ball_is_moving or is_hole_flyover_active():
 		return
 
 	# Pause countdown while any modal/scorecard/overview/menu is open
@@ -6398,6 +6605,8 @@ func _process(_delta: float) -> void:
 			active_ball = ball
 
 	var ball_is_moving: bool = (ball != null and (ball.state != PhysicsEnums.BallState.REST or bool(ball.get("is_replaying_remote_shot"))))
+	if ball_is_moving and is_hole_flyover_active():
+		cancel_hole_flyover(false)
 	var ball_state_changed: bool = ball_is_moving != _prev_ball_moving
 	if ball_state_changed:
 		_prev_ball_moving = ball_is_moving
@@ -7521,7 +7730,8 @@ func _update_helpers_scroll_layout() -> void:
 		var is_mob = MobilePerformance.is_mobile()
 		dist_shift = 220 if is_mob else 160
 
-	right_panel.offset_left = -280 - shift - dist_shift
+	if not (has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("helpers_panel")):
+		right_panel.offset_left = -280 - shift - dist_shift
 	_update_career_broadcast_hud_offset()
 
 
@@ -7560,6 +7770,8 @@ func _set_helpers_visible(is_vis: bool) -> void:
 		toggles_scroll = right_panel.get_node_or_null("TogglesScroll")
 	if toggles_scroll != null:
 		toggles_scroll.visible = is_vis
+	if is_vis:
+		_update_hit_distance_button_visibility()
 	if hide_helpers_btn != null:
 		if is_vis:
 			apply_circular_button_style(hide_helpers_btn, Color(0.25, 0.45, 0.7, 0.9))
@@ -9678,6 +9890,8 @@ func _set_other_elements_visible(is_visible: bool) -> void:
 		forfeit_btn.visible = is_visible and (_is_spectating() or (is_match_play and (p_strokes >= 10 or _is_online_match()) and not p_holed))
 	if not is_visible and forfeit_confirm_dialog != null and forfeit_confirm_dialog.visible:
 		forfeit_confirm_dialog.visible = false
+	if not is_visible and is_hole_flyover_active():
+		cancel_hole_flyover(true)
 	if not is_visible and hole_intro_card != null and hole_intro_card.visible:
 		if _hole_card_tween != null and _hole_card_tween.is_valid():
 			_hole_card_tween.kill()

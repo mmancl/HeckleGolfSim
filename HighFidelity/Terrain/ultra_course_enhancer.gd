@@ -13,6 +13,7 @@ class_name UltraCourseEnhancer
 ##      and drifting low valley mist bands framing the distant horizon (1,150m - 2,600m).
 
 const UltraFidelityGrassScript = preload("res://HighFidelity/Foliage/ultra_fidelity_grass.gd")
+const UltraTreeMeshLibraryScript = preload("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
 
 
 static func ensure_ultra_rough_zones_map(scene_root: Node, terrain_node: MeshInstance3D = null) -> Texture2D:
@@ -195,8 +196,8 @@ static func _build_ultra_rough_zones_map(scene_root: Node, terrain: MeshInstance
 			var dfg: float = dist_fg[idx]
 			var dtp: float = dist_tee_path[idx]
 
-			# Keep 2.0m mown collar around tees and cart paths
-			if dtp < 1.8 or dfg < 1.2:
+			# Keep neat 1.45m mown collar around tees/cart paths and 1.15m around fairways/greens
+			if dtp < 1.45 or dfg < 1.15:
 				pixels[idx * 3 + 0] = 0
 				pixels[idx * 3 + 1] = 0
 				pixels[idx * 3 + 2] = int(clampf(round(canopy_ao[idx] * 255.0), 0.0, 255.0))
@@ -209,15 +210,14 @@ static func _build_ultra_rough_zones_map(scene_root: Node, terrain: MeshInstance
 			var h_u := CourseDetailEnhancer._sample_height(wx, wz + 2.0, height_info, 0.0)
 			var slope := sqrt(pow((h_r - h_l) * 0.25, 2.0) + pow((h_u - h_d) * 0.25, 2.0))
 
-			# Effective mown distance:
-			#   - Fairway/Green -> Regular Rough (1.5m .. 4.5m) -> Medium Grass (4.5m .. 12.5m) -> Deep Fescue (12.5m+)
-			#   - Cart paths only trim a neat 1.8m .. 3.4m verge rather than suppressing hillside fescue
-			var d_mown := minf(dfg, maxf(dtp * 3.8, 0.0))
-			var steep_bonus := smoothstep(0.16, 0.34, slope) * 7.5 * smoothstep(2.2, 4.5, minf(dfg, dtp))
-			var d_eff := d_mown + steep_bonus
+			# Effective mown distance with sweeping organic drift noise so fescue frames tee carries cleanly
+			var d_mown := minf(dfg, maxf(dtp * 2.35, 0.0))
+			var drift_n := (sin(wx * 0.055 + wz * 0.041) * cos(wx * 0.033 - wz * 0.062)) * 2.1
+			var steep_bonus := smoothstep(0.14, 0.32, slope) * 6.5 * smoothstep(1.8, 3.8, minf(dfg, dtp))
+			var d_eff := maxf(d_mown + steep_bonus + drift_n * smoothstep(2.0, 5.0, d_mown), 0.0)
 
-			var med_w := smoothstep(3.8, 9.5, d_eff) * smoothstep(1.6, 3.0, dtp)
-			var deep_w := smoothstep(11.5, 21.5, d_eff) * smoothstep(2.2, 4.0, dtp)
+			var med_w := smoothstep(2.0, 5.8, d_eff) * smoothstep(1.4, 2.6, dtp)
+			var deep_w := smoothstep(4.6, 11.8, d_eff) * smoothstep(2.0, 3.6, dtp)
 
 			pixels[idx * 3 + 0] = int(clampf(round(med_w * 255.0), 0.0, 255.0))
 			pixels[idx * 3 + 1] = int(clampf(round(deep_w * 255.0), 0.0, 255.0))
@@ -332,17 +332,17 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 		return null
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
-	mat.set_shader_parameter("root_color", Color(0.10, 0.17, 0.06))
-	mat.set_shader_parameter("mid_color", Color(0.28, 0.42, 0.15))
-	mat.set_shader_parameter("tip_color", Color(0.44, 0.50, 0.21))
-	mat.set_shader_parameter("straw_tip_color", Color(0.58, 0.50, 0.25))
-	mat.set_shader_parameter("straw_patch_influence", 0.86)
-	mat.set_shader_parameter("dry_tip_amount", 0.58)
+	mat.set_shader_parameter("root_color", Color(0.12, 0.17, 0.06))
+	mat.set_shader_parameter("mid_color", Color(0.28, 0.36, 0.14))
+	mat.set_shader_parameter("tip_color", Color(0.46, 0.45, 0.20))
+	mat.set_shader_parameter("straw_tip_color", Color(0.62, 0.53, 0.27))
+	mat.set_shader_parameter("straw_patch_influence", 0.88)
+	mat.set_shader_parameter("dry_tip_amount", 0.62)
 	mat.set_shader_parameter("wind_strength", 0.030)
-	mat.set_shader_parameter("fade_start_distance", 65.0)
-	mat.set_shader_parameter("max_render_distance", 100.0)
-	mat.set_shader_parameter("seed_stalk_probability", 0.15)
-	mat.set_shader_parameter("wildflower_probability", 0.42)
+	mat.set_shader_parameter("fade_start_distance", 95.0)
+	mat.set_shader_parameter("max_render_distance", 145.0)
+	mat.set_shader_parameter("seed_stalk_probability", 0.28)
+	mat.set_shader_parameter("wildflower_probability", 0.05)
 	if splat_tex != null:
 		mat.set_shader_parameter("use_splat_mask", true)
 		mat.set_shader_parameter("mask_allow_fairway", false)
@@ -369,6 +369,7 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 	var sw := (simg.get_width() - 1) if simg != null else 0
 	var sh := (simg.get_height() - 1) if simg != null else 0
 
+	var path_exclusion := build_path_exclusion_index(scene_root, 0.95, 1.20)
 	var z := min_z + 8.0
 	while z < max_z - 8.0:
 		var x := min_x + 8.0
@@ -379,8 +380,8 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 			var uz := clampi(int((wz - min_z) / size_z * float(uh)), 0, uh)
 			var zc := uimg.get_pixel(ux, uz)
 			if (zc.r > 0.32 or zc.g > 0.28) and zc.b < 0.65:
-				var allow := true
-				if simg != null:
+				var allow := not is_point_on_path_or_road(wx, wz, path_exclusion)
+				if allow and simg != null:
 					var sx := clampi(int((wx - min_x) / size_x * float(sw)), 0, sw)
 					var sz := clampi(int((wz - min_z) / size_z * float(sh)), 0, sh)
 					var sc := simg.get_pixel(sx, sz)
@@ -419,8 +420,8 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 		mmi.name = "UltraCrestChunk_%d" % c_idx
 		mmi.multimesh = mm
 		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		mmi.visibility_range_end = 115.0
-		mmi.visibility_range_end_margin = 24.0
+		mmi.visibility_range_end = 155.0
+		mmi.visibility_range_end_margin = 28.0
 		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 		container.add_child(mmi)
 		if persist_for_save:
@@ -444,15 +445,20 @@ static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: b
 	var center := Vector3.ZERO
 	var base_y := 0.0
 	var inner_r := 950.0
-	if not MobilePerformance.is_driving_range_node(scene_root):
+	var c_min_x := -300.0
+	var c_max_x := 300.0
+	var c_min_z := -300.0
+	var c_max_z := 300.0
+	var is_range := MobilePerformance.is_driving_range_node(scene_root)
+	if not is_range:
 		var h_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
-		var min_x: float = h_info.get("min_x", -300.0)
-		var max_x: float = h_info.get("max_x", 300.0)
-		var min_z: float = h_info.get("min_z", -300.0)
-		var max_z: float = h_info.get("max_z", 300.0)
-		center = Vector3((min_x + max_x) * 0.5, 0.0, (min_z + max_z) * 0.5)
+		c_min_x = h_info.get("min_x", -300.0)
+		c_max_x = h_info.get("max_x", 300.0)
+		c_min_z = h_info.get("min_z", -300.0)
+		c_max_z = h_info.get("max_z", 300.0)
+		center = Vector3((c_min_x + c_max_x) * 0.5, 0.0, (c_min_z + c_max_z) * 0.5)
 		base_y = float(h_info.get("avg_edge_y", 0.0)) - 10.0
-		var half_span := maxf(max_x - min_x, max_z - min_z) * 0.5
+		var half_span := maxf(c_max_x - c_min_x, c_max_z - c_min_z) * 0.5
 		inner_r = maxf(950.0, half_span + 380.0)
 	else:
 		center = Vector3(140.0, -10.0, 0.0)
@@ -464,7 +470,7 @@ static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: b
 	container.position = Vector3(center.x, base_y, center.z)
 	container.visible = false
 
-	# 1. Sculpted Smooth-Indexed Multi-Octave Ridged FBM Canadian Rockies Ring
+	# 1. Sculpted Smooth-Indexed Multi-Octave Ridged Forested Mountain Ridge Ring
 	var mtn_mesh := _create_alpine_mountain_ring_mesh(inner_r, inner_r + 1550.0)
 	var mtn_shader := load("res://Courses/Environments/shaders/ultra_alpine_mountains.gdshader") as Shader
 	var mtn_mat := ShaderMaterial.new()
@@ -480,7 +486,7 @@ static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: b
 	if persist_for_save:
 		mtn_mi.owner = scene_root
 
-	# 2. Layered Translucent Valley & Mid-Peak Mist Rings (Silvertip 13:35 & 13:55)
+	# 2. Layered Translucent Valley & Mid-Peak Mist Rings
 	var mist_shader := load("res://Courses/Environments/shaders/ultra_valley_mist.gdshader") as Shader
 	var mist_mat := ShaderMaterial.new()
 	mist_mat.shader = mist_shader
@@ -508,10 +514,134 @@ static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: b
 	if persist_for_save:
 		upper_mist_mi.owner = scene_root
 
+	# 3. Continuous 360-degree Perimeter Forest Ring across HorizonSkirt (eliminates bare flat table gaps!)
+	if not is_range:
+		var raw_edge_y: float = base_y + 10.0
+		_add_perimeter_forest_rings(container, scene_root, c_min_x, c_max_x, c_min_z, c_max_z, center, base_y, raw_edge_y, persist_for_save)
+
 	scene_root.add_child(container)
 	if persist_for_save:
 		container.owner = scene_root
 	return container
+
+
+static func _add_perimeter_forest_rings(
+	container: Node3D,
+	scene_root: Node,
+	min_x: float,
+	max_x: float,
+	min_z: float,
+	max_z: float,
+	center: Vector3,
+	base_y: float,
+	raw_edge_y: float,
+	persist_for_save: bool
+) -> void:
+	var pine_mesh := UltraTreeMeshLibraryScript.get_ultra_tree_mesh_for_chunk("PerimeterPine", null, 0)
+	var oak_mesh := UltraTreeMeshLibraryScript.get_ultra_tree_mesh_for_chunk("PerimeterOak", null, 2)
+	if pine_mesh == null and oak_mesh == null:
+		return
+
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026360
+	var pine_xforms: Array[Transform3D] = []
+	var pine_customs: Array[Color] = []
+	var oak_xforms: Array[Transform3D] = []
+	var oak_customs: Array[Color] = []
+
+	# Walk 4 concentric 360-degree rings evenly along all 4 sides so zero horizon gaps remain
+	var ring_bands := [18.0, 55.0, 115.0, 200.0]
+	var ring_spacings := [24.0, 28.0, 34.0, 42.0]
+	for bi in range(ring_bands.size()):
+		var band_d: float = ring_bands[bi]
+		var spacing: float = ring_spacings[bi]
+		var r_min_x := min_x - band_d
+		var r_max_x := max_x + band_d
+		var r_min_z := min_z - band_d
+		var r_max_z := max_z + band_d
+		var span_x := maxf(r_max_x - r_min_x, 10.0)
+		var span_z := maxf(r_max_z - r_min_z, 10.0)
+		var perim := 2.0 * (span_x + span_z)
+		var steps := maxi(16, int(round(perim / spacing)))
+		for si in range(steps):
+			var dist_along := (float(si) / float(steps)) * perim
+			var bx := 0.0
+			var bz := 0.0
+			var out_dir := Vector2.ZERO
+			if dist_along < span_x:
+				bx = r_min_x + dist_along
+				bz = r_min_z
+				out_dir = Vector2(0.0, -1.0)
+			elif dist_along < span_x + span_z:
+				bx = r_max_x
+				bz = r_min_z + (dist_along - span_x)
+				out_dir = Vector2(1.0, 0.0)
+			elif dist_along < 2.0 * span_x + span_z:
+				bx = r_max_x - (dist_along - span_x - span_z)
+				bz = r_max_z
+				out_dir = Vector2(0.0, 1.0)
+			else:
+				bx = r_min_x
+				bz = r_max_z - (dist_along - 2.0 * span_x - span_z)
+				out_dir = Vector2(-1.0, 0.0)
+
+			var wx := bx + out_dir.x * rng.randf_range(-10.0, 18.0) + (1.0 - absf(out_dir.x)) * rng.randf_range(-spacing * 0.35, spacing * 0.35)
+			var wz := bz + out_dir.y * rng.randf_range(-10.0, 18.0) + (1.0 - absf(out_dir.y)) * rng.randf_range(-spacing * 0.35, spacing * 0.35)
+			var d_actual := maxf(maxf(min_x - wx, wx - max_x), maxf(min_z - wz, wz - max_z))
+			if d_actual < 10.0:
+				continue
+
+			# Match HorizonSkirt rolling elevation curve
+			var y_mid := raw_edge_y + sin(wx * 0.012 + wz * 0.015) * 4.5 + 1.5
+			var y_out := raw_edge_y + sin(wx * 0.008 - wz * 0.011) * 9.0 + 5.0
+			var wy: float
+			if d_actual <= 160.0:
+				wy = lerpf(raw_edge_y - 0.35, y_mid, d_actual / 160.0)
+			else:
+				wy = lerpf(y_mid, y_out, clampf((d_actual - 160.0) / 290.0, 0.0, 1.0))
+
+			var local_pos := Vector3(wx - center.x, (wy - 0.25) - base_y, wz - center.z)
+			var s := rng.randf_range(0.95, 1.58)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * rng.randf_range(0.92, 1.25), s)), local_pos)
+			var cust := Color(rng.randf_range(0.88, 1.08), rng.randf_range(0.92, 1.06), rng.randf_range(0.86, 1.04), rng.randf_range(0.05, 0.99))
+			if rng.randf() < 0.65 and pine_mesh != null:
+				if pine_xforms.size() < 1100:
+					pine_xforms.append(xf)
+					pine_customs.append(cust)
+			elif oak_mesh != null and oak_xforms.size() < 650:
+				oak_xforms.append(xf)
+				oak_customs.append(cust)
+
+	for ring_cfg in [
+		["PerimeterForestRing_0", pine_mesh, pine_xforms, pine_customs],
+		["PerimeterForestRing_1", oak_mesh, oak_xforms, oak_customs],
+	]:
+		var r_name: String = ring_cfg[0]
+		var r_mesh: ArrayMesh = ring_cfg[1]
+		var r_xforms: Array = ring_cfg[2]
+		var r_customs: Array = ring_cfg[3]
+		if r_mesh == null or r_xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = r_mesh
+		mm.instance_count = r_xforms.size()
+		for i in range(r_xforms.size()):
+			mm.set_instance_transform(i, r_xforms[i])
+			mm.set_instance_custom_data(i, r_customs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = r_name
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 1400.0
+		mmi.visibility_range_end_margin = 80.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		mmi.extra_cull_margin = 600.0
+		container.add_child(mmi)
+		if persist_for_save:
+			mmi.owner = scene_root
 
 
 static func _ridged_mtn_height(ang: float, radial_t: float, _seed_off: float) -> float:
@@ -544,8 +674,9 @@ static var _mtn_noise: FastNoiseLite = null
 
 
 static func _create_alpine_mountain_ring_mesh(r_in: float, r_out: float) -> ArrayMesh:
-	var ang_steps := 288
-	var rad_steps := 32
+	# Dense grid (~22m x ~21m cells) so ridgelines read as smooth sculpted rock, not long facets
+	var ang_steps := 432
+	var rad_steps := 72
 	var cols := ang_steps + 1
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -742,7 +873,7 @@ static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = fals
 		var mi := MeshInstance3D.new()
 		mi.name = "UltraBunker_%d" % built_idx
 		mi.mesh = b_mesh
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		mi.visibility_range_end = 440.0
 		mi.visibility_range_end_margin = 30.0
 		mi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
@@ -914,10 +1045,10 @@ static func _create_ultra_bunker_mesh(
 			p_sand = p.lerp(centroid, 0.15)
 			p_bevel = p.lerp(p_sand, 0.45)
 
-		var y_out := CourseDetailEnhancer._sample_height(p_out.x, p_out.y, height_info, 0.0) + 0.010
-		var y_crest := CourseDetailEnhancer._sample_height(p_crest.x, p_crest.y, height_info, 0.0) + 0.064
-		var y_bevel := CourseDetailEnhancer._sample_height(p_bevel.x, p_bevel.y, height_info, 0.0) + 0.032
-		var y_sand := CourseDetailEnhancer._sample_height(p_sand.x, p_sand.y, height_info, 0.0) + 0.020
+		var y_out := CourseDetailEnhancer._sample_height(p_out.x, p_out.y, height_info, 0.0) + 0.008
+		var y_crest := CourseDetailEnhancer._sample_height(p_crest.x, p_crest.y, height_info, 0.0) + 0.155
+		var y_bevel := CourseDetailEnhancer._sample_height(p_bevel.x, p_bevel.y, height_info, 0.0) + 0.052
+		var y_sand := CourseDetailEnhancer._sample_height(p_sand.x, p_sand.y, height_info, 0.0) + 0.014
 
 		r_outer[i] = Vector3(p_out.x, y_out, p_out.y)
 		r_crest[i] = Vector3(p_crest.x, y_crest, p_crest.y)
@@ -931,7 +1062,7 @@ static func _create_ultra_bunker_mesh(
 		for ts in range(tuft_steps):
 			var frac := (float(ts) + rng.randf_range(0.1, 0.9)) / float(tuft_steps)
 			var gp2 := p.lerp(poly[(i + 1) % n], frac) - idir * rng.randf_range(-0.04, 0.18)
-			var gy := CourseDetailEnhancer._sample_height(gp2.x, gp2.y, height_info, y_crest) + 0.058
+			var gy := CourseDetailEnhancer._sample_height(gp2.x, gp2.y, height_info, y_crest) + 0.142
 			# Slight inward lean over the recessed bunker lip (GSPro 10:09 overhanging turf!)
 			var lean_axis := Vector3(-idir.y, 0.0, idir.x).normalized()
 			var lean_basis := Basis(lean_axis, rng.randf_range(0.14, 0.30)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
@@ -996,3 +1127,477 @@ static func _add_bunker_quad(
 		st.set_color(ca); st.add_vertex(a)
 		st.set_color(cd); st.add_vertex(d)
 		st.set_color(cc); st.add_vertex(c)
+
+
+# ============================================================================
+# 5. ULTRA 3D ROCK OUTCROPS, HORIZON SKIRT & POND REEDS / WATER STYLING
+# ============================================================================
+
+static var _ultra_rock_meshes: Array[ArrayMesh] = []
+static var _ultra_skirt_mat: StandardMaterial3D = null
+static var _ultra_reed_mat: ShaderMaterial = null
+
+
+static func ensure_ultra_rock_outcrops(scene_root: Node, persist_for_save: bool = false) -> Node3D:
+	if scene_root == null or MobilePerformance.is_driving_range_node(scene_root):
+		return null
+	var existing := scene_root.get_node_or_null("UltraRockOutcrops") as Node3D
+	if existing != null:
+		return existing
+
+	var terrain := CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	if terrain == null or terrain.mesh == null:
+		return null
+	ensure_ultra_rough_zones_map(scene_root, terrain)
+	var uimg: Image = terrain.get_meta("ultra_rough_image") as Image if terrain.has_meta("ultra_rough_image") else null
+	if uimg == null:
+		return null
+
+	var splat_tex: Texture2D = null
+	var base_m: Material = terrain.mesh.surface_get_material(0)
+	if base_m == null:
+		base_m = terrain.material_override
+	if base_m is ShaderMaterial:
+		splat_tex = (base_m as ShaderMaterial).get_shader_parameter("splat_map") as Texture2D
+	if splat_tex == null and terrain.has_meta("orig_splat_map"):
+		splat_tex = terrain.get_meta("orig_splat_map") as Texture2D
+	var simg: Image = splat_tex.get_image() if splat_tex != null else null
+	if simg != null and simg.is_compressed():
+		simg = simg.duplicate()
+		simg.decompress()
+
+	var height_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	var min_x: float = height_info.get("min_x", -300.0)
+	var max_x: float = height_info.get("max_x", 300.0)
+	var min_z: float = height_info.get("min_z", -300.0)
+	var max_z: float = height_info.get("max_z", 300.0)
+	var size_x := maxf(max_x - min_x, 1.0)
+	var size_z := maxf(max_z - min_z, 1.0)
+
+	var cart_segs: Array = []
+	if scene_root.has_meta("cart_path_polylines"):
+		for raw_line in scene_root.get_meta("cart_path_polylines"):
+			if raw_line is PackedVector2Array and raw_line.size() >= 2:
+				for i in range(raw_line.size() - 1):
+					cart_segs.append([raw_line[i], raw_line[i + 1]])
+
+	if _ultra_rock_meshes.is_empty():
+		var rock_mat := _create_ultra_rock_material()
+		var boulder_m := _create_rock_outcrop_mesh(7701, false)
+		boulder_m.surface_set_material(0, rock_mat)
+		var slab_m := _create_rock_outcrop_mesh(7702, true)
+		slab_m.surface_set_material(0, rock_mat)
+		_ultra_rock_meshes = [boulder_m, slab_m]
+
+	var xforms_0: Array[Transform3D] = []
+	var xforms_1: Array[Transform3D] = []
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 909177
+
+	var step := maxf(7.5, sqrt((size_x * size_z) / 2800.0))
+	var uw := uimg.get_width() - 1
+	var uh := uimg.get_height() - 1
+	var sw := (simg.get_width() - 1) if simg != null else 0
+	var sh := (simg.get_height() - 1) if simg != null else 0
+
+	var z := min_z + 10.0
+	while z < max_z - 10.0 and (xforms_0.size() + xforms_1.size()) < 300:
+		var x := min_x + 10.0
+		while x < max_x - 10.0 and (xforms_0.size() + xforms_1.size()) < 300:
+			var wx := x + rng.randf_range(-step * 0.4, step * 0.4)
+			var wz := z + rng.randf_range(-step * 0.4, step * 0.4)
+			var ux := clampi(int((wx - min_x) / size_x * float(uw)), 0, uw)
+			var uz := clampi(int((wz - min_z) / size_z * float(uh)), 0, uh)
+			var zc := uimg.get_pixel(ux, uz)
+
+			# Place rock outcrops on steep rough banks or deep forest-edge rough
+			if zc.g > 0.25 or zc.b > 0.35:
+				var allow := true
+				if simg != null:
+					var sx := clampi(int((wx - min_x) / size_x * float(sw)), 0, sw)
+					var sz := clampi(int((wz - min_z) / size_z * float(sh)), 0, sh)
+					var sc := simg.get_pixel(sx, sz)
+					if sc.r > 0.15 or sc.g > 0.25 or sc.b > 0.15:
+						allow = false
+				if allow and not cart_segs.is_empty():
+					var p2 := Vector2(wx, wz)
+					for seg in cart_segs:
+						var cp := Geometry2D.get_closest_point_to_segment(p2, seg[0], seg[1])
+						if p2.distance_squared_to(cp) < 16.0: # 4.0m clearance from cart paths
+							allow = false
+							break
+
+				if allow:
+					var h_l := CourseDetailEnhancer._sample_height(wx - 2.0, wz, height_info, 0.0)
+					var h_r := CourseDetailEnhancer._sample_height(wx + 2.0, wz, height_info, 0.0)
+					var h_d := CourseDetailEnhancer._sample_height(wx, wz - 2.0, height_info, 0.0)
+					var h_u := CourseDetailEnhancer._sample_height(wx, wz + 2.0, height_info, 0.0)
+					var slope := sqrt(pow((h_r - h_l) * 0.25, 2.0) + pow((h_u - h_d) * 0.25, 2.0))
+					var cluster_hash := sin(wx * 0.19 + wz * 0.13) * cos(wx * 0.11 - wz * 0.23)
+					if slope > 0.24 or (zc.b > 0.45 and cluster_hash > 0.52):
+						var wy := CourseDetailEnhancer._sample_height(wx, wz, height_info, 0.0)
+						var cluster_n := rng.randi_range(1, 3)
+						for ci in range(cluster_n):
+							if (xforms_0.size() + xforms_1.size()) >= 300:
+								break
+							var ox := wx + rng.randf_range(-1.6, 1.6)
+							var oz := wz + rng.randf_range(-1.6, 1.6)
+							var oy := CourseDetailEnhancer._sample_height(ox, oz, height_info, wy) - 0.12
+							var sx_sc := rng.randf_range(0.65, 1.85)
+							var sy_sc := sx_sc * rng.randf_range(0.50, 0.88)
+							var sz_sc := sx_sc * rng.randf_range(0.70, 1.25)
+							var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sx_sc, sy_sc, sz_sc)), Vector3(ox, oy, oz))
+							if (ci + int(wx)) % 2 == 0:
+								xforms_0.append(xf)
+							else:
+								xforms_1.append(xf)
+			x += step
+		z += step
+
+	var container := Node3D.new()
+	container.name = "UltraRockOutcrops"
+	container.visible = false
+
+	var sets := [[_ultra_rock_meshes[0], xforms_0, "RockOutcropBoulders"], [_ultra_rock_meshes[1], xforms_1, "RockOutcropSlabs"]]
+	for s_entry in sets:
+		var r_mesh: ArrayMesh = s_entry[0]
+		var r_xforms: Array = s_entry[1]
+		var r_name: String = s_entry[2]
+		if r_xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.mesh = r_mesh
+		mm.instance_count = r_xforms.size()
+		for i in range(r_xforms.size()):
+			mm.set_instance_transform(i, r_xforms[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = r_name
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+		mmi.visibility_range_end = 360.0
+		mmi.visibility_range_end_margin = 35.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		container.add_child(mmi)
+		if persist_for_save:
+			mmi.owner = scene_root
+
+	scene_root.add_child(container)
+	if persist_for_save:
+		container.owner = scene_root
+	return container
+
+
+static func _create_ultra_rock_material() -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.diffuse_mode = BaseMaterial3D.DIFFUSE_BURLEY
+	mat.specular_mode = BaseMaterial3D.SPECULAR_SCHLICK_GGX
+	mat.albedo_color = Color(0.84, 0.81, 0.76)
+	mat.roughness = 0.92
+	mat.metallic_specular = 0.08
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3(0.42, 0.42, 0.42)
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_albedo.png"):
+		mat.albedo_texture = load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_albedo.png") as Texture2D
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png"):
+		mat.normal_enabled = true
+		mat.normal_texture = load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png") as Texture2D
+		mat.normal_scale = 1.15
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_roughness.png"):
+		mat.roughness_texture = load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_roughness.png") as Texture2D
+	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_ao.png"):
+		mat.ao_enabled = true
+		mat.ao_texture = load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_ao.png") as Texture2D
+	return mat
+
+
+static func _create_rock_outcrop_mesh(seed_val: int, is_slab: bool) -> ArrayMesh:
+	var noise := FastNoiseLite.new()
+	noise.seed = seed_val
+	noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	noise.fractal_type = FastNoiseLite.FRACTAL_RIDGED
+	noise.fractal_octaves = 3
+	noise.frequency = 1.45
+
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.85
+	sphere.height = 1.15 if is_slab else 1.40
+	sphere.radial_segments = 14
+	sphere.rings = 8
+
+	var arrays := sphere.surface_get_arrays(0)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	for i in range(verts.size()):
+		var v := verts[i]
+		var n := noise.get_noise_3d(v.x * 1.4, v.y * 1.8, v.z * 1.4)
+		var disp := 1.0 + n * 0.42
+		v *= disp
+		if is_slab:
+			v.x *= 1.35
+			v.y *= 0.68
+		# Flatten and sink base 0.35m below ground so boulders sit firmly anchored
+		if v.y < -0.20:
+			v.y = lerpf(v.y, -0.38, 0.55)
+		verts[i] = v
+	arrays[Mesh.ARRAY_VERTEX] = verts
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+	for k in range(0, indices.size() - 2, 3):
+		var a := verts[indices[k]]
+		var b := verts[indices[k + 1]]
+		var c := verts[indices[k + 2]]
+		var fn := (b - a).cross(c - a).normalized()
+		st.set_normal(fn); st.set_uv(Vector2(a.x, a.z)); st.add_vertex(a)
+		st.set_normal(fn); st.set_uv(Vector2(b.x, b.z)); st.add_vertex(b)
+		st.set_normal(fn); st.set_uv(Vector2(c.x, c.z)); st.add_vertex(c)
+	return st.commit()
+
+
+static func apply_ultra_horizon_skirt(scene_root: Node, enabled: bool) -> void:
+	if scene_root == null:
+		return
+	var skirt := scene_root.get_node_or_null("HorizonSkirt") as MeshInstance3D
+	if skirt == null:
+		return
+	if not skirt.has_meta("orig_ultra_skirt_mat_saved"):
+		skirt.set_meta("orig_ultra_skirt_mat_saved", true)
+		skirt.set_meta("orig_ultra_skirt_mat", skirt.material_override)
+	if enabled:
+		if _ultra_skirt_mat == null:
+			var sm := StandardMaterial3D.new()
+			sm.albedo_color = Color(0.29, 0.34, 0.21)
+			sm.roughness = 0.96
+			sm.metallic_specular = 0.02
+			sm.uv1_triplanar = true
+			sm.uv1_scale = Vector3(0.06, 0.06, 0.06)
+			if ResourceLoader.exists("res://Courses/Environments/high/grass_rough_albedo.png"):
+				sm.albedo_texture = load("res://Courses/Environments/high/grass_rough_albedo.png") as Texture2D
+			elif ResourceLoader.exists("res://Courses/Environments/grass-rough/albedo.png"):
+				sm.albedo_texture = load("res://Courses/Environments/grass-rough/albedo.png") as Texture2D
+			_ultra_skirt_mat = sm
+		skirt.material_override = _ultra_skirt_mat
+	else:
+		skirt.material_override = skirt.get_meta("orig_ultra_skirt_mat") as Material
+
+
+static func apply_ultra_water_and_reeds(scene_root: Node, enabled: bool) -> void:
+	if scene_root == null:
+		return
+	var reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as MultiMeshInstance3D
+	if reeds != null:
+		if not reeds.has_meta("orig_ultra_reed_mat_saved"):
+			reeds.set_meta("orig_ultra_reed_mat_saved", true)
+			reeds.set_meta("orig_ultra_reed_mat", reeds.material_override)
+		if enabled:
+			if _ultra_reed_mat == null and ResourceLoader.exists("res://Courses/Environments/shaders/grass_blades_high.gdshader"):
+				var rm := ShaderMaterial.new()
+				rm.shader = load("res://Courses/Environments/shaders/grass_blades_high.gdshader") as Shader
+				rm.set_shader_parameter("root_color", Color(0.11, 0.19, 0.08))
+				rm.set_shader_parameter("tip_color", Color(0.28, 0.36, 0.16))
+				rm.set_shader_parameter("dry_tip_color", Color(0.56, 0.46, 0.27))
+				rm.set_shader_parameter("dry_tip_ratio", 0.58)
+				rm.set_shader_parameter("head_ratio", 0.36)
+				rm.set_shader_parameter("head_color", Color(0.28, 0.16, 0.09))
+				rm.set_shader_parameter("wind_strength", 0.07)
+				rm.set_shader_parameter("max_render_distance", 650.0)
+				rm.set_shader_parameter("fade_start_distance", 500.0)
+				_ultra_reed_mat = rm
+			if _ultra_reed_mat != null:
+				reeds.material_override = _ultra_reed_mat
+		else:
+			reeds.material_override = reeds.get_meta("orig_ultra_reed_mat") as Material
+
+	for child in scene_root.get_children():
+		if child is MeshInstance3D and child.name.to_lower().begins_with("water"):
+			var mi := child as MeshInstance3D
+			if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				var mat := mi.mesh.surface_get_material(0)
+				if mat is ShaderMaterial:
+					var sm := mat as ShaderMaterial
+					if not mi.has_meta("orig_ultra_water_saved"):
+						mi.set_meta("orig_ultra_water_saved", true)
+						mi.set_meta("orig_water_shallow", sm.get_shader_parameter("shallow_color"))
+						mi.set_meta("orig_water_deep", sm.get_shader_parameter("deep_color"))
+						mi.set_meta("orig_water_rough", sm.get_shader_parameter("roughness"))
+						mi.set_meta("orig_water_height", sm.get_shader_parameter("height_scale"))
+					if enabled:
+						sm.set_shader_parameter("shallow_color", Color(0.07, 0.14, 0.10))
+						sm.set_shader_parameter("deep_color", Color(0.015, 0.045, 0.048))
+						sm.set_shader_parameter("roughness", 0.025)
+						sm.set_shader_parameter("height_scale", 0.014)
+					else:
+						if mi.get_meta("orig_water_shallow") != null:
+							sm.set_shader_parameter("shallow_color", mi.get_meta("orig_water_shallow"))
+						if mi.get_meta("orig_water_deep") != null:
+							sm.set_shader_parameter("deep_color", mi.get_meta("orig_water_deep"))
+						if mi.get_meta("orig_water_rough") != null:
+							sm.set_shader_parameter("roughness", mi.get_meta("orig_water_rough"))
+						if mi.get_meta("orig_water_height") != null:
+							sm.set_shader_parameter("height_scale", mi.get_meta("orig_water_height"))
+
+
+## Builds a fast 2D spatial hash index covering ALL cart path, cart bridge, and road
+## polylines AND actual world-space mesh triangles so no 3D grass or wildflowers can ever
+## spawn on or overhang paved/gravel paths and roadways.
+static func build_path_exclusion_index(scene_root: Node, cart_margin: float = 0.85, road_margin: float = 1.15) -> Dictionary:
+	const CELL_SIZE := 25.0
+	var inv_cell := 1.0 / CELL_SIZE
+	var segments: Array = []
+	var tris: Array = []
+	var grid: Dictionary = {}
+	if scene_root == null:
+		return { "segments": segments, "tris": tris, "grid": grid, "cell_size": CELL_SIZE }
+
+	# 1. Collect polyline metadata from scene_root and any direct/nested course child
+	var meta_hosts: Array[Node] = [scene_root]
+	for child in scene_root.get_children():
+		if child is Node3D and (child.has_meta("cart_path_polylines") or child.has_meta("road_polylines")):
+			meta_hosts.append(child)
+	for host in meta_hosts:
+		for meta_key_cfg in [["cart_path_polylines", 1.35 + cart_margin], ["road_polylines", 4.2 + road_margin]]:
+			var m_key: String = meta_key_cfg[0]
+			var m_rad: float = float(meta_key_cfg[1])
+			if not host.has_meta(m_key):
+				continue
+			var meta_lines = host.get_meta(m_key)
+			if not (meta_lines is Array):
+				continue
+			for raw_line in meta_lines:
+				if not ((raw_line is PackedVector2Array or raw_line is Array) and raw_line.size() >= 2):
+					continue
+				var pts := PackedVector2Array()
+				for p in raw_line:
+					if p is Vector2:
+						pts.append(p)
+					elif p is Vector3:
+						pts.append(Vector2(p.x, p.z))
+				for i in range(pts.size() - 1):
+					var a: Vector2 = pts[i]
+					var b: Vector2 = pts[i + 1]
+					var seg := {
+						"kind": 0,
+						"a": a,
+						"b": b,
+						"radius": m_rad,
+						"radius_sq": m_rad * m_rad,
+						"aabb": Rect2(minf(a.x, b.x) - m_rad, minf(a.y, b.y) - m_rad, absf(b.x - a.x) + m_rad * 2.0, absf(b.y - a.y) + m_rad * 2.0)
+					}
+					segments.append(seg)
+					_insert_exclusion_item(grid, seg, inv_cell)
+
+	# 2. ALWAYS scan all actual cart path, cart bridge, and road MeshInstance3D triangles in world space
+	for nd in scene_root.find_children("*", "MeshInstance3D", true, false):
+		var mi := nd as MeshInstance3D
+		if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+			continue
+		var rn := mi.name.to_lower()
+		var pn := mi.get_parent().name.to_lower() if mi.get_parent() != null else ""
+		var is_cart := rn.contains("cartpath") or rn.contains("cart_path") or rn.contains("cartbridge") or rn.contains("cart_bridge") \
+			or pn.contains("cartpath") or pn.contains("cart_path") or mi.is_in_group("cart_paths")
+		var is_road := (not is_cart) and (mi.is_in_group("roads") or rn.begins_with("road_") or rn == "roads" or pn.begins_with("road_") or pn == "roads")
+		if not is_cart and not is_road:
+			continue
+		var margin := cart_margin if is_cart else road_margin
+		var margin_sq := margin * margin
+		var xform: Transform3D = mi.global_transform if mi.is_inside_tree() else mi.transform
+		for s_idx in range(mi.mesh.get_surface_count()):
+			var arrays := mi.mesh.surface_get_arrays(s_idx)
+			if arrays.is_empty():
+				continue
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if verts.size() < 3:
+				continue
+			var indices = arrays[Mesh.ARRAY_INDEX]
+			var has_idx: bool = (indices is PackedInt32Array and (indices as PackedInt32Array).size() >= 3)
+			var tri_count: int = ((indices as PackedInt32Array).size() / 3) if has_idx else (verts.size() / 3)
+			for t in range(tri_count):
+				var i0: int = (indices as PackedInt32Array)[t * 3] if has_idx else (t * 3)
+				var i1: int = (indices as PackedInt32Array)[t * 3 + 1] if has_idx else (t * 3 + 1)
+				var i2: int = (indices as PackedInt32Array)[t * 3 + 2] if has_idx else (t * 3 + 2)
+				if i0 >= verts.size() or i1 >= verts.size() or i2 >= verts.size():
+					continue
+				var w0 := xform * verts[i0]
+				var w1 := xform * verts[i1]
+				var w2 := xform * verts[i2]
+				var a := Vector2(w0.x, w0.z)
+				var b := Vector2(w1.x, w1.z)
+				var c := Vector2(w2.x, w2.z)
+				var min_x := minf(a.x, minf(b.x, c.x)) - margin
+				var max_x := maxf(a.x, maxf(b.x, c.x)) + margin
+				var min_y := minf(a.y, minf(b.y, c.y)) - margin
+				var max_y := maxf(a.y, maxf(b.y, c.y)) + margin
+				var tri_entry := {
+					"kind": 1,
+					"a": a,
+					"b": b,
+					"c": c,
+					"margin_sq": margin_sq,
+					"aabb": Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+				}
+				tris.append(tri_entry)
+				_insert_exclusion_item(grid, tri_entry, inv_cell)
+
+	return { "segments": segments, "tris": tris, "grid": grid, "cell_size": CELL_SIZE }
+
+
+static func _insert_exclusion_item(grid: Dictionary, item: Dictionary, inv_cell: float) -> void:
+	var aabb: Rect2 = item["aabb"]
+	var min_gx := int(floor(aabb.position.x * inv_cell))
+	var max_gx := int(floor(aabb.end.x * inv_cell))
+	var min_gy := int(floor(aabb.position.y * inv_cell))
+	var max_gy := int(floor(aabb.end.y * inv_cell))
+	for gy in range(min_gy, max_gy + 1):
+		for gx in range(min_gx, max_gx + 1):
+			var key := Vector2i(gx, gy)
+			if not grid.has(key):
+				grid[key] = [item]
+			else:
+				grid[key].append(item)
+
+
+static func _point_in_triangle_2d(p: Vector2, a: Vector2, b: Vector2, c: Vector2) -> bool:
+	var d1 := (p.x - b.x) * (a.y - b.y) - (a.x - b.x) * (p.y - b.y)
+	var d2 := (p.x - c.x) * (b.y - c.y) - (b.x - c.x) * (p.y - c.y)
+	var d3 := (p.x - a.x) * (c.y - a.y) - (c.x - a.x) * (p.y - a.y)
+	var has_neg := (d1 < 0.0) or (d2 < 0.0) or (d3 < 0.0)
+	var has_pos := (d1 > 0.0) or (d2 > 0.0) or (d3 > 0.0)
+	return not (has_neg and has_pos)
+
+
+static func is_point_on_path_or_road(wx: float, wz: float, exclusion_idx: Dictionary) -> bool:
+	if exclusion_idx.is_empty():
+		return false
+	var grid: Dictionary = exclusion_idx.get("grid", {})
+	if grid.is_empty():
+		return false
+	var cell_size: float = float(exclusion_idx.get("cell_size", 25.0))
+	var key := Vector2i(int(floor(wx / cell_size)), int(floor(wz / cell_size)))
+	if not grid.has(key):
+		return false
+	var pt := Vector2(wx, wz)
+	var items: Array = grid[key]
+	for item in items:
+		var aabb: Rect2 = item["aabb"]
+		if not aabb.has_point(pt):
+			continue
+		if int(item["kind"]) == 0:
+			var closest := Geometry2D.get_closest_point_to_segment(pt, item["a"], item["b"])
+			if pt.distance_squared_to(closest) <= float(item["radius_sq"]):
+				return true
+		else:
+			var a: Vector2 = item["a"]
+			var b: Vector2 = item["b"]
+			var c: Vector2 = item["c"]
+			if _point_in_triangle_2d(pt, a, b, c):
+				return true
+			var m_sq: float = float(item["margin_sq"])
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, a, b)) <= m_sq:
+				return true
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, b, c)) <= m_sq:
+				return true
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, c, a)) <= m_sq:
+				return true
+	return false

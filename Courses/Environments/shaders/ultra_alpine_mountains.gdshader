@@ -1,13 +1,13 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, fog_disabled;
 
-uniform vec3 forest_col_a : source_color = vec3(0.08, 0.15, 0.10);
-uniform vec3 forest_col_b : source_color = vec3(0.12, 0.20, 0.14);
-uniform vec3 rock_dark_col : source_color = vec3(0.14, 0.18, 0.25);
-uniform vec3 rock_mid_col : source_color = vec3(0.24, 0.29, 0.37);
-uniform vec3 rock_light_col : source_color = vec3(0.36, 0.41, 0.49);
-uniform vec3 snow_col : source_color = vec3(0.90, 0.94, 0.98);
-uniform vec3 sky_haze_col : source_color = vec3(0.48, 0.63, 0.82);
+uniform vec3 forest_col_a : source_color = vec3(0.10, 0.17, 0.09);
+uniform vec3 forest_col_b : source_color = vec3(0.17, 0.25, 0.12);
+uniform vec3 rock_dark_col : source_color = vec3(0.18, 0.20, 0.23);
+uniform vec3 rock_mid_col : source_color = vec3(0.29, 0.31, 0.34);
+uniform vec3 rock_light_col : source_color = vec3(0.42, 0.42, 0.43);
+uniform vec3 snow_col : source_color = vec3(0.74, 0.78, 0.84);
+uniform vec3 sky_haze_col : source_color = vec3(0.28, 0.37, 0.50);
 
 varying vec3 v_local_pos;
 varying vec3 v_local_norm;
@@ -64,29 +64,29 @@ void fragment() {
 	float strata = gnoise(vec2(v_local_pos.x * 0.0032 + v_local_pos.z * 0.0032, v_local_pos.y * 0.042)) * 0.5 + 0.5;
 	float crag = h0;
 
-	// Subalpine spruce foothills -> dark stratified Rocky Mountain limestone/slate cliffs
-	vec3 forest_base = mix(forest_col_a, forest_col_b, crag);
+	// Dense forested mountain slopes rising up to 68% elevation -> weathered slate-granite cliff outcrops
+	vec3 forest_base = mix(forest_col_a, forest_col_b, clamp(crag * 0.85 + gnoise(v_local_pos.xz * 0.015) * 0.25, 0.0, 1.0));
 	vec3 rock_col = mix(rock_dark_col, rock_mid_col, clamp(strata * 0.72 + crag * 0.34, 0.0, 1.0));
 	rock_col = mix(rock_col, rock_light_col, smoothstep(0.62, 0.92, crag * 0.65 + strata * 0.35));
 
-	float timberline = smoothstep(0.14, 0.34, v_elev_norm + (crag - 0.5) * 0.14 - flatness * 0.08);
+	float timberline = smoothstep(0.50, 0.76, v_elev_norm + (crag - 0.5) * 0.18 + (1.0 - flatness) * 0.42);
 	vec3 col = mix(forest_base, rock_col, timberline);
 
-	// Crisp alpine snow streaks ONLY in narrow couloir gullies & near-horizontal high benches (cos(angle) > 0.87)
-	// Steep 32-55 deg cliff faces remain dramatic dark slate-blue rock against the sky (Silvertip 13:35 & 13:55)
-	float chute_noise = gnoise(v_local_pos.xz * 0.024 + vec2(0.0, v_local_pos.y * 0.012)) * 0.5 + 0.5;
-	float couloir = smoothstep(0.76, 0.91, 1.0 - crag) * smoothstep(0.36, 0.68, v_elev_norm);
-	float strata_shelf = smoothstep(0.70, 0.90, strata) * smoothstep(0.84, 0.94, flatness) * smoothstep(0.38, 0.68, v_elev_norm);
-	float ledge_snow = smoothstep(0.87, 0.96, flatness + (chute_noise - 0.5) * 0.08) * smoothstep(0.42, 0.72, v_elev_norm);
-	float snow_mask = clamp(max(max(ledge_snow * 0.78, couloir * 0.75), strata_shelf * 0.72), 0.0, 0.84);
-	col = mix(col, snow_col, snow_mask);
+	// Minimal pale granite/lichen dust only on extreme upper crags (no glaring snowy peaks on temperate courses)
+	float summit_dust = smoothstep(0.84, 0.96, v_elev_norm) * smoothstep(0.78, 0.94, flatness) * 0.30;
+	col = mix(col, snow_col, summit_dust);
 
-	// Subtle cool alpine blue atmospheric perspective so dark slate crags stand out boldly against white clouds
+	// Natural Rayleigh blue atmospheric aerial perspective blending mountains softly into horizon
+	// Physically-motivated aerial perspective on a LIT PBR mesh:
+	// keep sky_haze_col & haze moderate so direct sunlight doesn't bleach the range to solid white!
 	float r_dist = length(v_local_pos.xz);
-	float haze = clamp(smoothstep(1050.0, 2750.0, r_dist) * (0.30 - v_elev_norm * 0.12), 0.0, 0.26);
+	float dist_t = smoothstep(850.0, 2600.0, r_dist);
+	float haze = clamp(0.14 + dist_t * 0.34 - v_elev_norm * 0.08, 0.0, 0.48);
+	float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+	col = mix(col, vec3(luma), 0.18 + dist_t * 0.20);
 	col = mix(col, sky_haze_col, haze);
 
 	ALBEDO = clamp(col, 0.0, 1.0);
-	ROUGHNESS = mix(0.94, 0.76, snow_mask);
-	SPECULAR = mix(0.03, 0.10, snow_mask);
+	ROUGHNESS = mix(0.95, 0.84, timberline);
+	SPECULAR = 0.04;
 }

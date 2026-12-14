@@ -20,11 +20,11 @@ uniform sampler2D normal_sand : hint_normal, filter_linear_mipmap_anisotropic, r
 uniform sampler2D tex_rough : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 sand_cream_col : source_color = vec3(0.85, 0.79, 0.71);
-uniform vec3 sand_warm_col  : source_color = vec3(0.76, 0.69, 0.60);
-uniform vec3 soil_bevel_col : source_color = vec3(0.38, 0.30, 0.20);
-uniform vec3 soil_dark_col  : source_color = vec3(0.22, 0.16, 0.10);
-uniform vec3 turf_collar_col : source_color = vec3(0.28, 0.33, 0.14);
+uniform vec3 sand_cream_col : source_color = vec3(0.88, 0.83, 0.75);
+uniform vec3 sand_warm_col  : source_color = vec3(0.77, 0.71, 0.62);
+uniform vec3 soil_bevel_col : source_color = vec3(0.32, 0.25, 0.17);
+uniform vec3 soil_dark_col  : source_color = vec3(0.16, 0.12, 0.08);
+uniform vec3 turf_collar_col : source_color = vec3(0.21, 0.30, 0.13);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -117,9 +117,9 @@ void fragment() {
 	vec3 final_col = mix(col_sand, col_lip, lip_m * 0.78);
 	final_col = mix(final_col, col_turf, turf_m);
 
-	// Soft undercut root shadow directly under the overhanging grass lip (GSPro 10:09)
-	float undercut_ao = clamp(w_lip * (0.65 + w_sand * 1.4), 0.0, 1.0) * (1.0 - turf_m * 0.85);
-	final_col *= mix(1.0, 0.72, undercut_ao * 0.70);
+	// Soft undercut root shadow directly under the overhanging grass lip
+	float undercut_ao = clamp(w_lip * (0.75 + w_sand * 1.5), 0.0, 1.0) * (1.0 - turf_m * 0.85);
+	final_col *= mix(1.0, 0.62, undercut_ao * 0.78);
 
 	// Synchronized drifting cloud shadow
 	vec2 cloud_uv = v_world_pos.xz * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
