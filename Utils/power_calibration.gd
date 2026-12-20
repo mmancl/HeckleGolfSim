@@ -68,18 +68,19 @@ static func apply_calibration(data: Dictionary) -> void:
 	if data.has("BallSpeed"):
 		data["BallSpeed"] = calibrated_speed
 
-	# Keep SmashFactor consistent with the calibrated ball speed
-	var raw_club_speed: float = float(data.get("ClubSpeed", 0.0))
-	if raw_club_speed > 0.1 and not is_nan(raw_club_speed) and not is_inf(raw_club_speed):
-		var smash: float = calibrated_speed / raw_club_speed
-		if not is_nan(smash) and not is_inf(smash):
-			data["SmashFactor"] = smash
-	elif data.has("SmashFactor"):
-		var raw_smash: float = float(data["SmashFactor"])
-		if raw_smash > 0.0 and not is_nan(raw_smash) and not is_inf(raw_smash):
-			var smash: float = raw_smash * multiplier
+	# Keep SmashFactor consistent with the calibrated ball speed only when SmashFactor was directly provided
+	if data.has("SmashFactor"):
+		var raw_club_speed: float = float(data.get("ClubSpeed", 0.0))
+		if raw_club_speed > 0.1 and not is_nan(raw_club_speed) and not is_inf(raw_club_speed):
+			var smash: float = calibrated_speed / raw_club_speed
 			if not is_nan(smash) and not is_inf(smash):
 				data["SmashFactor"] = smash
+		else:
+			var raw_smash: float = float(data["SmashFactor"])
+			if raw_smash > 0.0 and not is_nan(raw_smash) and not is_inf(raw_smash):
+				var smash: float = raw_smash * multiplier
+				if not is_nan(smash) and not is_inf(smash):
+					data["SmashFactor"] = smash
 
 	print("[PowerCalibration] Applied %+.1f%% power calibration. Speed: %.1f -> %.1f mph" % [
 		percent, raw_speed, calibrated_speed

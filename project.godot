@@ -15,7 +15,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="Heckle Golf Simulator"
-config/version="0.200.5"
+config/version="0.208.0"
 run/main_scene="uid://dgyd437dgyv0y"
 config/features=PackedStringArray("4.7", "C#", "Mobile")
 boot_splash/image="res://assets/images/heckle_splash.png"
@@ -51,6 +51,7 @@ TournamentService="*res://Utils/Cloud/tournament_service.gd"
 CareerManager="*res://Utils/Career/career_manager.gd"
 HudLayoutManager="*res://Utils/hud_layout_manager.gd"
 VisualCaptureHelper="*res://Utils/visual_capture_helper.gd"
+CameraFeedManager="*res://scripts/cameras/camera_feed_manager.gd"
 
 [debug]
 
@@ -61,6 +62,7 @@ file_logging/enable_file_logging=true
 window/size/viewport_width=1728
 window/size/viewport_height=972
 window/size/mode="fullscreen"
+window/subwindows/embed_subwindows=false
 window/stretch/mode="canvas_items"
 
 [dotnet]
@@ -99,6 +101,8 @@ emulate_mouse_from_touch=true
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size.mobile=1024
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+anti_aliasing/quality/msaa_2d=2
 lights_and_shadows/positional_shadow/atlas_size.mobile=1024
+anti_aliasing/quality/msaa_2d.mobile=1
 renderer/rendering_method.macos="mobile"
 scaling_3d/scale.mobile=0.8

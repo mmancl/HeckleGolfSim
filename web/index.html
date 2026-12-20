@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Heckle Golf Simulator | Free Golf Simulator</title>
-  <meta name="description" content="Heckle Golf Simulator – a free, cross-platform golf simulator with real-world OpenStreetMap courses, AI heckling commentary, launch monitor support, and online stat tracking.">
+  <meta name="description" content="Heckle Golf Simulator – a free, cross-platform golf simulator with real-world OpenStreetMap courses, 3-tier Career Mode, cross-platform online multiplayer &amp; tournaments, AI heckling commentary, launch monitor support, and web stat tracking.">
   <meta property="og:title" content="Heckle Golf Simulator | Free Golf Simulator">
   <meta property="og:description" content="Real-world courses. Live heckling. Free to play.">
   <meta property="og:image" content="images/heckle_splash_feature.png">
@@ -160,94 +160,6 @@
       box-shadow: 0 20px 60px rgba(0,0,0,0.5);
     }
     .video-wrapper iframe { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: none; }
-
-    /* ─── CAREER MODE ───────────────────────────────────────────── */
-    #career {
-      background: radial-gradient(ellipse 80% 55% at 50% 0%, rgba(34,197,94,0.10), transparent 70%),
-                  radial-gradient(ellipse 60% 45% at 85% 100%, rgba(245,158,11,0.08), transparent 70%),
-                  var(--bg);
-      border-top: 1px solid var(--card-border);
-      border-bottom: 1px solid var(--card-border);
-    }
-    .career-badge {
-      display: inline-flex; align-items: center; gap: 0.45rem;
-      padding: 0.35rem 0.9rem; border-radius: 999px;
-      border: 1px solid rgba(245,158,11,0.4);
-      background: rgba(245,158,11,0.1);
-      color: #fbbf24; font-size: 0.78rem; font-weight: 700;
-      letter-spacing: 0.06em; text-transform: uppercase;
-      margin-bottom: 1rem;
-    }
-    .career-gallery {
-      display: grid;
-      grid-template-columns: repeat(2, 1fr);
-      gap: 1.5rem;
-      margin-bottom: 2.5rem;
-    }
-    .career-shot-card {
-      background: var(--card);
-      border: 1px solid var(--card-border);
-      border-radius: var(--radius);
-      overflow: hidden;
-      cursor: pointer;
-      transition: transform 0.22s, border-color 0.22s, box-shadow 0.22s;
-      display: flex;
-      flex-direction: column;
-    }
-    .career-shot-card:hover {
-      transform: translateY(-4px);
-      border-color: rgba(34,197,94,0.45);
-      box-shadow: 0 18px 48px rgba(0,0,0,0.45);
-    }
-    .career-shot-card img {
-      width: 100%;
-      aspect-ratio: 16/9;
-      object-fit: cover;
-      display: block;
-    }
-    .career-shot-body {
-      padding: 1.15rem 1.3rem 1.3rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.35rem;
-    }
-    .career-shot-body h3 {
-      font-size: 1.05rem;
-      font-weight: 700;
-      color: var(--text);
-    }
-    .career-shot-body p {
-      font-size: 0.88rem;
-      color: var(--muted);
-      line-height: 1.55;
-    }
-    .career-pillars {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-      gap: 1.1rem;
-    }
-    .career-pillar {
-      background: rgba(17,24,39,0.75);
-      border: 1px solid var(--card-border);
-      border-radius: 12px;
-      padding: 1.25rem 1.3rem;
-      display: flex;
-      flex-direction: column;
-      gap: 0.4rem;
-    }
-    .career-pillar-title {
-      font-size: 0.95rem;
-      font-weight: 700;
-      color: var(--text);
-      display: flex;
-      align-items: center;
-      gap: 0.45rem;
-    }
-    .career-pillar p {
-      font-size: 0.85rem;
-      color: var(--muted);
-      line-height: 1.5;
-    }
 
     /* ─── FEATURES ──────────────────────────────────────────────── */
     .features-grid {
@@ -426,7 +338,6 @@
 
     /* ─── RESPONSIVE ────────────────────────────────────────────── */
     @media (max-width: 768px) {
-      .career-gallery { grid-template-columns: 1fr; }
       .nav-links { display: none; }
       .hamburger { display: block; }
       .nav-links.mobile-open {
@@ -459,7 +370,6 @@
 
     <ul class="nav-links" id="nav-links">
       <li><a href="#video">Video</a></li>
-      <li><a href="#career">Career Mode</a></li>
       <li><a href="#features">Features</a></li>
       <li><a href="#screenshots">Screenshots</a></li>
       <li><a href="#download">Download</a></li>
@@ -496,7 +406,7 @@
   <section class="hero">
     <span class="hero-badge">🏌️ Free to Play · No Subscriptions</span>
     <h1>Golf Simulator with<br><span>Live Heckling Commentary</span></h1>
-    <p>Real-world courses from OpenStreetMap, a full 3-tier Career Mode, AI-powered heckling after every shot, swing analysis, and practice minigames — completely free.</p>
+    <p>Real-world courses from OpenStreetMap, cross-platform online multiplayer &amp; tournaments, a full 3-tier Career Mode, AI-powered heckling after every shot, swing analysis, and practice minigames — completely free.</p>
     <div class="hero-actions">
       <a href="https://play.google.com/store/apps/details?id=com.hecklegolf.simulator&hl=en_US"
          class="btn-primary" target="_blank" rel="noopener">
@@ -524,68 +434,6 @@
           title="Heckle Golf Simulator App Overview"
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowfullscreen loading="lazy"></iframe>
-      </div>
-    </div>
-  </section>
-
-  <!-- ══ CAREER MODE ═══════════════════════════════════════════ -->
-  <section id="career">
-    <div class="section-inner">
-      <span class="career-badge">🏆 Major Feature · Virtual Career Mode</span>
-      <h2 class="section-title">Climb from Amateur to Tour Legend</h2>
-      <p class="section-desc">Tee off on real-world courses across a 3-tier career pyramid — from the Amateur Circuit and Semi-Pro League to the Pro Tour, Majors, and Playoffs — powered by 100% pure simulator physics.</p>
-
-      <div class="career-gallery">
-        <div class="career-shot-card" onclick="openLightbox('images/career_tour_central.png')">
-          <img src="images/career_tour_central.png" alt="Career Mode Tour Central Hub showing upcoming tournament, World Ranking, and Season Pulse" loading="lazy">
-          <div class="career-shot-body">
-            <h3>Tour Central Command Hub</h3>
-            <p>Track your World Ranking (OWGR), season points cutoff, Caddie Diagnostic Pulse, and upcoming real-world venue — then jump straight to the first tee.</p>
-          </div>
-        </div>
-
-        <div class="career-shot-card" onclick="openLightbox('images/career_broadcast.png')">
-          <img src="images/career_broadcast.png" alt="Career Mode live TV broadcast HUD with tournament leaderboard and rival pairing" loading="lazy">
-          <div class="career-shot-body">
-            <h3>Live TV Golf Broadcast</h3>
-            <p>Play paired head-to-head with an AI contender or rival, complete with a live tournament leaderboard, midway cut updates, and sudden-death playoffs.</p>
-          </div>
-        </div>
-
-        <div class="career-shot-card" onclick="openLightbox('images/career_rivals.png')">
-          <img src="images/career_rivals.png" alt="Career Mode Rivals & Showdowns screen comparing stats head-to-head" loading="lazy">
-          <div class="career-shot-body">
-            <h3>24 Named Rivals &amp; Showdowns</h3>
-            <p>Battle 180 unique AI golfers and 24 named rivals across three tiers with head-to-head stat matchups, dynamic emergent rivalries, and legacy trophies.</p>
-          </div>
-        </div>
-
-        <div class="career-shot-card" onclick="openLightbox('images/career_standings.png')">
-          <img src="images/career_standings.png" alt="Career Mode real-world season schedule and standings timeline" loading="lazy">
-          <div class="career-shot-body">
-            <h3>Real-World Schedules &amp; Standings</h3>
-            <p>Compete across real courses downloaded from OpenStreetMap with Tour Points, OWGR rankings, Q-School promotion stakes, and shared friend standings.</p>
-          </div>
-        </div>
-      </div>
-
-      <div class="career-pillars">
-        <div class="career-pillar">
-          <div class="career-pillar-title">🏌️ 100% Pure Sim Physics</div>
-          <p>Zero artificial RPG buffs or pay-to-win gear. Your real launch monitor swings drive every shot, cut, and trophy.</p>
-        </div>
-        <div class="career-pillar">
-          <div class="career-pillar-title">⚖️ Calibrated to Your Game</div>
-          <p>Match AI scoring and cut lines to High Handicap, Mid Handicap, Scratch, or Tour Pro — or auto-calibrate from your stats.</p>
-        </div>
-        <div class="career-pillar">
-          <div class="career-pillar-title">🤝 Async Shared Careers</div>
-          <p>Play with local profiles or invite remote friends via a 6-character Join Code in the exact same 180-golfer universe — no waiting on anyone.</p>
-        </div>
-        <div class="career-pillar">
-          <div class="career-pillar-title">⏸️ Stop &amp; Resume Anywhere</div>
-          <p>Every shot checkpoints automatically so you can pause mid-hole or mid-tournament and pick right back up whenever you're ready.</p>
-        </div>
       </div>
     </div>
   </section>
@@ -745,7 +593,6 @@
         Heckle <span style="color:var(--green);">Golf Simulator</span>
       </div>
       <div class="footer-links">
-        <a href="#career">Career Mode</a>
         <a href="#features">Features</a>
         <a href="#screenshots">Screenshots</a>
         <a href="#download">Download</a>
@@ -755,8 +602,10 @@
         <a href="https://discord.gg/brHATRsFKB" target="_blank" rel="noopener">Discord</a>
         <a href="https://github.com/mmancl/HeckleGolfSim" target="_blank" rel="noopener">GitHub</a>
         <a href="https://ko-fi.com/hecklegolf" target="_blank" rel="noopener">Support (Ko-fi)</a>
+        <a href="privacy.html">Privacy &amp; Legal</a>
+        <a href="https://github.com/mmancl/HeckleGolfSim/blob/main/docs/DISCLAIMER.md" target="_blank" rel="noopener">Disclaimers</a>
       </div>
-      <p>© 2025 Heckle Golf Simulator. All rights reserved. Built with ❤️ using <a href="https://godotengine.org" target="_blank" rel="noopener">Godot Engine</a>.</p>
+      <p>© 2026 Heckle Golf Simulator · Open-source under GNU GPL v2 · Course data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> · Built with <a href="https://godotengine.org" target="_blank" rel="noopener">Godot Engine</a>.</p>
     </div>
   </footer>
 
@@ -786,6 +635,19 @@
   <!-- ══ FEATURE DATA + CARD RENDERER ══════════════════════════ -->
   <script>
     const FEATURES = [
+      {
+        icon: '🏆',
+        title: 'Virtual Career Mode',
+        summary: 'Climb a 3-tier career pyramid from Amateur to Tour Legend across real-world courses with 24 named rivals.',
+        desc: 'Tee off on real-world courses across a 3-tier career pyramid — from the Amateur Circuit and Semi-Pro League to the Pro Tour, Majors, and Playoffs — powered by 100% pure simulator physics with zero artificial RPG buffs or pay-to-win gear.',
+        bullets: [
+          'Tour Central hub tracking World Ranking (OWGR), Tour Points, Caddie Pulse, and real-world OpenStreetMap schedules',
+          'Live TV broadcast HUD with head-to-head AI pairings, midway cuts, and sudden-death playoffs',
+          'Battle 180 unique AI golfers and 24 named rivals with head-to-head stat showdowns and legacy trophies',
+          'Calibrated AI difficulty (High Handicap to Tour Pro), auto-checkpointing, and async shared careers via a 6-character Join Code',
+        ],
+        media: { type: 'image', src: 'images/career_tour_central.png', alt: 'Career Mode Tour Central Hub showing upcoming tournament, World Ranking, and Season Pulse' },
+      },
       {
         icon: '🎙️',
         title: 'Live Heckling Commentary',
@@ -846,7 +708,7 @@
         bullets: [
           'Compatible with popular consumer launch monitors',
           'Real ball speed, launch angle, and spin data',
-          'Seamless connection via Bluetooth or network',
+          'Direct Bluetooth (Square, Garmin R10) and GSPro Open Connect v1 network support',
           'Play full rounds or practice sessions with real data',
         ],
         media: { type: 'image', src: 'images/feature_launch_monitor.png', alt: 'Connect Launch Monitor dialog showing Bluetooth and GSPro network options' },
@@ -879,27 +741,27 @@
       },
       {
         icon: '👥',
-        title: 'Multiplayer & Cross-Platform (Coming Soon)',
-        summary: 'Play against friends across Android, iOS, Windows, and macOS in the same lobby — coming soon.',
-        desc: 'Cross-platform multiplayer is currently under active development. Once launched, Heckle Golf\'s lobbies will let anyone join the same round regardless of device — Android vs iOS vs desktop. You\'ll be able to challenge friends to a round, host closest-to-pin contests, or jump into a scramble format.',
+        title: 'Cross-Platform Multiplayer & Tournaments',
+        summary: 'Play live rounds and online tournaments with friends across Android, iOS, Windows, and macOS.',
+        desc: 'Tee off together from any device. Host or join real-time cross-platform lobbies across Android, iOS, Windows, and macOS using a 6-character room code or the public match browser — missing courses download automatically. Compete in live matches, enter Online Tournaments with live standings, or play local pass-and-play rounds with friends and AI opponents.',
         bullets: [
-          'Under active development — coming in a future update',
-          'Cross-platform lobbies planned for Android, iOS, Windows, and macOS',
-          'Real-time multiplayer rounds with friends',
-          'Competitive formats including stroke play, scrambles, and closest-to-pin',
+          'Cross-platform online lobbies across Android, iOS, Windows, and macOS',
+          'Host private rooms with a 6-character Join Code or browse Public Matches',
+          'Online Tournaments with custom wind, green speed, gimme rules, and live standings',
+          'Stroke Play, Skins, and Closest-to-Pin online — plus local Scramble and AI opponents',
         ],
-        media: { type: 'placeholder', icon: '👥', label: 'Multiplayer features are coming soon — currently under development!' },
+        media: { type: 'image', src: 'images/feature_multiplayer.png', alt: 'Online Multiplayer lobby setup showing Live Matches, Tournaments, Host Match, Join by Code, and Public Matches' },
       },
       {
         icon: '📊',
-        title: 'Stat Tracking & Round History',
-        summary: 'Track your scores, trends, and best rounds — synced across all your devices.',
-        desc: 'Every round you play is saved to your Heckle Golf account. View your scoring trends, club delivery averages, carry distances, swing recommendations, and minigame records. Sign in on the web to access your full history anywhere.',
+        title: 'Stat Tracking & Player Portal',
+        summary: 'Track your scores, swing analytics, and best rounds — synced across all your devices and the web.',
+        desc: 'Every round you play is saved to your Heckle Golf account. View your scoring trends, club delivery averages, carry distances, swing recommendations, and minigame records. Sign in to the Player Portal right here on the web to dive into improvement analytics, targeted drills, and Global Leaderboards from anywhere.',
         bullets: [
           'Full scorecard history for every round played',
           'Club delivery averages, strike tendencies, and carry distances',
-          'Per-course personal bests and scoring averages',
-          'Web dashboard access (coming soon)',
+          'Per-course personal bests and Global Leaderboards',
+          'Live web Player Portal with improvement analytics and targeted swing drills',
         ],
         media: { type: 'image', src: 'images/feature_stats.png', alt: 'Club distances, strike tendencies, and swing recommendations stats dashboard' },
       },

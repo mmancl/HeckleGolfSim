@@ -1,0 +1,157 @@
+{
+  "voice": "en-US-AndrewMultilingualNeural",
+  "promo_total": 30.0,
+  "promo_master": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo_v2_master.wav",
+  "promo_segments": [
+    {
+      "id": "p01_tee_shot",
+      "text": "Step up to the first tee at Winneconne \u2014 rip it down the fairway with real-time launch monitor tracers and brutal heckling!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo\\p01_tee_shot.wav",
+      "duration": 6.79,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 0.35
+    },
+    {
+      "id": "p02_courses",
+      "text": "Play over six thousand eight hundred real-world courses \u2014 cached offline or downloaded live!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo\\p02_courses.wav",
+      "duration": 5.57,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 7.6
+    },
+    {
+      "id": "p03_analysis",
+      "text": "Dial in every club with full shot analysis and your bag yardage ladder.",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo\\p03_analysis.wav",
+      "duration": 3.96,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 13.5
+    },
+    {
+      "id": "p04_modes",
+      "text": "Chase the championship in Career Mode, challenge friends online, and shatter targets in five wild mini-games!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo\\p04_modes.wav",
+      "duration": 6.89,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 17.8
+    },
+    {
+      "id": "p05_outro",
+      "text": "Heckle Golf Simulator. Completely free to play. Tee it up today!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\promo\\p05_outro.wav",
+      "duration": 4.15,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 25.1
+    }
+  ],
+  "walk_total": 154.76,
+  "walk_clip_dur": 150.17,
+  "walk_master": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walk_v2_master.wav",
+  "walk_segments": [
+    {
+      "id": "w01_intro",
+      "text": "Welcome to Heckle Golf Simulator! Let's take a live, uncut tour through the real app \u2014 starting right here on the Clubhouse Main Menu.",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w01_intro.wav",
+      "duration": 8.71,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 0.3
+    },
+    {
+      "id": "w02_career",
+      "text": "First up: Career Mode! Start in Tour Central to track your world ranking, points, and earnings across the Amateur, Development, and Pro Tours. Click through Standings, head-to-head Tour Rivals, Caddie Lab, and your personal Trophy Vault!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w02_career.wav",
+      "duration": 15.31,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 9.36
+    },
+    {
+      "id": "w03_courses",
+      "text": "Next, let's head into Courses! Browse your ready-to-play real and custom courses \u2014 then tap Download Real-World Course to open the OSM World Course Downloader.",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w03_courses.wav",
+      "duration": 10.2,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 30.77
+    },
+    {
+      "id": "w04_osm",
+      "text": "Over six thousand eight hundred PGA Tour, Major, and local courses like Lake Breeze in Winneconne are cached offline for instant play with zero internet \u2014 or type any course name to search and download live straight from OpenStreetMap!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w04_osm.wav",
+      "duration": 14.11,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 41.32
+    },
+    {
+      "id": "w05_multi",
+      "text": "Ready to play with friends? Click Online Multiplayer to host a live match on any course, customize wind and green speeds, share a six-character join code, browse public matches, or enter tournaments!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w05_multi.wav",
+      "duration": 12.24,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 57.0
+    },
+    {
+      "id": "w06_profile",
+      "text": "Now let's open the Player Locker Room! Check your cloud-synced records, then click Club Distances to see your complete Bag Yardage Ladder \u2014 expand any club to inspect your full shot history, swing recommendations, and improvement trends.",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w06_profile.wav",
+      "duration": 13.54,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 76.7
+    },
+    {
+      "id": "w07_achievements",
+      "text": "Right inside your profile, track thirty-two unlockable Achievements \u2014 from your first par and birdie all the way to Ace Master and Scratch Golfer!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w07_achievements.wav",
+      "duration": 9.36,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 101.14
+    },
+    {
+      "id": "w08_history_web",
+      "text": "In the Session Archive, inspect full scorecards and resume any round. Even better, your stats sync directly to the Heckle Golf website \u2014 sign in to the Player Portal from any phone or browser to view your shot history and club averages anytime!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w08_history_web.wav",
+      "duration": 15.84,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 111.3
+    },
+    {
+      "id": "w09_leaderboards",
+      "text": "Click Global Leaderboards to see how you rank across longest drive, longest putt, lowest scores, and most achievements \u2014 both right here in-app and live on the website!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w09_leaderboards.wav",
+      "duration": 10.75,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 127.49
+    },
+    {
+      "id": "w10_minigames",
+      "text": "Finally, jump into five Arcade Mini-Games for up to eight players \u2014 Putting, Chipping, Loft Control, Shape Practice, and Closest to Pin! Let's launch Loft Control live and fire a shot right at the three-by-three glass wall!",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio_v2\\walkthrough\\w10_minigames.wav",
+      "duration": 14.26,
+      "voice": "en-US-AndrewMultilingualNeural",
+      "start": 139.0
+    }
+  ],
+  "tour_timestamps": {
+    "tour_start": 1.43,
+    "career_start": 7.8,
+    "career_standings": 12.43,
+    "career_rivals": 16.67,
+    "career_caddie": 20.9,
+    "career_legacy": 24.83,
+    "courses_start": 32.5,
+    "osm_cached": 39.3,
+    "osm_search_cached": 43.93,
+    "osm_search_online": 48.9,
+    "multiplayer_start": 58.63,
+    "multiplayer_join": 63.67,
+    "profile_start": 78.33,
+    "profile_clubs": 83.57,
+    "profile_clubs_expand": 89.1,
+    "profile_trends": 94.5,
+    "achievements_start": 102.77,
+    "history_start": 112.93,
+    "leaderboards_start": 123.57,
+    "minigames_start": 140.63,
+    "minigames_live": 148.07,
+    "minigames_shot": 149.1,
+    "tour_end": 151.6
+  }
+}

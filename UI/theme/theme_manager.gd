@@ -64,8 +64,8 @@ const COLOR_INPUT_BG = Color(0.04, 0.063, 0.098, 0.95)
 const COLOR_INPUT_BORDER = Color(0.58, 0.64, 0.72, 0.28)
 
 const COLOR_TEXT_WHITE = COLOR_TEXT_PRIMARY
-const COLOR_TEXT_MUTED = Color(0.70, 0.76, 0.84)
-const COLOR_TEXT_DIM = Color(0.42, 0.49, 0.58)
+const COLOR_TEXT_MUTED = Color(0.76, 0.82, 0.89)
+const COLOR_TEXT_DIM = Color(0.57, 0.65, 0.74)
 
 # High-contrast, mobile-readable semantic text tokens
 const COLOR_TEXT_GOLD = Color("#FBBF24")
@@ -80,33 +80,49 @@ static var _font_cache: Dictionary = {}
 static var _scrim_cache: Dictionary = {}
 
 
+static func _get_wght_axis_tag() -> int:
+	var ts := TextServerManager.get_primary_interface()
+	if ts != null:
+		return ts.name_to_tag("wght")
+	return 2003265652 # OpenType 'wght' FourCC tag (0x77676874)
+
+
+static func _configure_font_file_crispness(ff: FontFile) -> void:
+	if ff == null:
+		return
+	ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
+	ff.hinting = TextServer.HINTING_NORMAL
+	ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_AUTO
+	ff.generate_mipmaps = false
+	ff.oversampling = 0.0
+
+
 static func _load_font_file(path: String, variation_weight: int = 0) -> Font:
 	var cache_key := "%s:%d" % [path, variation_weight]
 	if _font_cache.has(cache_key):
 		return _font_cache[cache_key]
 
 	var base_font: Font = null
-	if FileAccess.file_exists(path):
+	if ResourceLoader.exists(path):
+		var loaded = ResourceLoader.load(path)
+		if loaded is Font:
+			if loaded is FontFile:
+				_configure_font_file_crispness(loaded as FontFile)
+			base_font = loaded
+	if base_font == null and FileAccess.file_exists(path):
 		var bytes := FileAccess.get_file_as_bytes(path)
 		if not bytes.is_empty():
 			var ff := FontFile.new()
 			ff.data = bytes
-			ff.antialiasing = TextServer.FONT_ANTIALIASING_GRAY
-			ff.hinting = TextServer.HINTING_LIGHT
-			ff.subpixel_positioning = TextServer.SUBPIXEL_POSITIONING_DISABLED
-			ff.generate_mipmaps = false
+			_configure_font_file_crispness(ff)
 			base_font = ff
-	if base_font == null and ResourceLoader.exists(path):
-		var loaded = ResourceLoader.load(path)
-		if loaded is Font:
-			base_font = loaded
 	if base_font == null:
 		base_font = ThemeDB.fallback_font
 
 	if variation_weight > 0 and base_font != null and base_font != ThemeDB.fallback_font:
 		var fv := FontVariation.new()
 		fv.base_font = base_font
-		fv.variation_opentype = { "wght": variation_weight }
+		fv.variation_opentype = { _get_wght_axis_tag(): variation_weight }
 		_font_cache[cache_key] = fv
 		return fv
 
@@ -133,13 +149,13 @@ static func get_ui_font(weight: String = "regular") -> Font:
 		"bold":
 			return _load_font_file("res://assets/fonts/PlusJakartaSans-Bold.ttf", 750)
 		_:
-			return _load_font_file("res://assets/fonts/PlusJakartaSans-Regular.ttf", 500)
+			return _load_font_file("res://assets/fonts/PlusJakartaSans-Regular.ttf", 450)
 
 
 static func get_mono_font(weight: String = "bold") -> Font:
 	match weight:
 		"medium":
-			return _load_font_file("res://assets/fonts/JetBrainsMono-Medium.ttf", 500)
+			return _load_font_file("res://assets/fonts/JetBrainsMono-Medium.ttf", 550)
 		_:
 			return _load_font_file("res://assets/fonts/JetBrainsMono-Bold.ttf", 700)
 
@@ -171,15 +187,46 @@ static func get_global_ui_theme() -> Theme:
 	if _global_ui_theme != null:
 		return _global_ui_theme
 	var th := Theme.new()
-	th.default_font = get_ui_font("medium")
+	var ui_reg := get_ui_font("regular")
+	var ui_med := get_ui_font("medium")
+	var ui_semi := get_ui_font("semibold")
+	var ui_bold := get_ui_font("bold")
+	var mono_med := get_mono_font("medium")
+	var disp_bold := get_display_font("bold")
+
+	th.default_font = ui_med
 	th.default_font_size = FONT_SIZE_BODY
-	th.set_font("font", "Label", get_ui_font("medium"))
-	th.set_font("font", "Button", get_ui_font("semibold"))
-	th.set_font("font", "CheckButton", get_ui_font("medium"))
-	th.set_font("font", "CheckBox", get_ui_font("medium"))
-	th.set_font("font", "OptionButton", get_ui_font("semibold"))
-	th.set_font("font", "LineEdit", get_ui_font("medium"))
-	th.set_font("font", "RichTextLabel", get_ui_font("medium"))
+	th.set_font("font", "Label", ui_med)
+	th.set_color("font_color", "Label", COLOR_TEXT_PRIMARY)
+	th.set_font("font", "Button", ui_semi)
+	th.set_font("font", "CheckButton", ui_med)
+	th.set_font("font", "CheckBox", ui_med)
+	th.set_font("font", "OptionButton", ui_semi)
+	th.set_font("font", "PopupMenu", ui_med)
+	th.set_font("font", "LineEdit", ui_med)
+	th.set_font("font", "TextEdit", ui_med)
+	th.set_font("font", "ItemList", ui_med)
+	th.set_font("font", "TabBar", ui_semi)
+	th.set_font("font", "TabContainer", ui_semi)
+	th.set_font("font", "Tree", ui_med)
+	th.set_font("title_button_font", "Tree", ui_semi)
+	th.set_font("normal_font", "RichTextLabel", ui_reg)
+	th.set_font("bold_font", "RichTextLabel", ui_bold)
+	th.set_font("italics_font", "RichTextLabel", ui_reg)
+	th.set_font("bold_italics_font", "RichTextLabel", ui_bold)
+	th.set_font("mono_font", "RichTextLabel", mono_med)
+	th.set_font("font", "TooltipLabel", ui_med)
+	th.set_font_size("font_size", "TooltipLabel", 13)
+	th.set_color("font_color", "TooltipLabel", COLOR_TEXT_PRIMARY)
+	th.set_font("title_font", "Window", disp_bold)
+	th.set_font("title_font", "AcceptDialog", disp_bold)
+	th.set_font("title_font", "ConfirmationDialog", disp_bold)
+
+	var tooltip_panel := _create_stylebox(Color(0.04, 0.07, 0.11, 0.96), COLOR_BORDER_STRONG, 8, 1, 10, 6, 10, 6)
+	tooltip_panel.shadow_color = Color(0, 0, 0, 0.45)
+	tooltip_panel.shadow_size = 8
+	th.set_stylebox("panel", "TooltipPanel", tooltip_panel)
+
 	_global_ui_theme = th
 	return th
 
@@ -198,12 +245,20 @@ static func _apply_font_tree_recursive(node: Node) -> void:
 			var le := (node as SpinBox).get_line_edit()
 			if le != null and not le.has_theme_font_override("font"):
 				le.add_theme_font_override("font", get_mono_font("bold"))
+		elif node is RichTextLabel:
+			var rtl := node as RichTextLabel
+			if not rtl.has_theme_font_override("normal_font"):
+				rtl.add_theme_font_override("normal_font", get_ui_font("regular"))
+			if not rtl.has_theme_font_override("bold_font"):
+				rtl.add_theme_font_override("bold_font", get_ui_font("bold"))
+			if not rtl.has_theme_font_override("mono_font"):
+				rtl.add_theme_font_override("mono_font", get_mono_font("medium"))
 		elif not ctrl.has_theme_font_override("font"):
 			if node is Label or node is CheckButton or node is CheckBox:
 				ctrl.add_theme_font_override("font", get_ui_font("medium"))
 			elif node is OptionButton or node is Button:
 				ctrl.add_theme_font_override("font", get_ui_font("semibold"))
-			elif node is LineEdit:
+			elif node is LineEdit or node is TextEdit:
 				ctrl.add_theme_font_override("font", get_ui_font("medium"))
 	for child in node.get_children():
 		_apply_font_tree_recursive(child)
@@ -275,16 +330,16 @@ static func apply_pill_tab_style(btn: Button, is_active: bool, active_accent: Co
 	if is_active:
 		var use_dark_text := active_accent.get_luminance() > 0.45
 		var txt_col := Color("#070C12") if use_dark_text else COLOR_TEXT_WHITE
-		var n := _create_stylebox(active_accent, active_accent.lightened(0.25), 999, 1, 18, 8, 18, 8)
-		var h := _create_stylebox(active_accent.lightened(0.1), Color(1, 1, 1, 0.45), 999, 1, 18, 8, 18, 8)
-		var p := _create_stylebox(active_accent.darkened(0.1), active_accent, 999, 1, 18, 8, 18, 8)
+		var n := _create_stylebox(active_accent, active_accent.lightened(0.25), 999, 1, 13, 8, 13, 8)
+		var h := _create_stylebox(active_accent.lightened(0.1), Color(1, 1, 1, 0.45), 999, 1, 13, 8, 13, 8)
+		var p := _create_stylebox(active_accent.darkened(0.1), active_accent, 999, 1, 13, 8, 13, 8)
 		_apply_button_styles(btn, n, h, p, txt_col)
 		btn.add_theme_color_override("font_hover_color", txt_col)
 		btn.add_theme_color_override("font_focus_color", txt_col)
 	else:
-		var n := _create_stylebox(Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.0), 999, 0, 18, 8, 18, 8)
-		var h := _create_stylebox(Color(0.12, 0.18, 0.27, 0.70), COLOR_BORDER_SUBTLE, 999, 1, 18, 8, 18, 8)
-		var p := _create_stylebox(Color(0.08, 0.12, 0.18, 0.85), COLOR_BORDER_SUBTLE, 999, 1, 18, 8, 18, 8)
+		var n := _create_stylebox(Color(0, 0, 0, 0.0), Color(0, 0, 0, 0.0), 999, 0, 13, 8, 13, 8)
+		var h := _create_stylebox(Color(0.12, 0.18, 0.27, 0.70), COLOR_BORDER_SUBTLE, 999, 1, 13, 8, 13, 8)
+		var p := _create_stylebox(Color(0.08, 0.12, 0.18, 0.85), COLOR_BORDER_SUBTLE, 999, 1, 13, 8, 13, 8)
 		_apply_button_styles(btn, n, h, p, COLOR_TEXT_MUTED)
 		btn.add_theme_color_override("font_hover_color", COLOR_TEXT_WHITE)
 		btn.add_theme_color_override("font_focus_color", COLOR_TEXT_WHITE)
@@ -583,6 +638,9 @@ static func _create_stylebox(bg: Color, border: Color, corner_radius: int, borde
 	style.corner_radius_top_right = corner_radius
 	style.corner_radius_bottom_right = corner_radius
 	style.corner_radius_bottom_left = corner_radius
+	style.corner_detail = 8
+	style.anti_aliasing = true
+	style.anti_aliasing_size = 0.65
 	style.content_margin_left = m_left
 	style.content_margin_top = m_top
 	style.content_margin_right = m_right
@@ -612,46 +670,32 @@ static func get_slider_grabber_icon(state: String = "normal", is_mob: bool = fal
 		if state == "normal" and _slider_grabber_normal != null:
 			return _slider_grabber_normal
 
-	var size = 36 if is_mob else 28
-	var img = Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var center = Vector2((size - 1) * 0.5, (size - 1) * 0.5)
-	var radius = (size - 4) * 0.5
-	var border_w = 2.5 if is_mob else 2.0
-	var dot_r = 3.5 if is_mob else 2.5
-
-	var fill_col = Color(0.94, 0.97, 1.0, 1.0)
-	var border_col = Color(0.35, 0.82, 1.0, 1.0)
-	var dot_col = Color(0.18, 0.38, 0.60, 1.0)
-	var shadow_col = Color(0.0, 0.0, 0.0, 0.4)
-
+	var size: int = 36 if is_mob else 28
+	var fill_hex := "#f0f7ff"
+	var border_hex := "#59d1ff"
+	var dot_hex := "#2e6199"
 	if state == "hover":
-		fill_col = Color(1.0, 1.0, 1.0, 1.0)
-		border_col = Color(0.55, 0.92, 1.0, 1.0)
-		dot_col = Color(0.24, 0.55, 0.85, 1.0)
+		fill_hex = "#ffffff"
+		border_hex = "#8cebff"
+		dot_hex = "#3d8cd9"
 	elif state == "pressed":
-		fill_col = Color(0.85, 1.0, 0.92, 1.0)
-		border_col = Color(0.35, 0.95, 0.55, 1.0)
-		dot_col = Color(0.12, 0.50, 0.25, 1.0)
+		fill_hex = "#d9ffeb"
+		border_hex = "#59f28c"
+		dot_hex = "#1f8040"
 
-	for y in range(size):
-		for x in range(size):
-			var d = center.distance_to(Vector2(x, y))
-			if d <= dot_r:
-				img.set_pixel(x, y, dot_col)
-			elif d <= radius - border_w:
-				img.set_pixel(x, y, fill_col)
-			elif d <= radius:
-				img.set_pixel(x, y, border_col)
-			elif d <= radius + 1.2:
-				var alpha = 1.0 - (d - radius) / 1.2
-				img.set_pixel(x, y, Color(border_col.r, border_col.g, border_col.b, border_col.a * alpha))
-			elif d <= radius + 2.0:
-				var s_alpha = (1.0 - (d - (radius + 1.0))) * shadow_col.a
-				img.set_pixel(x, y, Color(0, 0, 0, s_alpha))
-			else:
-				img.set_pixel(x, y, Color(0, 0, 0, 0))
-
-	var tex = ImageTexture.create_from_image(img)
+	var half: float = float(size) * 0.5
+	var r: float = half - 2.5
+	var bw: float = 2.4 if is_mob else 2.0
+	var dot_r: float = 3.6 if is_mob else 2.8
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">' % [size, size, size, size] \
+		+ '<circle cx="%.1f" cy="%.1f" r="%.2f" fill="#000000" fill-opacity="0.32"/>' % [half, half + 0.8, r + 1.0] \
+		+ '<circle cx="%.1f" cy="%.1f" r="%.2f" fill="%s" stroke="%s" stroke-width="%.2f"/>' % [half, half, r, fill_hex, border_hex, bw] \
+		+ '<circle cx="%.1f" cy="%.1f" r="%.2f" fill="%s"/>' % [half, half, dot_r, dot_hex] \
+		+ '</svg>'
+	var tex: Texture2D = _svg_to_texture(svg)
+	if tex == null:
+		var img := Image.create(size, size, false, Image.FORMAT_RGBA8)
+		tex = ImageTexture.create_from_image(img)
 	if is_mob:
 		if state == "hover":
 			_slider_grabber_hover_mob = tex
@@ -737,38 +781,16 @@ static func get_dialog_close_icon(pressed: bool = false) -> Texture2D:
 	if not pressed and _dialog_close_icon_normal != null:
 		return _dialog_close_icon_normal
 
-	var size = 32
-	var img = Image.create(size, size, false, Image.FORMAT_RGBA8)
-	var bg_color = Color(0.65, 0.20, 0.20, 0.95) if pressed else Color(0.16, 0.24, 0.34, 0.85)
-	var border_color = Color(0.9, 0.4, 0.4, 0.9) if pressed else Color(0.35, 0.55, 0.75, 0.7)
-	var x_color = Color(1.0, 1.0, 1.0, 1.0)
-	
-	# Draw rounded circular badge background
-	var center = Vector2(size * 0.5, size * 0.5)
-	var radius = size * 0.46
-	var radius_sq = radius * radius
-	var inner_radius_sq = (radius - 1.5) * (radius - 1.5)
-	for y in range(size):
-		for x in range(size):
-			var dist_sq = (Vector2(x, y) - center).length_squared()
-			if dist_sq <= inner_radius_sq:
-				img.set_pixel(x, y, bg_color)
-			elif dist_sq <= radius_sq:
-				img.set_pixel(x, y, border_color)
-
-	# Draw crisp thick 'X'
-	for i in range(10, 22):
-		for t in range(-1, 2):
-			var px1 = i
-			var py1 = i + t
-			var px2 = size - 1 - i
-			var py2 = i + t
-			if px1 >= 0 and px1 < size and py1 >= 0 and py1 < size:
-				img.set_pixel(px1, py1, x_color)
-			if px2 >= 0 and px2 < size and py2 >= 0 and py2 < size:
-				img.set_pixel(px2, py2, x_color)
-
-	var tex = ImageTexture.create_from_image(img)
+	var bg_hex := "#a63333" if pressed else "#293d57"
+	var stroke_hex := "#e66666" if pressed else "#598cbf"
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' \
+		+ '<circle cx="16" cy="16" r="14" fill="%s" fill-opacity="0.92" stroke="%s" stroke-width="1.8"/>' % [bg_hex, stroke_hex] \
+		+ '<path d="M11 11 L21 21 M21 11 L11 21" stroke="#ffffff" stroke-width="2.4" stroke-linecap="round"/>' \
+		+ '</svg>'
+	var tex := _svg_to_texture(svg)
+	if tex == null:
+		var img := Image.create(32, 32, false, Image.FORMAT_RGBA8)
+		tex = ImageTexture.create_from_image(img)
 	if pressed:
 		_dialog_close_icon_pressed = tex
 	else:
@@ -778,16 +800,17 @@ static func get_dialog_close_icon(pressed: bool = false) -> Texture2D:
 static func apply_option_button_style(opt: OptionButton, font_size: int = 20, min_size: Vector2 = Vector2(180, 52)) -> void:
 	if opt == null:
 		return
+	var eff_font_size := maxi(font_size, 14)
 	opt.custom_minimum_size = min_size
-	opt.add_theme_font_override("font", get_ui_font("semibold"))
-	opt.add_theme_font_size_override("font_size", font_size)
 	opt.expand_icon = true
-	opt.add_theme_constant_override("icon_max_width", 28)
+	opt.add_theme_constant_override("icon_max_width", 24)
 	apply_secondary_button_style(opt, 8)
+	opt.add_theme_font_override("font", get_ui_font("semibold"))
+	opt.add_theme_font_size_override("font_size", eff_font_size)
 
 	var popup = opt.get_popup()
 	if popup != null:
-		style_popup_menu(popup, font_size)
+		style_popup_menu(popup, eff_font_size)
 
 static func style_popup_menu(popup: PopupMenu, font_size: int = 20) -> void:
 	if popup == null:

@@ -230,6 +230,29 @@ func _run_tests() -> void:
 	await process_frame
 	print("  [PASS] Origin tee box flyover start verified.")
 
+	# Verify crisp flyover anti-blur behavior (disables TAA & DOF during fast aerial motion, restores on teardown)
+	if "use_taa" in root and "msaa_3d" in root:
+		root.use_taa = true
+		root.msaa_3d = Viewport.MSAA_2X
+		var aa_cam := HoleFlyoverCameraScript.new()
+		root.add_child(aa_cam)
+		await process_frame
+		assert(aa_cam.physics_interpolation_mode == Node.PHYSICS_INTERPOLATION_MODE_OFF,
+			"Flyover camera must disable physics interpolation to avoid stale motion vectors")
+		var aa_started := aa_cam.start_flyover(Vector3(0, 0, 0), Vector3(0, 0, -200), {}, null, null)
+		assert(aa_started, "Flyover must start cleanly for AA test")
+		assert(root.use_taa == false, "Flyover must temporarily disable TAA to prevent aerial motion blur")
+		assert(root.msaa_3d == Viewport.MSAA_4X, "Flyover must switch to crisp 4x MSAA while TAA is suppressed")
+		var attrs := aa_cam.attributes as CameraAttributesPractical
+		assert(attrs != null and attrs.dof_blur_far_enabled == false and attrs.dof_blur_near_enabled == false,
+			"Flyover camera must keep DOF disabled for crisp infinite focus")
+		aa_cam.cancel(false)
+		assert(root.use_taa == true, "Flyover teardown must restore prior viewport use_taa=true")
+		assert(root.msaa_3d == Viewport.MSAA_2X, "Flyover teardown must restore prior viewport msaa_3d=MSAA_2X")
+		aa_cam.queue_free()
+		await process_frame
+		print("  [PASS] Flyover anti-blur (TAA suppression, 4x MSAA, no DOF, restore) verified.")
+
 	print("\n=======================================================")
 	print("  ALL HOLE FLYOVER TESTS PASSED!")
 	print("=======================================================")

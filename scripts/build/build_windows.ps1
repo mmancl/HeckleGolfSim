@@ -327,6 +327,27 @@ if (Test-Path $serverSrc) {
     Get-ChildItem -Path $serverSrc -Exclude "node_modules", ".git*", "__pycache__" | Copy-Item -Destination $serverDst -Recurse -Force
 }
 
+# Stage square_camera_feed bridge binary for Ball Impact Camera (Windows: Square Omni + Home Edition)
+$sqDst = Join-Path $StagingRoot "addons\square_camera_feed\bin\windows"
+$sqSrc = Join-Path $RepoRoot "addons\square_camera_feed\bin\windows\square_camera_feed.exe"
+$sqBuilder = Join-Path $RepoRoot "addons\square_camera_feed\build_square_camera_feed.py"
+if (-not (Test-Path $sqSrc) -and (Test-Path $sqBuilder)) {
+    Write-Host "Building bundled square_camera_feed.exe (Omni + Home Edition) from source..." -ForegroundColor Gray
+    try {
+        & python $sqBuilder --install-deps
+        if ($LASTEXITCODE -ne 0) { throw "build_square_camera_feed.py exited with $LASTEXITCODE" }
+    } catch {
+        Write-Host "[WARNING] Could not build square_camera_feed.exe from source: $_" -ForegroundColor Yellow
+    }
+}
+if (Test-Path $sqSrc) {
+    Write-Host "Staging local square_camera_feed.exe (Omni + Home Edition)..." -ForegroundColor Gray
+    New-Item -ItemType Directory -Path $sqDst -Force | Out-Null
+    Get-ChildItem -Path (Split-Path $sqSrc -Parent) -Exclude "shots" | Copy-Item -Destination $sqDst -Recurse -Force
+} else {
+    Write-Host "[WARNING] square_camera_feed.exe not found at $sqSrc; skipping Ball Impact bridge bundling." -ForegroundColor Yellow
+}
+
 # Clean any leftover temporary export files
 Get-ChildItem -Path $StagingRoot -Filter "*.tmp" -ErrorAction SilentlyContinue | Remove-Item -Force
 

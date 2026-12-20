@@ -6,10 +6,10 @@ render_mode unshaded, blend_mix, depth_draw_never, cull_disabled, fog_disabled, 
 // saturation and contrast and blend toward the sky horizon color, like real atmosphere.
 
 uniform sampler2D backdrop_tex : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec3 haze_color : source_color = vec3(0.48, 0.60, 0.76);
+uniform vec3 haze_color : source_color = vec3(0.56, 0.70, 0.88);
 uniform vec3 base_tint : source_color = vec3(1.0);
-uniform float haze_amount : hint_range(0.0, 1.0) = 0.22;
-uniform float desaturation : hint_range(0.0, 1.0) = 0.28;
+uniform float haze_amount : hint_range(0.0, 1.0) = 0.38;
+uniform float desaturation : hint_range(0.0, 1.0) = 0.36;
 uniform float day_factor : hint_range(0.0, 1.0) = 1.0;
 uniform float alpha_cutoff : hint_range(0.0, 1.0) = 0.5;
 
@@ -24,7 +24,7 @@ void fragment() {
 	// Subtle valley-to-ridge atmospheric gradient: keeps forested foothills rich dark blue-green
 	// while softening harsh black shadows and pushing the distant range behind the tree line.
 	float valley = mix(0.75, 1.15, smoothstep(0.20, 0.95, UV.y));
-	float h = clamp(haze_amount * valley, 0.0, 0.45);
+	float h = clamp(haze_amount * valley, 0.0, 0.58);
 	// Mix in perceptual (gamma) space so bright sky haze doesn't bleach dark forested slopes
 	vec3 desat_srgb = pow(max(desat, vec3(0.0)), vec3(1.0 / 2.2));
 	vec3 haze_srgb = pow(max(haze_color * base_tint, vec3(0.0)), vec3(1.0 / 2.2));

@@ -2697,7 +2697,9 @@ func hit() -> void:
 				"TotalSpin": 50.0,
 				"SpinAxis": 0.0,
 				"Club": "Pt",
-				"ShotType": "putt"
+				"ShotType": "putt",
+				"is_test_shot": true,
+				"src": "test"
 			}
 		else:
 			data = {
@@ -2706,7 +2708,9 @@ func hit() -> void:
 				"HLA": 0.0,
 				"TotalSpin": 6000.0,
 				"SpinAxis": 0.0,
-				"Club": club
+				"Club": club,
+				"is_test_shot": true,
+				"src": "test"
 			}
 
 	if player_node != null and "shot_data" in player_node:

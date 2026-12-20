@@ -124,13 +124,13 @@ func _draw() -> void:
 	var ah: float = 6.0
 	var aw: float = 5.0
 	# Left chevron ◀
-	draw_line(left_hc + Vector2(aw, -ah), left_hc - Vector2(aw, 0), handle_color, 2.0)
-	draw_line(left_hc - Vector2(aw, 0), left_hc + Vector2(aw, ah), handle_color, 2.0)
+	draw_line(left_hc + Vector2(aw, -ah), left_hc - Vector2(aw, 0), handle_color, 2.0, true)
+	draw_line(left_hc - Vector2(aw, 0), left_hc + Vector2(aw, ah), handle_color, 2.0, true)
 	# Right chevron ▶
-	draw_line(right_hc - Vector2(aw, -ah), right_hc + Vector2(aw, 0), handle_color, 2.0)
-	draw_line(right_hc + Vector2(aw, 0), right_hc - Vector2(aw, -ah), handle_color, 2.0)
+	draw_line(right_hc - Vector2(aw, -ah), right_hc + Vector2(aw, 0), handle_color, 2.0, true)
+	draw_line(right_hc + Vector2(aw, 0), right_hc - Vector2(aw, -ah), handle_color, 2.0, true)
 
-	var font = ThemeDB.fallback_font
+	var font = ThemeManager.get_ui_font("semibold")
 	var font_size: int = 15
 
 	# 2c. Hover or Drag tooltip badge

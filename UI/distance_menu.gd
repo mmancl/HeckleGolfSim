@@ -287,9 +287,12 @@ static func build_shot_payload(distance_yards: float, selected_club: String = "D
 		# Special handling for putter: no vertical loft, immediate ground rollout.
 		# Compute exact launch speed using OpenFairway's putting rolling friction,
 		# green speed, rain, progressive high-speed resistance, and elevation grade.
-		var horiz_yards := float(extra_metrics.get("HorizontalDistanceYards", distance_yards))
-		var elev_diff_m := float(extra_metrics.get("ElevationDiffM", 0.0))
-		var putt_speed := PuttAutoAimSolver.compute_putt_speed_for_distance_mph(horiz_yards, elev_diff_m)
+		var solved_speed_mph := float(extra_metrics.get("SolvedPuttSpeedMph", -1.0))
+		var putt_speed := solved_speed_mph
+		if putt_speed <= 0.0:
+			var horiz_yards := float(extra_metrics.get("HorizontalDistanceYards", distance_yards))
+			var elev_diff_m := float(extra_metrics.get("ElevationDiffM", 0.0))
+			putt_speed = PuttAutoAimSolver.compute_putt_speed_for_distance_mph(horiz_yards, elev_diff_m)
 		data = {
 			"Speed": clampf(putt_speed, PuttAutoAimSolver.MIN_PUTT_SPEED_MPH, PuttAutoAimSolver.MAX_PUTT_SPEED_MPH),
 			"VLA": 0.0,
@@ -314,6 +317,8 @@ static func build_shot_payload(distance_yards: float, selected_club: String = "D
 	data["ClubPath"] = extra_metrics.get("ClubPath", 0.0)
 	data["HorizontalFaceImpact"] = extra_metrics.get("HorizontalFaceImpact", 0.0)
 	data["VerticalFaceImpact"] = extra_metrics.get("VerticalFaceImpact", 0.0)
+	data["is_test_shot"] = true
+	data["src"] = "test"
 	return data
 
 func _on_hit_aim_distance() -> void:
@@ -339,10 +344,23 @@ func _on_hit_aim_distance() -> void:
 	var horiz_yards = maxf(0.15, p1_flat.distance_to(p2_flat) * 1.09361)
 	var elev_diff_m = target_pos.y - ball_pos.y
 	var distance_yards = calculate_aim_distance_yards(ball_pos, target_pos)
-	_inject_shot_for_distance(distance_yards, {
+	var shot_overrides := {
 		"HorizontalDistanceYards": horiz_yards,
 		"ElevationDiffM": elev_diff_m,
-	})
+	}
+	# When Auto Aim Putt is active and the aim target matches the solved target,
+	# use the exact 2D-simulated launch speed instead of the 1D uniform-grade approximation
+	# (which otherwise over-speeds breaking putts because the aim point sits uphill of the cup).
+	if course_node != null and is_instance_valid(course_node):
+		var is_auto_putt: bool = course_node.has_method("is_auto_aim_putt_enabled") and bool(course_node.call("is_auto_aim_putt_enabled"))
+		if is_auto_putt and "_last_putt_solve_result" in course_node:
+			var solve_res: Variant = course_node.get("_last_putt_solve_result")
+			if solve_res is Dictionary and bool(solve_res.get("valid", false)):
+				var solved_aim: Vector3 = solve_res.get("aim_target_pos", Vector3.INF)
+				var solved_spd_mph: float = float(solve_res.get("launch_speed_mph", -1.0))
+				if solved_spd_mph > 0.0 and solved_aim.is_finite() and Vector2(target_pos.x - solved_aim.x, target_pos.z - solved_aim.z).length() <= 0.15:
+					shot_overrides["SolvedPuttSpeedMph"] = solved_spd_mph
+	_inject_shot_for_distance(distance_yards, shot_overrides)
 
 func _inject_shot_for_distance(distance_yards: float, shot_overrides: Dictionary = {}) -> void:
 	var selected_club = _get_selected_club()
@@ -385,7 +403,9 @@ func _on_hit_100y_fade() -> void:
 		"FaceAngle": rand_face,
 		"ClubPath": rand_path,
 		"HorizontalFaceImpact": rand_h,
-		"VerticalFaceImpact": rand_v
+		"VerticalFaceImpact": rand_v,
+		"is_test_shot": true,
+		"src": "test"
 	}
 	emit_signal("inject_shot", data)
 	close()
@@ -417,7 +437,9 @@ func _on_hit_100y_slice() -> void:
 		"FaceAngle": rand_face,
 		"ClubPath": rand_path,
 		"HorizontalFaceImpact": rand_h,
-		"VerticalFaceImpact": rand_v
+		"VerticalFaceImpact": rand_v,
+		"is_test_shot": true,
+		"src": "test"
 	}
 	emit_signal("inject_shot", data)
 	close()
@@ -455,7 +477,9 @@ func _on_hit_100y_backspin() -> void:
 		"ClubPath": rand_path,
 		"HorizontalFaceImpact": rand_h,
 		"VerticalFaceImpact": rand_v,
-		"Club": "Sw"
+		"Club": "Sw",
+		"is_test_shot": true,
+		"src": "test"
 	}
 	emit_signal("inject_shot", data)
 	close()

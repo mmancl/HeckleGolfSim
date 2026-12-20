@@ -36,10 +36,6 @@ public static class RainmakerGodotMapper
         {
             var clubSpeedMph = metrics.ClubSpeedMps * MetersPerSecondToMph;
             data["ClubSpeed"] = Variant.From(clubSpeedMph);
-            if (clubSpeedMph > 0 && speedMph > 0)
-            {
-                data["SmashFactor"] = Variant.From(speedMph / clubSpeedMph);
-            }
         }
 
         if (MathF.Abs(metrics.ClubPathDeg) > 0.001f)
@@ -48,8 +44,6 @@ public static class RainmakerGodotMapper
             data["FaceAngle"] = Variant.From(metrics.FaceAngleDeg);
         if (MathF.Abs(metrics.AttackAngleDeg) > 0.001f)
             data["AttackAngle"] = Variant.From(metrics.AttackAngleDeg);
-        if (data.ContainsKey("FaceAngle") && data.ContainsKey("ClubPath"))
-            data["FaceToPath"] = Variant.From(metrics.FaceAngleDeg - metrics.ClubPathDeg);
 
         return data;
     }

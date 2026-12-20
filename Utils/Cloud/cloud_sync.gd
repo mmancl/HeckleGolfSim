@@ -250,16 +250,23 @@ func queue_completed_match(match_json: Dictionary) -> void:
 
 		var longest_dr := 0.0
 		var longest_pt := 0.0
+		var test_shots_used: int = int(p.get("test_shots_used", 0))
+		var counted_test_shots: int = 0
 		var p_shot_stats = p.get("shot_stats", {})
 		if p_shot_stats is Dictionary:
 			for hid in p_shot_stats:
 				if p_shot_stats[hid] is Array:
 					for s in p_shot_stats[hid]:
 						if s is Dictionary:
+							var is_ts: bool = bool(s.get("is_test_shot", false)) or bool(s.get("is_hit_distance_shot", false)) or bool(s.get("is_simulated", false)) or (str(s.get("src", "")).strip_edges().to_lower() in ["test", "hit_distance", "sim", "simulated"])
+							if is_ts:
+								counted_test_shots += 1
+								continue
 							var clb = str(s.get("club", "")).to_lower()
 							var tot_y = float(s.get("total_yds", 0.0))
 							if (clb in ["dr", "driver", "1w"] or clb.begins_with("dr")) and tot_y > longest_dr:
 								longest_dr = tot_y
+		test_shots_used = maxi(test_shots_used, counted_test_shots)
 
 		var m_id = str(match_json.get("match_id", ""))
 		if m_id.is_empty():
@@ -306,6 +313,7 @@ func queue_completed_match(match_json: Dictionary) -> void:
 			"is_single_player": is_single_player,
 			"match_type": "single_player" if is_single_player else "multiplayer",
 			"mulligans_used": int(p.get("mulligans_used", 0)),
+			"test_shots_used": test_shots_used,
 			"game_mode": game_mode,
 			"longest_drive_yds": longest_dr,
 			"longest_putt_ft": longest_pt,
@@ -378,16 +386,23 @@ func enqueue_historical_local_matches_for_profile(player_name: String, cloud_uid
 									var is_loss: bool = (not is_winner and not is_single_player and winners.size() > 0)
 									var is_tie: bool = (is_winner and winners.size() > 1)
 									var longest_dr := 0.0
+									var test_shots_used: int = int(p.get("test_shots_used", 0))
+									var counted_test_shots: int = 0
 									var p_shot_stats = p.get("shot_stats", {})
 									if p_shot_stats is Dictionary:
 										for hid in p_shot_stats:
 											if p_shot_stats[hid] is Array:
 												for s in p_shot_stats[hid]:
 													if s is Dictionary:
+														var is_ts: bool = bool(s.get("is_test_shot", false)) or bool(s.get("is_hit_distance_shot", false)) or bool(s.get("is_simulated", false)) or (str(s.get("src", "")).strip_edges().to_lower() in ["test", "hit_distance", "sim", "simulated"])
+														if is_ts:
+															counted_test_shots += 1
+															continue
 														var clb := str(s.get("club", "")).to_lower()
 														var tot_y := float(s.get("total_yds", 0.0))
 														if (clb in ["dr", "driver", "1w"] or clb.begins_with("dr")) and tot_y > longest_dr:
 															longest_dr = tot_y
+									test_shots_used = maxi(test_shots_used, counted_test_shots)
 									var m_id := str(parsed.get("match_id", fname.get_basename()))
 									var played_time := int(parsed.get("unix_time", parsed.get("timestamp", Time.get_unix_time_from_system())))
 									var hist_holes: Array = []
@@ -426,6 +441,7 @@ func enqueue_historical_local_matches_for_profile(player_name: String, cloud_uid
 										"is_single_player": is_single_player,
 										"match_type": "single_player" if is_single_player else "multiplayer",
 										"mulligans_used": int(p.get("mulligans_used", 0)),
+										"test_shots_used": test_shots_used,
 										"game_mode": str(parsed.get("game_mode", "Standard")),
 										"longest_drive_yds": longest_dr,
 										"longest_putt_ft": 0.0,
@@ -1233,19 +1249,20 @@ func _upload_pending_matches_for_uid(client: FirestoreClient, cloud_uid: String)
 		}
 
 		var is_finished_match: bool = bool(M.get("is_finished", true))
+		var used_test_shots: bool = int(M.get("test_shots_used", 0)) > 0
 		var holes_played_in_match: int = int(M.get("holes_count", 0))
 		var m_holes = M.get("holes", [])
 		if m_holes is Array and not m_holes.is_empty():
 			holes_played_in_match = m_holes.size()
 
-		var field_transforms: Array = [
-			{"fieldPath": "lifetime.holes_played", "increment": {"integerValue": str(int(holes_played_in_match))}},
-			{"fieldPath": "lifetime.total_strokes", "increment": {"integerValue": str(int(round(float(M.get("strokes", 0)))))}},
-			{"fieldPath": "lifetime.total_par", "increment": {"integerValue": str(int(round(float(M.get("par", 0)))))}},
-		]
+		var field_transforms: Array = []
+		if not used_test_shots:
+			field_transforms.append({"fieldPath": "lifetime.holes_played", "increment": {"integerValue": str(int(holes_played_in_match))}})
+			field_transforms.append({"fieldPath": "lifetime.total_strokes", "increment": {"integerValue": str(int(round(float(M.get("strokes", 0)))))}})
+			field_transforms.append({"fieldPath": "lifetime.total_par", "increment": {"integerValue": str(int(round(float(M.get("par", 0)))))}})
 
-		# Only completed matches increment matches_played, win/loss records, scoring averages, and best scores
-		if is_finished_match:
+		# Only completed matches without test/hit-distance shots increment matches_played, win/loss records, scoring averages, and best scores
+		if is_finished_match and not used_test_shots:
 			field_transforms.append({"fieldPath": "lifetime.matches_played", "increment": {"integerValue": "1"}})
 			if M.get("is_winner", false):
 				field_transforms.append({"fieldPath": "lifetime.wins", "increment": {"integerValue": "1"}})
@@ -1267,20 +1284,23 @@ func _upload_pending_matches_for_uid(client: FirestoreClient, cloud_uid: String)
 				field_transforms.append({"fieldPath": "lifetime.best_to_par_9", "minimum": {"integerValue": str(int(round(float(M.get("to_par", 0)))))}})
 				field_transforms.append({"fieldPath": "lifetime.best_gross_9", "minimum": {"integerValue": str(int(round(float(M.get("strokes", 0)))))}})
 
-		# Distance records are credited whenever a valid swing occurs
+		# Distance records are credited whenever a valid non-test swing occurs
 		if float(M.get("longest_drive_yds", 0.0)) > 0.0:
 			field_transforms.append({"fieldPath": "lifetime.longest_drive_yds", "maximum": {"doubleValue": float(M.get("longest_drive_yds", 0.0))}})
 		if float(M.get("longest_putt_ft", 0.0)) > 0.0:
 			field_transforms.append({"fieldPath": "lifetime.longest_putt_ft", "maximum": {"doubleValue": float(M.get("longest_putt_ft", 0.0))}})
 
-		var write2 = {
-			"transform": {
-				"document": profile_full_resource,
-				"fieldTransforms": field_transforms
+		var writes: Array = [write1]
+		if not field_transforms.is_empty():
+			var write2 = {
+				"transform": {
+					"document": profile_full_resource,
+					"fieldTransforms": field_transforms
+				}
 			}
-		}
+			writes.append(write2)
 
-		var commit_res = await client.commit_writes([write1, write2])
+		var commit_res = await client.commit_writes(writes)
 		if commit_res.get("ok", false) or commit_res.get("status") == 409 or str(commit_res.get("error", "")).find("ALREADY_EXISTS") != -1:
 			pending_matches.erase(M)
 			_save_sync_state()

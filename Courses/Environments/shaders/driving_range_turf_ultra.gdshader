@@ -30,13 +30,13 @@ uniform float uv_scale_rough = 0.10;
 uniform float normal_depth = 0.98;
 uniform float stripe_strength = 0.42;
 
-uniform vec3 fw_light_col    : source_color = vec3(0.35, 0.45, 0.12);
-uniform vec3 fw_dark_col     : source_color = vec3(0.25, 0.35, 0.09);
-uniform vec3 reg_rough_col   : source_color = vec3(0.19, 0.29, 0.08);
-uniform vec3 med_olive_col   : source_color = vec3(0.28, 0.34, 0.15);
-uniform vec3 med_warm_col    : source_color = vec3(0.39, 0.39, 0.19);
-uniform vec3 fescue_olive    : source_color = vec3(0.32, 0.36, 0.16);
-uniform vec3 fescue_straw    : source_color = vec3(0.55, 0.47, 0.25);
+uniform vec3 fw_light_col    : source_color = vec3(0.23, 0.38, 0.125);
+uniform vec3 fw_dark_col     : source_color = vec3(0.175, 0.305, 0.10);
+uniform vec3 reg_rough_col   : source_color = vec3(0.15, 0.28, 0.095);
+uniform vec3 med_olive_col   : source_color = vec3(0.20, 0.31, 0.115);
+uniform vec3 med_warm_col    : source_color = vec3(0.32, 0.35, 0.145);
+uniform vec3 fescue_olive    : source_color = vec3(0.22, 0.30, 0.12);
+uniform vec3 fescue_straw    : source_color = vec3(0.44, 0.39, 0.20);
 
 varying vec3 v_world_pos;
 varying vec3 v_cam_pos;
@@ -78,9 +78,18 @@ void fragment() {
 	vec3 f_tex = mix(texture(tex_fairway, uv_f).rgb, texture(tex_fairway, uv_f * 0.43 + vec2(0.31, 0.57)).rgb, 0.30);
 	float f_luma_avg = max(dot(textureLod(tex_fairway, uv_f, 4.5).rgb, vec3(0.2126, 0.7152, 0.0722)), 0.02);
 	float f_detail = clamp(dot(f_tex, vec3(0.2126, 0.7152, 0.0722)) / f_luma_avg, 0.58, 1.50);
-	float stripe_wave = smoothstep(0.30, 0.70, sin(wp.y * 0.55 + gnoise(wp * 0.025) * 1.1) * 0.5 + 0.5);
+	float close_blade_fade = 1.0 - smoothstep(10.0, 40.0, cam_dist);
+	float grain = (gnoise(wp * 26.0) * 0.55 + gnoise(wp * 54.0 + vec2(17.1, 9.3)) * 0.45) * close_blade_fade;
+	float stripe_wave = smoothstep(0.22, 0.78, sin(wp.y * 1.18 + gnoise(wp * 0.025) * 0.9) * 0.5 + 0.5);
 	vec3 fw_pal = mix(fw_dark_col, fw_light_col, stripe_wave * stripe_strength + (1.0 - stripe_strength) * 0.5);
-	vec3 col_fw = mix(f_tex * vec3(0.76, 0.92, 0.62), fw_pal * f_detail, 0.82);
+	vec3 col_fw = mix(f_tex * vec3(0.76, 0.90, 0.54), fw_pal * f_detail, 0.84) * (1.0 + grain * 0.08);
+
+	// Grazing velvet sheen along mower grain
+	vec3 view_dir = normalize(v_cam_pos - v_world_pos);
+	vec2 view_xz = normalize(view_dir.xz + vec2(0.0001));
+	float graze_angle = pow(clamp(1.0 - abs(view_dir.y), 0.0, 1.0), 1.7);
+	float mow_sheen = clamp(0.5 + 0.5 * view_xz.x * (stripe_wave * 2.0 - 1.0), 0.0, 1.0);
+	col_fw = mix(col_fw, mix(col_fw * 0.93, col_fw * 1.11 + vec3(0.010, 0.014, 0.008), mow_sheen), (0.35 + 0.65 * graze_angle) * 0.55);
 
 	// First cut collar
 	float collar = smoothstep(0.02, 0.32, fw_mask) * (1.0 - smoothstep(0.40, 0.85, fw_mask));
@@ -104,10 +113,10 @@ void fragment() {
 	vec3 col_rough = mix(col_reg, col_med, med_w);
 	col_rough = mix(col_rough, col_deep, deep_w);
 
-	// Drifting cloud shadow
-	vec2 c_uv = wp * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
+	// Subtle drifting cloud shadow
+	vec2 c_uv = wp * 0.0042 + vec2(TIME * 0.012, TIME * 0.007);
 	float c_n = gnoise(c_uv) * 0.65 + gnoise(c_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	float c_shade = mix(1.0, 0.87, smoothstep(0.08, 0.58, c_n));
+	float c_shade = mix(1.0, 0.90, smoothstep(0.18, 0.62, c_n));
 
 	vec3 final_col = mix(col_rough, col_fw, fw_mask) * c_shade;
 	vec3 n_fw = texture(normal_fairway, uv_f).rgb * 2.0 - 1.0;

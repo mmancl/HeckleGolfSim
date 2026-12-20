@@ -231,6 +231,7 @@ func _ensure_course_details(course_scene: Node) -> void:
 	else:
 		# Ensure thick rough distance map is computed up front during loading screen
 		CourseDetailEnhancerScript.ensure_deep_rough_map(course_scene)
+	CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(course_scene)
 	_apply_course_graphics_quality(course_scene)
 
 

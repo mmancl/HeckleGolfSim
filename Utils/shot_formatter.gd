@@ -12,30 +12,44 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 		return ball_data
 
 	var m2yd := 1.09361
+	var allow_computed := ComputedStatsEngine.is_enabled(raw_ball_data)
+	var incoming_computed: Array = raw_ball_data.get("_computed_stats", []) if (raw_ball_data.get("_computed_stats") is Array) else []
 	var computed_stats: Array[String] = []
 
-	var has_backspin := raw_ball_data.has("BackSpin") and str(raw_ball_data["BackSpin"]) not in ["", "---", "N/A"]
-	var has_sidespin := raw_ball_data.has("SideSpin") and str(raw_ball_data["SideSpin"]) not in ["", "---", "N/A"]
-	var has_total := raw_ball_data.has("TotalSpin") and str(raw_ball_data["TotalSpin"]) not in ["", "---", "N/A"] and float(str(raw_ball_data["TotalSpin"])) > 0.0
-	var has_axis := raw_ball_data.has("SpinAxis") and str(raw_ball_data["SpinAxis"]) not in ["", "---", "N/A"]
-	var backspin: float = (raw_ball_data.get("BackSpin", 0.0) as float)
-	var sidespin: float = (raw_ball_data.get("SideSpin", 0.0) as float)
-	var total_spin: float = (raw_ball_data.get("TotalSpin", 0.0) as float)
-	var spin_axis: float = (raw_ball_data.get("SpinAxis", 0.0) as float)
-	if total_spin == 0.0 and (has_backspin or has_sidespin):
-		total_spin = sqrt(backspin*backspin + sidespin*sidespin)
-		if total_spin > 0.0:
+	var has_backspin := raw_ball_data.has("BackSpin") and str(raw_ball_data["BackSpin"]) not in ["", "---", "N/A"] and not ("BackSpin" in incoming_computed)
+	var has_sidespin := raw_ball_data.has("SideSpin") and str(raw_ball_data["SideSpin"]) not in ["", "---", "N/A"] and not ("SideSpin" in incoming_computed)
+	var has_total := raw_ball_data.has("TotalSpin") and str(raw_ball_data["TotalSpin"]) not in ["", "---", "N/A"] and not ("TotalSpin" in incoming_computed) and (
+		float(str(raw_ball_data["TotalSpin"])) > 0.0
+		or (has_backspin and has_sidespin and is_zero_approx(float(str(raw_ball_data["BackSpin"]))) and is_zero_approx(float(str(raw_ball_data["SideSpin"]))))
+	)
+	var has_axis := raw_ball_data.has("SpinAxis") and str(raw_ball_data["SpinAxis"]) not in ["", "---", "N/A"] and not ("SpinAxis" in incoming_computed)
+	var backspin: float = float(raw_ball_data.get("BackSpin", 0.0)) if has_backspin else 0.0
+	var sidespin: float = float(raw_ball_data.get("SideSpin", 0.0)) if has_sidespin else 0.0
+	var total_spin: float = float(raw_ball_data.get("TotalSpin", 0.0)) if has_total else 0.0
+	var spin_axis: float = float(raw_ball_data.get("SpinAxis", 0.0)) if has_axis else 0.0
+	var show_backspin := has_backspin
+	var show_sidespin := has_sidespin
+	var show_total := has_total
+	var show_axis := has_axis
+
+	if allow_computed:
+		if not has_total and (has_backspin or has_sidespin):
+			total_spin = sqrt(backspin * backspin + sidespin * sidespin)
+			show_total = true
 			computed_stats.append("TotalSpin")
-	if not has_axis and (has_backspin or has_sidespin):
-		spin_axis = rad_to_deg(atan2(sidespin, backspin))
-		computed_stats.append("SpinAxis")
-	if has_total and has_axis:
-		if not has_backspin:
-			backspin = total_spin * cos(deg_to_rad(spin_axis))
-			computed_stats.append("BackSpin")
-		if not has_sidespin:
-			sidespin = total_spin * sin(deg_to_rad(spin_axis))
-			computed_stats.append("SideSpin")
+		if not has_axis and (has_backspin or has_sidespin):
+			spin_axis = rad_to_deg(atan2(sidespin, backspin))
+			show_axis = true
+			computed_stats.append("SpinAxis")
+		if has_total and has_axis:
+			if not has_backspin:
+				backspin = total_spin * cos(deg_to_rad(spin_axis))
+				show_backspin = true
+				computed_stats.append("BackSpin")
+			if not has_sidespin:
+				sidespin = total_spin * sin(deg_to_rad(spin_axis))
+				show_sidespin = true
+				computed_stats.append("SideSpin")
 	
 	var raw_speed_mph := float(raw_ball_data.get("BallSpeed", raw_ball_data.get("Speed", 0.0)))
 	var raw_vla := float(raw_ball_data.get("VLA", 0.0))
@@ -135,10 +149,10 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 			ball_data["Apex"] = "---"
 			ball_data["Offline"] = "---"
 	
-	ball_data["BackSpin"] = str(int(backspin))
-	ball_data["SideSpin"] = str(int(sidespin))
-	ball_data["TotalSpin"] = str(int(total_spin))
-	ball_data["SpinAxis"] = "%3.1f" % spin_axis
+	ball_data["BackSpin"] = str(int(round(backspin))) if show_backspin else "N/A"
+	ball_data["SideSpin"] = str(int(round(sidespin))) if show_sidespin else "N/A"
+	ball_data["TotalSpin"] = str(int(round(total_spin))) if show_total else "N/A"
+	ball_data["SpinAxis"] = ("%3.1f" % spin_axis) if show_axis else "N/A"
 	ball_data["VLA"] = "%3.1f" % raw_vla
 	ball_data["HLA"] = "%3.1f" % raw_hla
 
@@ -166,44 +180,47 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 	# Club Face Angle
 	var direct_face_angle := false
 	var face_angle_num := 0.0
-	for fa_key in ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"]:
-		if raw_ball_data.has(fa_key):
-			var fa_raw = str(raw_ball_data[fa_key]).strip_edges()
-			if fa_raw not in ["", "---", "N/A"]:
-				direct_face_angle = true
-				var clean_fa = fa_raw.replace("O", "").replace("C", "").replace("Sq", "").strip_edges()
-				var is_c = fa_raw.to_upper().ends_with("C")
-				if clean_fa.is_valid_float():
-					face_angle_num = -absf(float(clean_fa)) if is_c else float(clean_fa)
-				break
+	if not ("FaceAngle" in incoming_computed):
+		for fa_key in ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"]:
+			if raw_ball_data.has(fa_key):
+				var fa_raw = str(raw_ball_data[fa_key]).strip_edges()
+				if fa_raw not in ["", "---", "N/A"]:
+					direct_face_angle = true
+					var clean_fa = fa_raw.replace("O", "").replace("C", "").replace("Sq", "").strip_edges()
+					var is_c = fa_raw.to_upper().ends_with("C")
+					if clean_fa.is_valid_float():
+						face_angle_num = -absf(float(clean_fa)) if is_c else float(clean_fa)
+					break
 
 	# Club Path
 	var direct_club_path := false
 	var club_path_num := 0.0
-	for cp_key in ["ClubPath", "Path", "RawClubPath"]:
-		if raw_ball_data.has(cp_key):
-			var cp_raw = str(raw_ball_data[cp_key]).strip_edges()
-			if cp_raw not in ["", "---", "N/A"]:
-				direct_club_path = true
-				var clean_cp = cp_raw.replace("I-O", "").replace("O-I", "").replace("In-Out", "").replace("Out-In", "").replace("Str", "").strip_edges()
-				var is_oi = ("O-I" in cp_raw.to_upper()) or ("OUT-IN" in cp_raw.to_upper())
-				if clean_cp.is_valid_float():
-					club_path_num = -absf(float(clean_cp)) if is_oi else float(clean_cp)
-				break
+	if not ("ClubPath" in incoming_computed):
+		for cp_key in ["ClubPath", "Path", "RawClubPath"]:
+			if raw_ball_data.has(cp_key):
+				var cp_raw = str(raw_ball_data[cp_key]).strip_edges()
+				if cp_raw not in ["", "---", "N/A"]:
+					direct_club_path = true
+					var clean_cp = cp_raw.replace("I-O", "").replace("O-I", "").replace("In-Out", "").replace("Out-In", "").replace("Str", "").strip_edges()
+					var is_oi = ("O-I" in cp_raw.to_upper()) or ("OUT-IN" in cp_raw.to_upper())
+					if clean_cp.is_valid_float():
+						club_path_num = -absf(float(clean_cp)) if is_oi else float(clean_cp)
+					break
 
 	# Face to Path
 	var direct_face_to_path := false
 	var face_to_path_num := 0.0
-	for ftp_key in ["FaceToPath", "RawFaceToPath"]:
-		if raw_ball_data.has(ftp_key):
-			var ftp_raw = str(raw_ball_data[ftp_key]).strip_edges()
-			if ftp_raw not in ["", "---", "N/A"]:
-				direct_face_to_path = true
-				var clean_ftp = ftp_raw.replace("O", "").replace("C", "").replace("Sq", "").strip_edges()
-				var is_c = ftp_raw.to_upper().ends_with("C")
-				if clean_ftp.is_valid_float():
-					face_to_path_num = -absf(float(clean_ftp)) if is_c else float(clean_ftp)
-				break
+	if not ("FaceToPath" in incoming_computed):
+		for ftp_key in ["FaceToPath", "RawFaceToPath"]:
+			if raw_ball_data.has(ftp_key):
+				var ftp_raw = str(raw_ball_data[ftp_key]).strip_edges()
+				if ftp_raw not in ["", "---", "N/A"]:
+					direct_face_to_path = true
+					var clean_ftp = ftp_raw.replace("O", "").replace("C", "").replace("Sq", "").strip_edges()
+					var is_c = ftp_raw.to_upper().ends_with("C")
+					if clean_ftp.is_valid_float():
+						face_to_path_num = -absf(float(clean_ftp)) if is_c else float(clean_ftp)
+					break
 
 	# 1. Resolve Face to Path
 	if direct_face_to_path:
@@ -214,7 +231,7 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 		else:
 			ball_data["FaceToPath"] = "%.1f C" % absf(face_to_path_num)
 		ball_data["RawFaceToPath"] = face_to_path_num
-	elif direct_face_angle and direct_club_path:
+	elif allow_computed and direct_face_angle and direct_club_path:
 		face_to_path_num = face_angle_num - club_path_num
 		if absf(face_to_path_num) < 0.1:
 			ball_data["FaceToPath"] = "0.0 Sq"
@@ -236,7 +253,7 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 		else:
 			ball_data["FaceAngle"] = "%.1f C" % absf(face_angle_num)
 		ball_data["RawFaceAngle"] = face_angle_num
-	elif direct_face_to_path and direct_club_path:
+	elif allow_computed and direct_face_to_path and direct_club_path:
 		face_angle_num = face_to_path_num + club_path_num
 		if absf(face_angle_num) < 0.1:
 			ball_data["FaceAngle"] = "0.0 Sq"
@@ -258,7 +275,7 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 		else:
 			ball_data["ClubPath"] = "%.1f O-I" % absf(club_path_num)
 		ball_data["RawClubPath"] = club_path_num
-	elif direct_face_angle and direct_face_to_path:
+	elif allow_computed and direct_face_angle and direct_face_to_path:
 		club_path_num = face_angle_num - face_to_path_num
 		if absf(club_path_num) < 0.1:
 			ball_data["ClubPath"] = "0.0 Str"
@@ -272,20 +289,30 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 		ball_data["ClubPath"] = "N/A"
 
 	# Attack Angle (AoA)
-	if raw_ball_data.has("AttackAngle") or raw_ball_data.has("AngleOfAttack"):
+	var direct_aoa := false
+	var attack_angle := 0.0
+	if not ("AttackAngle" in incoming_computed) and (raw_ball_data.has("AttackAngle") or raw_ball_data.has("AngleOfAttack")):
 		var raw_aoa = raw_ball_data.get("AttackAngle", raw_ball_data.get("AngleOfAttack", 0.0))
-		var attack_angle := 0.0
 		if typeof(raw_aoa) == TYPE_INT or typeof(raw_aoa) == TYPE_FLOAT:
 			attack_angle = float(raw_aoa)
 		elif typeof(raw_aoa) == TYPE_STRING and str(raw_aoa) != "---" and str(raw_aoa) != "N/A":
 			var cleaned_aoa = str(raw_aoa).strip_edges().replace("+", "")
 			if cleaned_aoa.is_valid_float():
 				attack_angle = float(cleaned_aoa)
-		if abs(attack_angle) < 0.001:
-			ball_data["AttackAngle"] = "N/A"
+		if absf(attack_angle) >= 0.001:
+			direct_aoa = true
+
+	if direct_aoa:
+		ball_data["AttackAngle"] = ("+%.1f" % attack_angle) if attack_angle > 0.0 else ("%.1f" % attack_angle)
+		ball_data["RawAttackAngle"] = attack_angle
+	elif allow_computed and bool(raw_ball_data.get("_camera_has_attack_angle", false)):
+		var cam_aoa := float(raw_ball_data.get("_camera_attack_angle_deg", 0.0))
+		if absf(cam_aoa) >= 0.1:
+			ball_data["AttackAngle"] = ("+%.1f" % cam_aoa) if cam_aoa > 0.0 else ("%.1f" % cam_aoa)
+			ball_data["RawAttackAngle"] = cam_aoa
+			computed_stats.append("AttackAngle")
 		else:
-			ball_data["AttackAngle"] = ("+%.1f" % attack_angle) if attack_angle > 0.0 else ("%.1f" % attack_angle)
-			ball_data["RawAttackAngle"] = attack_angle
+			ball_data["AttackAngle"] = "N/A"
 	else:
 		ball_data["AttackAngle"] = "N/A"
 
@@ -299,7 +326,7 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 	# Clubhead Speed & Smash Factor
 	var direct_club_speed := false
 	var club_speed_mph := 0.0
-	if raw_ball_data.has("ClubSpeed"):
+	if raw_ball_data.has("ClubSpeed") and not ("ClubSpeed" in incoming_computed):
 		var cs_raw = str(raw_ball_data["ClubSpeed"]).strip_edges()
 		if cs_raw not in ["", "---", "N/A"] and cs_raw.is_valid_float() and float(cs_raw) > 0.01:
 			direct_club_speed = true
@@ -307,7 +334,7 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 
 	var direct_smash := false
 	var smash_factor_val := 0.0
-	if raw_ball_data.has("SmashFactor"):
+	if raw_ball_data.has("SmashFactor") and not ("SmashFactor" in incoming_computed):
 		var sf_raw = str(raw_ball_data["SmashFactor"]).strip_edges()
 		if sf_raw not in ["", "---", "N/A"] and sf_raw.is_valid_float() and float(sf_raw) > 0.05:
 			direct_smash = true
@@ -318,8 +345,15 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 			ball_data["ClubSpeed"] = "%.1f" % club_speed_mph
 		else:
 			ball_data["ClubSpeed"] = "%.1f" % (club_speed_mph * 0.44704)
-	elif direct_smash and smash_factor_val > 0.0 and raw_speed_mph > 0.0:
+	elif allow_computed and direct_smash and smash_factor_val > 0.05 and raw_speed_mph > 0.0:
 		club_speed_mph = raw_speed_mph / smash_factor_val
+		if units == PhysicsEnums.Units.IMPERIAL:
+			ball_data["ClubSpeed"] = "%.1f" % club_speed_mph
+		else:
+			ball_data["ClubSpeed"] = "%.1f" % (club_speed_mph * 0.44704)
+		computed_stats.append("ClubSpeed")
+	elif allow_computed and float(raw_ball_data.get("_camera_club_speed_mph", 0.0)) > 0.5:
+		club_speed_mph = float(raw_ball_data.get("_camera_club_speed_mph", 0.0))
 		if units == PhysicsEnums.Units.IMPERIAL:
 			ball_data["ClubSpeed"] = "%.1f" % club_speed_mph
 		else:
@@ -330,9 +364,13 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 
 	if direct_smash:
 		ball_data["SmashFactor"] = "%.2f" % smash_factor_val
-	elif direct_club_speed and raw_speed_mph > 0.0 and club_speed_mph > 0.0:
-		ball_data["SmashFactor"] = "%.2f" % (raw_speed_mph / club_speed_mph)
-		computed_stats.append("SmashFactor")
+	elif allow_computed and raw_speed_mph > 0.0 and club_speed_mph > 0.0:
+		var calc_sf := raw_speed_mph / club_speed_mph
+		if calc_sf >= 0.35 and calc_sf <= 1.85:
+			ball_data["SmashFactor"] = "%.2f" % calc_sf
+			computed_stats.append("SmashFactor")
+		else:
+			ball_data["SmashFactor"] = "N/A"
 	else:
 		ball_data["SmashFactor"] = "N/A"
 
@@ -406,3 +444,12 @@ static func format_ball_display(raw_ball_data: Dictionary, player: Node, units: 
 
 	ball_data["_computed_stats"] = computed_stats
 	return ball_data
+
+
+static func format_stat_label(stat_id: String, base_label: String, display_data: Dictionary, val_str: String) -> String:
+	if val_str in ["", "---", "N/A"]:
+		return base_label
+	if display_data.has("_computed_stats") and (display_data["_computed_stats"] is Array):
+		if stat_id in display_data["_computed_stats"]:
+			return "* %s *" % base_label
+	return base_label

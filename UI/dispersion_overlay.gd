@@ -62,7 +62,7 @@ func _draw() -> void:
 
 	if _shots.is_empty():
 		if body_font:
-			draw_multiline_string(body_font, Vector2(14, h * 0.44), "Hit shots on the range to\nsee landing positions.", HORIZONTAL_ALIGNMENT_CENTER, w - 28.0, 12, -1, Color("#94A3B8"))
+			draw_multiline_string(body_font, Vector2(14, h * 0.44), "Hit shots on the range to\nsee landing positions.", HORIZONTAL_ALIGNMENT_CENTER, w - 28.0, 13, -1, Color("#CBD5E1"))
 		return
 
 	# 3. Determine Dynamic Range Distance Scale & Offline Spread
@@ -117,7 +117,7 @@ func _draw() -> void:
 		# Distance label on the arc at center
 		if font and arc_y >= plot_top + 4.0:
 			var arc_lbl = "%d" % int(d_yds)
-			draw_string(font, Vector2(center_x + 3, arc_y - 3), arc_lbl, HORIZONTAL_ALIGNMENT_LEFT, 36, 9, Color(0.85, 0.9, 1.0, 0.85))
+			draw_string(font, Vector2(center_x + 4, arc_y - 3), arc_lbl, HORIZONTAL_ALIGNMENT_LEFT, 40, 11, Color(0.9, 0.94, 1.0, 0.92))
 
 		d_yds += arc_step
 

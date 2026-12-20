@@ -37,14 +37,14 @@ func _draw() -> void:
 	if width < 100.0 or height < 120.0:
 		return
 	draw_rect(Rect2(Vector2.ZERO, size), Color(0.055, 0.07, 0.095))
-	var font = ThemeDB.fallback_font
+	var font = ThemeManager.get_ui_font("semibold")
 	var flight_bottom := height * 0.34
 	var mode_title: String = "BEST OVERALL" if _view_mode == 2 else ("BEST SHOT" if _view_mode == 0 else "GROUP AVERAGE")
-	draw_string(font, Vector2(16, 18), "FLIGHT PATH  ·  %s" % mode_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.84, 0.96))
+	draw_string(font, Vector2(16, 18), "FLIGHT PATH  ·  %s" % mode_title, HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82, 0.89, 0.98))
 	_draw_flight_chart(Rect2(18, 26, width - 36, flight_bottom - 38), font)
 	draw_line(Vector2(12, flight_bottom), Vector2(width - 12, flight_bottom), Color(0.4, 0.48, 0.58, 0.8), 1.0)
 	_draw_distance_ruler(Rect2(18, flight_bottom + 2, width - 36, 28), font)
-	draw_string(font, Vector2(16, flight_bottom + 42), "LANDING DISPERSION  ·  DIMMED SHOTS ARE EXCLUDED FROM ANALYSIS", HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.75, 0.84, 0.96))
+	draw_string(font, Vector2(16, flight_bottom + 42), "LANDING DISPERSION  ·  DIMMED SHOTS ARE EXCLUDED FROM ANALYSIS", HORIZONTAL_ALIGNMENT_LEFT, -1, 13, Color(0.82, 0.89, 0.98))
 	_draw_dispersion_chart(Rect2(18, flight_bottom + 48, width - 36, height - flight_bottom - 56), font)
 
 
@@ -74,8 +74,8 @@ func _draw_flight_chart(area: Rect2, font: Font) -> void:
 		var legend_columns := maxi(1, int(plot_width / 210.0))
 		var legend_row := floori(float(group_index) / float(legend_columns))
 		var label_x := left + 6.0 + float(group_index % legend_columns) * 200.0
-		var label_y := top + 12.0 + float(legend_row) * 11.0
-		draw_string(font, Vector2(label_x, label_y), str(group.get("label", "Group")), HORIZONTAL_ALIGNMENT_LEFT, 180, 9, color)
+		var label_y := top + 12.0 + float(legend_row) * 14.0
+		draw_string(font, Vector2(label_x, label_y), str(group.get("label", "Group")), HORIZONTAL_ALIGNMENT_LEFT, 180, 11, color)
 		if shot.is_empty():
 			continue
 		var carry_yards := _carry_yards(shot)
@@ -99,7 +99,7 @@ func _draw_flight_chart(area: Rect2, font: Font) -> void:
 		draw_circle(Vector2(landing_x, bottom), 3.5, color)
 		var apex_height := _apex_display_height(shot) if shot.has("Apex") else greatest_height * (3.0 if _is_imperial_units() else 1.0)
 		var apex_unit := "ft" if _is_imperial_units() else "m"
-		draw_string(font, Vector2(apex_screen.x - 42, apex_screen.y - 4), "APEX %.0f %s" % [apex_height, apex_unit], HORIZONTAL_ALIGNMENT_CENTER, 84, 9, color)
+		draw_string(font, Vector2(apex_screen.x - 48, apex_screen.y - 4), "APEX %.0f %s" % [apex_height, apex_unit], HORIZONTAL_ALIGNMENT_CENTER, 96, 11, color)
 
 
 func _draw_dispersion_chart(area: Rect2, font: Font) -> void:
@@ -128,8 +128,8 @@ func _draw_dispersion_chart(area: Rect2, font: Font) -> void:
 		var x := _distance_x(distance, left, right, max_distance)
 		draw_line(Vector2(x, top), Vector2(x, bottom), Color(0.65, 0.72, 0.82, 0.2), 1.0)
 	draw_line(Vector2(left, center_y), Vector2(right, center_y), Color(0.9, 0.92, 0.96, 0.42), 1.2)
-	draw_string(font, Vector2(left - 40, top + 10), "RIGHT", HORIZONTAL_ALIGNMENT_RIGHT, 36, 9, Color(0.7, 0.76, 0.84))
-	draw_string(font, Vector2(left - 40, bottom), "LEFT", HORIZONTAL_ALIGNMENT_RIGHT, 36, 9, Color(0.7, 0.76, 0.84))
+	draw_string(font, Vector2(left - 44, top + 12), "RIGHT", HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color(0.78, 0.84, 0.92))
+	draw_string(font, Vector2(left - 44, bottom), "LEFT", HORIZONTAL_ALIGNMENT_RIGHT, 40, 11, Color(0.78, 0.84, 0.92))
 
 	for group_index in range(_groups.size()):
 		var group_id := int(_groups[group_index]["id"])
@@ -159,7 +159,7 @@ func _draw_dispersion_chart(area: Rect2, font: Font) -> void:
 				if bool(yd_ell.get("valid", false)):
 					var area_val: float = float(yd_ell.get("area_yd2", 0.0))
 					var area_lbl: String = "G%d Area: %.0f yd²" % [group_index + 1, area_val]
-					draw_string(font, Vector2(right - 135.0, top + 12.0 + float(group_index) * 12.0), area_lbl, HORIZONTAL_ALIGNMENT_RIGHT, 130, 9, g_col)
+					draw_string(font, Vector2(right - 148.0, top + 13.0 + float(group_index) * 14.0), area_lbl, HORIZONTAL_ALIGNMENT_RIGHT, 144, 11, g_col)
 
 
 func _draw_distance_ruler(area: Rect2, font: Font) -> void:
@@ -172,7 +172,7 @@ func _draw_distance_ruler(area: Rect2, font: Font) -> void:
 	for distance in range(0, int(max_distance) + 1, 50):
 		var x := _distance_x(distance, left, right, max_distance)
 		draw_line(Vector2(x, y - 3.0), Vector2(x, y + 3.0), Color(0.8, 0.86, 0.94, 0.8), 1.0)
-		draw_string(font, Vector2(x - 18.0, y + 14.0), "%d %s" % [distance, distance_unit], HORIZONTAL_ALIGNMENT_CENTER, 36, 9, Color(0.78, 0.84, 0.92))
+		draw_string(font, Vector2(x - 22.0, y + 15.0), "%d %s" % [distance, distance_unit], HORIZONTAL_ALIGNMENT_CENTER, 44, 11, Color(0.84, 0.89, 0.96))
 
 
 func _distance_scale_yards() -> float:

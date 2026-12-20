@@ -113,7 +113,7 @@ func _ready() -> void:
 		_search_input.clear_button_enabled = true
 		_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		_search_input.custom_minimum_size = Vector2(0, 44)
-		_search_input.right_icon = _UIIcons.get_icon("search", 18)
+		_search_input.right_icon = _UIIcons.get_icon_exact("search", 18)
 		ThemeManager.apply_input_style(_search_input, 8)
 		ThemeManager.apply_ui_font(_search_input, 14, "regular")
 		_search_input.text_changed.connect(func(txt: String):

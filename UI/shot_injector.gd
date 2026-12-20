@@ -81,6 +81,8 @@ func _on_button_pressed() -> void:
 	
 	if _club_data.has("Speed") and not data.has("ClubSpeed"):
 		data["ClubSpeed"] = _club_data["Speed"]
+	data["is_test_shot"] = true
+	data["src"] = "test"
 	
 	print("Local shot injection payload: ", JSON.stringify(data))
 	

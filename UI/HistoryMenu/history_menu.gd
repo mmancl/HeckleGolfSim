@@ -134,7 +134,7 @@ func _ready() -> void:
 	_filter_all_btn.name = "FilterAllButton"
 	_filter_all_btn.text = "All (0)"
 	_filter_all_btn.focus_mode = Control.FOCUS_ALL
-	_filter_all_btn.custom_minimum_size = Vector2(96, 42)
+	_filter_all_btn.custom_minimum_size = Vector2(88, 42)
 	_filter_all_btn.pressed.connect(func():
 		_filter_starred_only = false
 		_render_history_list()
@@ -145,7 +145,7 @@ func _ready() -> void:
 	_filter_starred_btn.name = "FilterStarredButton"
 	_filter_starred_btn.text = "★ Favorited (0)"
 	_filter_starred_btn.focus_mode = Control.FOCUS_ALL
-	_filter_starred_btn.custom_minimum_size = Vector2(150, 42)
+	_filter_starred_btn.custom_minimum_size = Vector2(142, 42)
 	_filter_starred_btn.pressed.connect(func():
 		_filter_starred_only = true
 		_render_history_list()
@@ -154,9 +154,9 @@ func _ready() -> void:
 
 	_player_filter_opt = OptionButton.new()
 	_player_filter_opt.name = "PlayerFilterOpt"
-	_player_filter_opt.custom_minimum_size = Vector2(150, 42)
+	_player_filter_opt.custom_minimum_size = Vector2(140, 42)
 	_player_filter_opt.focus_mode = Control.FOCUS_ALL
-	ThemeManager.apply_option_button_style(_player_filter_opt, 14, Vector2(150, 42))
+	ThemeManager.apply_option_button_style(_player_filter_opt, 14, Vector2(140, 42))
 	_player_filter_opt.add_item("All Players")
 	_player_filter_opt.item_selected.connect(func(idx: int):
 		_filter_player = _player_filter_opt.get_item_text(idx)
@@ -167,7 +167,8 @@ func _ready() -> void:
 	_search_input = LineEdit.new()
 	_search_input.name = "HistorySearchInput"
 	_search_input.placeholder_text = "Search course or date..."
-	_search_input.custom_minimum_size = Vector2(180, 42)
+	_search_input.custom_minimum_size = Vector2(200, 42)
+	_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search_input.focus_mode = Control.FOCUS_ALL
 	ThemeManager.apply_input_style(_search_input, 8)
 	_search_input.text_changed.connect(func(txt: String):
@@ -184,17 +185,13 @@ func _ready() -> void:
 	)
 	toolbar_hbox.add_child(_search_input)
 
-	var toolbar_spacer := Control.new()
-	toolbar_spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	toolbar_hbox.add_child(toolbar_spacer)
-
 	_limits_info_lbl = Label.new()
 	_limits_info_lbl.name = "LimitsInfoLabel"
 	_limits_info_lbl.text = "Max %d / player · Fav Max %d" % [MultiplayerManager.MAX_HISTORY_PER_PLAYER, MultiplayerManager.MAX_STARRED_HISTORY_PER_PLAYER]
-	ThemeManager.apply_ui_font(_limits_info_lbl, 12, "semibold")
+	ThemeManager.apply_ui_font(_limits_info_lbl, 13, "semibold")
 	_limits_info_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
 	_limits_info_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	toolbar_hbox.add_child(_limits_info_lbl)
+	shell_header.actions_box.add_child(_limits_info_lbl)
 
 	_clear_unstarred_btn = Button.new()
 	_clear_unstarred_btn.name = "ClearUnstarredButton"
@@ -1456,9 +1453,16 @@ func _populate_grid_scorecard(grid: GridContainer, match_data: Dictionary) -> vo
 		var email_btn = Button.new()
 		email_btn.text = ""
 		email_btn.tooltip_text = "Email player scorecard"
-		email_btn.custom_minimum_size = Vector2(32, 32)
-		ThemeManager.apply_primary_button_style(email_btn, 6)
-		_UIIcons.apply_button_icon(email_btn, "mail", 15, ThemeManager.COLOR_TEXT_PRIMARY)
+		email_btn.custom_minimum_size = Vector2(34, 34)
+		email_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		var em_n := ThemeManager._create_stylebox(ThemeManager.COLOR_PRIMARY_NORMAL, Color(ThemeManager.COLOR_ACCENT_EMERALD_HOVER.r, ThemeManager.COLOR_ACCENT_EMERALD_HOVER.g, ThemeManager.COLOR_ACCENT_EMERALD_HOVER.b, 0.55), 6, 1, 6, 6, 6, 6)
+		var em_h := ThemeManager._create_stylebox(ThemeManager.COLOR_PRIMARY_HOVER, Color(1, 1, 1, 0.40), 6, 1, 6, 6, 6, 6)
+		var em_p := ThemeManager._create_stylebox(ThemeManager.COLOR_PRIMARY_PRESSED, Color(1, 1, 1, 0.20), 6, 1, 6, 6, 6, 6)
+		email_btn.add_theme_stylebox_override("normal", em_n)
+		email_btn.add_theme_stylebox_override("hover", em_h)
+		email_btn.add_theme_stylebox_override("pressed", em_p)
+		email_btn.add_theme_stylebox_override("focus", em_h)
+		_UIIcons.apply_button_icon(email_btn, "mail", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 		email_btn.pressed.connect(func():
 			_email_player_stats(p, match_data)
 		)

@@ -13,9 +13,11 @@ signal stats_visibility_changed(is_visible: bool)
 signal golfer_cam_modal_state_changed(is_open: bool)
 signal golfer_cam_enabled_changed(is_enabled: bool)
 signal putting_cam_enabled_changed(is_enabled: bool)
+signal ball_cam_enabled_changed(is_enabled: bool)
 signal player_profile_changed(player_name: String)
 signal shot_traces_toggled(enabled: bool)
 signal stuck_ball_requested
+signal swing_frames_captured(seq: int)
 
 
 var _avg_carry: Label
@@ -59,6 +61,15 @@ var _screen_offset_ctrl: Control = null
 var _dist_btn: Button = null
 var _golfer_cam_btn: Button = null
 var _putting_cam_btn: Button = null
+var _ball_cam_btn: Button = null
+const BallImpactCamClass = preload("res://scripts/cameras/ball_impact_cam.gd")
+const CameraPopoutWindowClass = preload("res://scripts/cameras/camera_window.gd")
+var _ball_cam_panel: PanelContainer = null
+var _is_ball_cam_enabled: bool = false
+var _is_ball_cam_minimized: bool = false
+var _ball_cam_restore_pill: Button = null
+var _stats_were_visible_before_ball_cam: bool = true
+var _golfer_popout_window: Window = null
 const PracticeDrillHudScript = preload("res://UI/ShotAnalysis/practice_drill_hud.gd")
 var _shot_analysis_btn: Button = null
 var _shot_traces_btn: Button = null
@@ -204,6 +215,7 @@ var _http_req: HTTPRequest = null
 var _phone_cam_poll_timer: Timer = null
 var _swing_frame_buffer: SwingFrameBuffer = null
 var _saved_swing_frames: Array[Dictionary] = []
+var _swing_capture_seq: int = 0
 
 
 # Called when the node enters the scene tree for the first time.
@@ -348,7 +360,7 @@ func _ready() -> void:
 		right_panel.anchor_right = 1.0
 		right_panel.anchor_top = 0.0
 		right_panel.anchor_bottom = 1.0
-		right_panel.offset_left = -280
+		right_panel.offset_left = -296
 		right_panel.offset_top = 166
 		right_panel.offset_right = -24
 		right_panel.offset_bottom = -96
@@ -361,6 +373,7 @@ func _ready() -> void:
 		var toggles_scroll = ScrollContainer.new()
 		toggles_scroll.name = "TogglesScroll"
 		toggles_scroll.visible = false
+		toggles_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		toggles_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 		toggles_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 		toggles_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -371,8 +384,8 @@ func _ready() -> void:
 		var toggles_container = VBoxContainer.new()
 		toggles_container.name = "TogglesContainer"
 		toggles_container.add_theme_constant_override("separation", 12)
-		toggles_container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-		toggles_container.custom_minimum_size = Vector2(256, 0)
+		toggles_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		toggles_container.custom_minimum_size = Vector2(220, 0)
 		
 		hide_helpers_btn.pressed.connect(func():
 			toggles_scroll.visible = not toggles_scroll.visible
@@ -386,6 +399,7 @@ func _ready() -> void:
 		)
 		
 		toggles_scroll.add_child(toggles_container)
+		ThemeManager.pad_scroll_content(toggles_scroll, 36)
 		right_panel.add_child(toggles_scroll)
 
 		var v_bar = toggles_scroll.get_v_scroll_bar()
@@ -413,7 +427,7 @@ func _ready() -> void:
 		dist_btn.pressed.connect(func():
 			var menu = null
 			if _right_panel != null:
-				menu = _right_panel.get_node_or_null("TogglesScroll/TogglesContainer/DistanceMenu")
+				menu = _right_panel.find_child("DistanceMenu", true, false)
 				if not menu:
 					menu = _right_panel.get_node_or_null("TogglesContainer/DistanceMenu")
 			if not menu:
@@ -534,12 +548,19 @@ func _ready() -> void:
 		imm_menu_container.add_child(announcer_btn)
 		_announcer_btn = announcer_btn
 
-		# Putting Camera Toggle Button
+		# Putting Camera Toggle Row (with explicit Setup gear button)
+		var putting_cam_row := HBoxContainer.new()
+		putting_cam_row.name = "PuttingCamRow"
+		putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		putting_cam_row.add_theme_constant_override("separation", 6)
+
 		var putting_cam_btn = Button.new()
 		putting_cam_btn.name = "PuttingCamButton"
 		putting_cam_btn.text = "Putting Cam: OFF"
-		putting_cam_btn.tooltip_text = "Toggle Putting Camera (Ball tracking for putt speed & direction, Right-click for Setup)"
-		putting_cam_btn.custom_minimum_size = Vector2(180, 52)
+		putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
+		putting_cam_btn.custom_minimum_size = Vector2(0, 52)
+		putting_cam_btn.clip_text = true
+		putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		apply_material_button_style(putting_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
 		_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
 		putting_cam_btn.pressed.connect(func():
@@ -555,7 +576,20 @@ func _ready() -> void:
 				open_camera_setup(true)
 				get_viewport().set_input_as_handled()
 		)
-		imm_menu_container.add_child(putting_cam_btn)
+		putting_cam_row.add_child(putting_cam_btn)
+
+		var putting_setup_btn := Button.new()
+		putting_setup_btn.name = "PuttingCamSetupButton"
+		putting_setup_btn.text = ""
+		putting_setup_btn.tooltip_text = "Putting Camera Setup"
+		putting_setup_btn.custom_minimum_size = Vector2(42, 52)
+		putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		apply_material_button_style(putting_setup_btn, Color(0.10, 0.15, 0.22, 0.90))
+		_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+		putting_setup_btn.pressed.connect(func(): open_camera_setup(true))
+		putting_cam_row.add_child(putting_setup_btn)
+
+		imm_menu_container.add_child(putting_cam_row)
 		_putting_cam_btn = putting_cam_btn
 
 		# Screen Offset Toggle & Slider
@@ -603,12 +637,19 @@ func _ready() -> void:
 		_train_menu_btn = train_menu_btn
 		_train_menu_container = train_menu_container
 
-		# Golfer Cam Toggle Button
+		# Golfer Cam Toggle Row (with explicit Setup gear button)
+		var golfer_cam_row := HBoxContainer.new()
+		golfer_cam_row.name = "GolferCamRow"
+		golfer_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		golfer_cam_row.add_theme_constant_override("separation", 6)
+
 		var golfer_cam_btn = Button.new()
 		golfer_cam_btn.name = "GolferCamButton"
 		golfer_cam_btn.text = "Golfer Cam: OFF"
-		golfer_cam_btn.tooltip_text = "Toggle Golfer Camera (Right-click for Setup)"
-		golfer_cam_btn.custom_minimum_size = Vector2(180, 52)
+		golfer_cam_btn.tooltip_text = "Toggle Golfer Camera (Click gear icon for Setup)"
+		golfer_cam_btn.custom_minimum_size = Vector2(0, 52)
+		golfer_cam_btn.clip_text = true
+		golfer_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		apply_material_button_style(golfer_cam_btn, Color(0.10, 0.20, 0.24, 0.90))
 		_UIIcons.apply_button_icon(golfer_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
 		golfer_cam_btn.pressed.connect(func():
@@ -624,8 +665,60 @@ func _ready() -> void:
 				open_camera_setup(false)
 				get_viewport().set_input_as_handled()
 		)
-		train_menu_container.add_child(golfer_cam_btn)
+		golfer_cam_row.add_child(golfer_cam_btn)
+
+		var golfer_setup_btn := Button.new()
+		golfer_setup_btn.name = "GolferCamSetupButton"
+		golfer_setup_btn.text = ""
+		golfer_setup_btn.tooltip_text = "Golfer Camera Setup"
+		golfer_setup_btn.custom_minimum_size = Vector2(42, 52)
+		golfer_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		apply_material_button_style(golfer_setup_btn, Color(0.10, 0.15, 0.22, 0.90))
+		_UIIcons.apply_button_icon(golfer_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+		golfer_setup_btn.pressed.connect(func(): open_camera_setup(false))
+		golfer_cam_row.add_child(golfer_setup_btn)
+
+		train_menu_container.add_child(golfer_cam_row)
 		_golfer_cam_btn = golfer_cam_btn
+
+		# Ball Impact Cam Toggle Row (with explicit Setup gear button)
+		var ball_cam_row := HBoxContainer.new()
+		ball_cam_row.name = "BallCamRow"
+		ball_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ball_cam_row.add_theme_constant_override("separation", 6)
+
+		var ball_cam_btn := Button.new()
+		ball_cam_btn.name = "BallCamButton"
+		ball_cam_btn.text = "Ball Cam: OFF"
+		ball_cam_btn.tooltip_text = "Toggle Ball / Clubface Impact Camera (Click gear icon for Setup)"
+		ball_cam_btn.custom_minimum_size = Vector2(0, 52)
+		ball_cam_btn.clip_text = true
+		ball_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		apply_material_button_style(ball_cam_btn, Color(0.10, 0.20, 0.24, 0.90))
+		_UIIcons.apply_button_icon(ball_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
+		ball_cam_btn.pressed.connect(func():
+			if not is_ball_camera_enabled():
+				set_ball_camera_visible(true)
+			elif is_ball_camera_minimized():
+				restore_ball_camera()
+			else:
+				set_ball_camera_visible(false)
+		)
+		ball_cam_row.add_child(ball_cam_btn)
+
+		var ball_setup_btn := Button.new()
+		ball_setup_btn.name = "BallCamSetupButton"
+		ball_setup_btn.text = ""
+		ball_setup_btn.tooltip_text = "Ball Impact Camera Setup"
+		ball_setup_btn.custom_minimum_size = Vector2(42, 52)
+		ball_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		apply_material_button_style(ball_setup_btn, Color(0.10, 0.15, 0.22, 0.90))
+		_UIIcons.apply_button_icon(ball_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+		ball_setup_btn.pressed.connect(open_ball_camera_setup)
+		ball_cam_row.add_child(ball_setup_btn)
+
+		train_menu_container.add_child(ball_cam_row)
+		_ball_cam_btn = ball_cam_btn
 
 		# Shot Analysis Toggle Button
 		var shot_analysis_btn = Button.new()
@@ -1084,56 +1177,14 @@ func set_data(data: Dictionary, is_final_rest: bool = false) -> void:
 						val = data[alias]
 						break
 
+			var allow_computed: bool = ComputedStatsEngine.is_enabled(data)
 			if has_shot:
 				var is_dynamic: bool = StatDefinitions.is_dynamic_stat(stat_id)
 				if val == null:
 					if not is_final_rest and "data" in child and str(child.data) != "---" and str(child.data) != "":
 						continue
 					if stat_id == "SmashFactor":
-						var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
-						var c_spd = _get_dict_metric_float(data, ["ClubSpeed"])
-						if b_spd > 0.0 and c_spd > 0.0 and _has_valid_dict_metric(data, ["ClubSpeed"]):
-							val = "%.2f" % (b_spd / c_spd)
-							is_computed = true
-						else:
-							val = "N/A"
-					elif stat_id == "FaceToPath":
-						var has_fa = _has_valid_dict_metric(data, ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"])
-						var has_cp = _has_valid_dict_metric(data, ["ClubPath", "Path", "RawClubPath"])
-						if has_fa and has_cp:
-							var fa = _get_dict_angle_float(data, ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"])
-							var cp = _get_dict_angle_float(data, ["ClubPath", "Path", "RawClubPath"])
-							var ftp = fa - cp
-							if absf(ftp) < 0.1:
-								val = "0.0 Sq"
-							elif ftp > 0.0:
-								val = "%.1f O" % ftp
-							else:
-								val = "%.1f C" % absf(ftp)
-							is_computed = true
-						else:
-							val = "N/A"
-					elif stat_id == "ClubSpeed":
-						var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
-						var sf = _get_dict_metric_float(data, ["SmashFactor"])
-						if b_spd > 0.0 and sf > 0.05 and _has_valid_dict_metric(data, ["SmashFactor"]):
-							var cs = b_spd / sf
-							val = "%.1f" % cs if is_imperial else "%.1f" % (cs * 0.44704)
-							is_computed = true
-						else:
-							val = "N/A"
-					elif not is_dynamic:
-						val = "N/A"
-					elif is_final_rest:
-						val = "---"
-					else:
-						continue
-				else:
-					var str_v = str(val).strip_edges()
-					if str_v == "---" and not is_dynamic:
-						val = "N/A"
-					elif stat_id == "SmashFactor":
-						if str_v in ["0", "0.0", "0.00", "---", "N/A"]:
+						if allow_computed:
 							var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
 							var c_spd = _get_dict_metric_float(data, ["ClubSpeed"])
 							if b_spd > 0.0 and c_spd > 0.0 and _has_valid_dict_metric(data, ["ClubSpeed"]):
@@ -1141,10 +1192,10 @@ func set_data(data: Dictionary, is_final_rest: bool = false) -> void:
 								is_computed = true
 							else:
 								val = "N/A"
-						elif str_v.is_valid_float() and float(str_v) <= 0.05:
+						else:
 							val = "N/A"
 					elif stat_id == "FaceToPath":
-						if str_v in ["---", "N/A"]:
+						if allow_computed:
 							var has_fa = _has_valid_dict_metric(data, ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"])
 							var has_cp = _has_valid_dict_metric(data, ["ClubPath", "Path", "RawClubPath"])
 							if has_fa and has_cp:
@@ -1160,17 +1211,78 @@ func set_data(data: Dictionary, is_final_rest: bool = false) -> void:
 								is_computed = true
 							else:
 								val = "N/A"
-					elif stat_id == "AttackAngle" or stat_id == "AngleOfAttack":
-						if str_v in ["0", "0.0", "+0.0", "-0.0", "---", "N/A"] or (str_v.is_valid_float() and absf(float(str_v)) < 0.001):
+						else:
 							val = "N/A"
 					elif stat_id == "ClubSpeed":
-						if str_v in ["0", "0.0", "---", "N/A"]:
+						if allow_computed:
 							var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
 							var sf = _get_dict_metric_float(data, ["SmashFactor"])
 							if b_spd > 0.0 and sf > 0.05 and _has_valid_dict_metric(data, ["SmashFactor"]):
 								var cs = b_spd / sf
 								val = "%.1f" % cs if is_imperial else "%.1f" % (cs * 0.44704)
 								is_computed = true
+							else:
+								val = "N/A"
+						else:
+							val = "N/A"
+					elif not is_dynamic:
+						val = "N/A"
+					elif is_final_rest:
+						val = "---"
+					else:
+						continue
+				else:
+					var str_v = str(val).strip_edges()
+					if str_v == "---" and not is_dynamic:
+						val = "N/A"
+					elif stat_id == "SmashFactor":
+						if str_v in ["0", "0.0", "0.00", "---", "N/A"]:
+							if allow_computed:
+								var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
+								var c_spd = _get_dict_metric_float(data, ["ClubSpeed"])
+								if b_spd > 0.0 and c_spd > 0.0 and _has_valid_dict_metric(data, ["ClubSpeed"]):
+									val = "%.2f" % (b_spd / c_spd)
+									is_computed = true
+								else:
+									val = "N/A"
+							else:
+								val = "N/A"
+						elif str_v.is_valid_float() and float(str_v) <= 0.05:
+							val = "N/A"
+					elif stat_id == "FaceToPath":
+						if str_v in ["---", "N/A"]:
+							if allow_computed:
+								var has_fa = _has_valid_dict_metric(data, ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"])
+								var has_cp = _has_valid_dict_metric(data, ["ClubPath", "Path", "RawClubPath"])
+								if has_fa and has_cp:
+									var fa = _get_dict_angle_float(data, ["FaceAngle", "ClubFaceAngle", "FaceToTarget", "RawFaceAngle"])
+									var cp = _get_dict_angle_float(data, ["ClubPath", "Path", "RawClubPath"])
+									var ftp = fa - cp
+									if absf(ftp) < 0.1:
+										val = "0.0 Sq"
+									elif ftp > 0.0:
+										val = "%.1f O" % ftp
+									else:
+										val = "%.1f C" % absf(ftp)
+									is_computed = true
+								else:
+									val = "N/A"
+							else:
+								val = "N/A"
+					elif stat_id == "AttackAngle" or stat_id == "AngleOfAttack":
+						if str_v in ["0", "0.0", "+0.0", "-0.0", "---", "N/A"] or (str_v.is_valid_float() and absf(float(str_v)) < 0.001):
+							val = "N/A"
+					elif stat_id == "ClubSpeed":
+						if str_v in ["0", "0.0", "---", "N/A"]:
+							if allow_computed:
+								var b_spd = _get_dict_metric_float(data, ["Speed", "BallSpeed"])
+								var sf = _get_dict_metric_float(data, ["SmashFactor"])
+								if b_spd > 0.0 and sf > 0.05 and _has_valid_dict_metric(data, ["SmashFactor"]):
+									var cs = b_spd / sf
+									val = "%.1f" % cs if is_imperial else "%.1f" % (cs * 0.44704)
+									is_computed = true
+								else:
+									val = "N/A"
 							else:
 								val = "N/A"
 						elif str_v.is_valid_float() and float(str_v) <= 0.01:
@@ -1256,6 +1368,8 @@ func on_ball_hit() -> void:
 		get_tree().create_timer(1.2).timeout.connect(func():
 			if _swing_frame_buffer != null:
 				_saved_swing_frames = _swing_frame_buffer.get_captured_frames()
+				_swing_capture_seq += 1
+				swing_frames_captured.emit(_swing_capture_seq)
 				if _detached_modal != null and is_instance_valid(_detached_modal) and _detached_modal.get("is_detached"):
 					if not _last_shot_data.is_empty():
 						var cam_active: bool = is_golfer_camera_enabled()
@@ -1264,6 +1378,18 @@ func on_ball_hit() -> void:
 						var modal_data = _prepare_modal_shot_data(_last_shot_data)
 						_detached_modal.update_shot_data(modal_data, _saved_swing_frames, is_suggestions_only)
 		)
+
+
+func get_saved_swing_frames() -> Array:
+	if not _saved_swing_frames.is_empty():
+		return _saved_swing_frames
+	if is_golfer_camera_enabled() and _swing_frame_buffer != null:
+		return _swing_frame_buffer.get_captured_frames()
+	return []
+
+
+func get_swing_capture_seq() -> int:
+	return _swing_capture_seq
 
 
 func _prepare_modal_shot_data(data: Dictionary) -> Dictionary:
@@ -1390,16 +1516,20 @@ func _format_shot_details_text(data: Dictionary) -> String:
 	lines.append("Launch Direction (HLA): %s°" % hla)
 	
 	var b_spin = str(data.get("BackSpin", "---"))
-	lines.append("Back Spin: %s rpm" % b_spin)
+	var bs_title = "* Back Spin *" if (b_spin not in ["---", "N/A"] and _is_stat_computed_from_dict("BackSpin", data)) else "Back Spin"
+	lines.append("%s: %s rpm" % [bs_title, b_spin])
 	
 	var s_spin = str(data.get("SideSpin", "---"))
-	lines.append("Side Spin: %s rpm" % s_spin)
+	var ss_title = "* Side Spin *" if (s_spin not in ["---", "N/A"] and _is_stat_computed_from_dict("SideSpin", data)) else "Side Spin"
+	lines.append("%s: %s rpm" % [ss_title, s_spin])
 	
 	var t_spin = str(data.get("TotalSpin", "---"))
-	lines.append("Total Spin: %s rpm" % t_spin)
+	var ts_title = "* Total Spin *" if (t_spin not in ["---", "N/A"] and _is_stat_computed_from_dict("TotalSpin", data)) else "Total Spin"
+	lines.append("%s: %s rpm" % [ts_title, t_spin])
 	
 	var s_axis = str(data.get("SpinAxis", "---"))
-	lines.append("Spin Axis: %s°" % s_axis)
+	var sa_title = "* Spin Axis *" if (s_axis not in ["---", "N/A"] and _is_stat_computed_from_dict("SpinAxis", data)) else "Spin Axis"
+	lines.append("%s: %s°" % [sa_title, s_axis])
 	
 	if data.has("ClubSpeed") and str(data["ClubSpeed"]) != "---" and str(data["ClubSpeed"]) != "N/A":
 		var cs_title = "* Club Speed *" if _is_stat_computed_from_dict("ClubSpeed", data) else "Club Speed"
@@ -1419,7 +1549,8 @@ func _format_shot_details_text(data: Dictionary) -> String:
 	if (data.has("AttackAngle") or data.has("AngleOfAttack")):
 		var aoa_val = str(data.get("AttackAngle", data.get("AngleOfAttack", "")))
 		if aoa_val != "---" and aoa_val != "N/A" and aoa_val != "" and aoa_val != "0.0":
-			lines.append("Attack Angle: %s°" % aoa_val)
+			var aoa_title = "* Attack Angle *" if _is_stat_computed_from_dict("AttackAngle", data) else "Attack Angle"
+			lines.append("%s: %s°" % [aoa_title, aoa_val])
 	
 	return "\n".join(lines)
 
@@ -1450,6 +1581,7 @@ func _ensure_last_shot_data() -> bool:
 
 func trigger_swing_replay_modal(data: Dictionary) -> void:
 	var cam_active: bool = is_golfer_camera_enabled()
+	var ball_cam_active: bool = is_ball_camera_enabled()
 	var analysis_active: bool = is_shot_analysis_enabled()
 
 	# Strictly ensure the ball is not currently mid-flight
@@ -1473,7 +1605,7 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 				KeybindingManager.focus_first_control(_prev_shot_popup)
 		return
 
-	if not cam_active and not analysis_active:
+	if not cam_active and not ball_cam_active and not analysis_active:
 		if _prev_shot_popup != null:
 			if _prev_shot_data_label != null:
 				_prev_shot_data_label.text = _format_shot_details_text(data)
@@ -1489,15 +1621,18 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 	# If detached window is already open, focus it and update shot data
 	if _detached_window != null and is_instance_valid(_detached_window) and _detached_modal != null and is_instance_valid(_detached_modal):
 		_detached_window.grab_focus()
-		var is_suggestions_only: bool = not cam_active and analysis_active
+		var is_suggestions_only: bool = not cam_active and not ball_cam_active and analysis_active
 		var recorded_frames: Array[Dictionary] = []
-		if not is_suggestions_only:
+		if cam_active:
 			if not _saved_swing_frames.is_empty():
 				recorded_frames = _saved_swing_frames.duplicate()
 			elif _swing_frame_buffer != null:
 				recorded_frames = _swing_frame_buffer.get_captured_frames()
+		var impact_frames: Array[Dictionary] = []
+		if ball_cam_active:
+			impact_frames = _get_ball_impact_replay_frames()
 		var modal_data = _prepare_modal_shot_data(data)
-		_detached_modal.update_shot_data(modal_data, recorded_frames, is_suggestions_only)
+		_detached_modal.update_shot_data(modal_data, recorded_frames, is_suggestions_only, impact_frames, ball_cam_active)
 		return
 
 	# Do not overwrite if attached replay modal is already open
@@ -1513,12 +1648,15 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 		modal.attach_requested.connect(func(): _attach_swing_replay_modal(modal))
 
 		var recorded_frames: Array[Dictionary] = []
-		var is_suggestions_only: bool = not cam_active and analysis_active
-		if not is_suggestions_only:
+		var is_suggestions_only: bool = not cam_active and not ball_cam_active and analysis_active
+		if cam_active:
 			if not _saved_swing_frames.is_empty():
 				recorded_frames = _saved_swing_frames.duplicate()
 			elif _swing_frame_buffer != null:
 				recorded_frames = _swing_frame_buffer.get_captured_frames()
+		var impact_frames: Array[Dictionary] = []
+		if ball_cam_active:
+			impact_frames = _get_ball_impact_replay_frames()
 		
 		var modal_data = _prepare_modal_shot_data(data)
 		var should_detach = false
@@ -1526,7 +1664,7 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 			should_detach = true
 
 		if should_detach:
-			modal.setup_modal(modal_data, recorded_frames, is_suggestions_only)
+			modal.setup_modal(modal_data, recorded_frames, is_suggestions_only, impact_frames, ball_cam_active)
 			_detach_swing_replay_modal(modal)
 		else:
 			var club_sel = _get_club_selector_node()
@@ -1534,7 +1672,7 @@ func trigger_swing_replay_modal(data: Dictionary) -> void:
 				club_sel.close_grid()
 			modal.z_index = 500
 			$OverlayLayer.add_child(modal)
-			modal.setup_modal(modal_data, recorded_frames, is_suggestions_only)
+			modal.setup_modal(modal_data, recorded_frames, is_suggestions_only, impact_frames, ball_cam_active)
 
 
 func _detach_swing_replay_modal(modal: Control) -> void:
@@ -1731,6 +1869,8 @@ func _get_dict_angle_float(dict: Dictionary, keys: Array, default_val: float = 0
 func _is_stat_computed_from_dict(stat_id: String, d: Dictionary) -> bool:
 	if d.has("_computed_stats") and d["_computed_stats"] is Array:
 		return stat_id in d["_computed_stats"]
+	if not ComputedStatsEngine.is_enabled(d):
+		return false
 
 	if stat_id == "SmashFactor":
 		var direct_smash: bool = d.has("SmashFactor") and str(d["SmashFactor"]) not in ["", "0", "0.0", "0.00", "---", "N/A"] and float(str(d["SmashFactor"])) > 0.05
@@ -2328,9 +2468,28 @@ func _setup_prev_shot_ui() -> void:
 	add_child(_prev_shot_popup)
 
 
+func _get_ball_impact_replay_frames() -> Array[Dictionary]:
+	var frames: Array[Dictionary] = []
+	if not is_ball_camera_enabled() or not has_node("/root/CameraFeedManager"):
+		return frames
+	var cfm = get_node("/root/CameraFeedManager")
+	var buf = cfm.get_frame_buffer("ball")
+	if buf != null and buf.has_method("freeze_snapshot"):
+		var snap = buf.freeze_snapshot()
+		if snap is Array and not snap.is_empty():
+			for entry in snap:
+				if entry is Dictionary:
+					frames.append(entry)
+			return frames
+	var last_img: Image = cfm.get_last_image("ball")
+	if last_img != null and not last_img.is_empty():
+		frames.append({"image": last_img.duplicate(), "timestamp_usec": Time.get_ticks_usec()})
+	return frames
+
+
 func _update_prev_shot_analysis_visibility() -> void:
 	if _prev_shot_btn != null:
-		var cam_active: bool = is_golfer_camera_enabled()
+		var cam_active: bool = is_golfer_camera_enabled() or is_ball_camera_enabled()
 		var analysis_active: bool = is_shot_analysis_enabled()
 		_prev_shot_btn.visible = cam_active or analysis_active
 		call_deferred("_update_hud_focus_neighbors")
@@ -2905,6 +3064,15 @@ func _setup_golfer_camera_ui() -> void:
 	status_dot.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CRIMSON)
 	header.add_child(status_dot)
 
+	var golfer_popout_btn := Button.new()
+	golfer_popout_btn.name = "PopoutCameraButton"
+	golfer_popout_btn.text = "↗"
+	golfer_popout_btn.tooltip_text = "Pop out to separate monitor window"
+	golfer_popout_btn.custom_minimum_size = Vector2(44, 44)
+	apply_material_button_style(golfer_popout_btn, Color(0.14, 0.28, 0.44, 0.92))
+	golfer_popout_btn.pressed.connect(_pop_out_golfer_camera)
+	header.add_child(golfer_popout_btn)
+
 	_camera_minimize_btn = Button.new()
 	_camera_minimize_btn.name = "MinimizeCameraButton"
 	_camera_minimize_btn.text = "_"
@@ -3078,6 +3246,24 @@ func _setup_golfer_camera_ui() -> void:
 	_golfer_cam_panel.add_child(main_vbox)
 	$OverlayLayer.add_child(_golfer_cam_panel)
 
+	# Ball / Clubface Impact Camera Panel (docked in the same stats-panel slot as Golfer Camera)
+	_ball_cam_panel = BallImpactCamClass.new()
+	_ball_cam_panel.position = Vector2(30, 352)
+	_ball_cam_panel.visibility_changed_custom.connect(func(is_on: bool):
+		_is_ball_cam_enabled = is_on
+		if not is_on:
+			_is_ball_cam_minimized = false
+		_update_ball_cam_button_state()
+		_update_restore_pill_visibility()
+		_update_button_shifts()
+		ball_cam_enabled_changed.emit(is_on)
+	)
+	_ball_cam_panel.minimize_requested.connect(minimize_ball_camera)
+	_ball_cam_panel.popped_out_changed.connect(func(_popped: bool):
+		_update_button_shifts()
+	)
+	$OverlayLayer.add_child(_ball_cam_panel)
+
 	# Floating restore pill (visible only when camera is minimized & recording)
 	_camera_restore_pill = Button.new()
 	_camera_restore_pill.name = "CameraRestorePill"
@@ -3124,6 +3310,29 @@ func _setup_golfer_camera_ui() -> void:
 	_camera_restore_pill.pressed.connect(restore_camera)
 	$OverlayLayer.add_child(_camera_restore_pill)
 
+	# Floating restore pill for Ball Impact Cam when minimized
+	_ball_cam_restore_pill = Button.new()
+	_ball_cam_restore_pill.name = "BallCamRestorePill"
+	_ball_cam_restore_pill.text = "Ball Cam [REC]"
+	_UIIcons.apply_button_icon(_ball_cam_restore_pill, "camera_eye", 15, ThemeManager.COLOR_ACCENT_CYAN)
+	_ball_cam_restore_pill.tooltip_text = "Ball Impact Cam is active in background. Click to expand."
+	_ball_cam_restore_pill.visible = false
+	_ball_cam_restore_pill.custom_minimum_size = Vector2(170, 42)
+	_ball_cam_restore_pill.anchor_left = 0.0
+	_ball_cam_restore_pill.anchor_right = 0.0
+	_ball_cam_restore_pill.anchor_top = 1.0
+	_ball_cam_restore_pill.anchor_bottom = 1.0
+	_ball_cam_restore_pill.offset_left = 30
+	_ball_cam_restore_pill.offset_top = -160
+	_ball_cam_restore_pill.offset_right = 200
+	_ball_cam_restore_pill.offset_bottom = -118
+	_ball_cam_restore_pill.add_theme_font_size_override("font_size", 13)
+	_ball_cam_restore_pill.add_theme_stylebox_override("normal", pill_style.duplicate())
+	_ball_cam_restore_pill.add_theme_stylebox_override("hover", pill_hover.duplicate())
+	_ball_cam_restore_pill.add_theme_stylebox_override("pressed", pill_pressed.duplicate())
+	_ball_cam_restore_pill.pressed.connect(restore_ball_camera)
+	$OverlayLayer.add_child(_ball_cam_restore_pill)
+
 
 var _hud_elements_suppressed: bool = false
 
@@ -3145,8 +3354,14 @@ func set_hud_elements_visible(is_vis: bool) -> void:
 
 
 func _update_restore_pill_visibility() -> void:
+	var golfer_pill_vis := (_is_golfer_cam_minimized or _is_putting_cam_minimized) and not _hud_elements_suppressed
 	if _camera_restore_pill != null and is_instance_valid(_camera_restore_pill):
-		_camera_restore_pill.visible = (_is_golfer_cam_minimized or _is_putting_cam_minimized) and not _hud_elements_suppressed
+		_camera_restore_pill.visible = golfer_pill_vis
+	if _ball_cam_restore_pill != null and is_instance_valid(_ball_cam_restore_pill):
+		_ball_cam_restore_pill.visible = _is_ball_cam_enabled and _is_ball_cam_minimized and not _hud_elements_suppressed
+		var left_x := 220 if golfer_pill_vis else 30
+		_ball_cam_restore_pill.offset_left = left_x
+		_ball_cam_restore_pill.offset_right = left_x + 170
 
 
 func _get_autoload(autoload_name: String) -> Node:
@@ -3229,8 +3444,11 @@ func _on_club_selected(club_name: String) -> void:
 
 
 func is_camera_modal_open() -> bool:
-	var cam_active = (_is_golfer_cam_enabled and not _is_golfer_cam_minimized) or (_is_putting_cam_enabled and not _is_putting_cam_minimized)
-	return cam_active and _golfer_cam_panel != null and _golfer_cam_panel.visible
+	var golfer_active = ((_is_golfer_cam_enabled and not _is_golfer_cam_minimized) or (_is_putting_cam_enabled and not _is_putting_cam_minimized)) \
+		and _golfer_cam_panel != null and _golfer_cam_panel.visible
+	var ball_active = _is_ball_cam_enabled and not _is_ball_cam_minimized \
+		and _ball_cam_panel != null and _ball_cam_panel.visible
+	return golfer_active or ball_active
 
 
 func is_golfer_camera_modal_open() -> bool:
@@ -3243,6 +3461,108 @@ func is_putting_camera_modal_open() -> bool:
 
 func is_golfer_camera_enabled() -> bool:
 	return _is_golfer_cam_enabled
+
+
+func is_ball_camera_enabled() -> bool:
+	return _is_ball_cam_enabled
+
+
+func is_ball_camera_minimized() -> bool:
+	return _is_ball_cam_minimized
+
+
+func set_ball_camera_visible(enabled: bool) -> void:
+	if enabled:
+		_is_ball_cam_enabled = true
+		_is_ball_cam_minimized = false
+		_stats_were_visible_before_ball_cam = is_stats_visible()
+		if is_stats_visible():
+			set_stats_visible(false)
+	else:
+		_is_ball_cam_enabled = false
+		_is_ball_cam_minimized = false
+		if _stats_were_visible_before_ball_cam and not is_stats_visible() and not is_camera_modal_open():
+			set_stats_visible(true)
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		_ball_cam_panel.set_camera_active(enabled)
+	_update_restore_pill_visibility()
+	_update_ball_cam_button_state()
+	_update_button_shifts()
+	_update_prev_shot_analysis_visibility()
+
+
+func minimize_ball_camera() -> void:
+	if not _is_ball_cam_enabled:
+		return
+	_is_ball_cam_minimized = true
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		_ball_cam_panel.set_minimized(true)
+	if _stats_were_visible_before_ball_cam and not is_stats_visible() and not is_camera_modal_open():
+		set_stats_visible(true)
+	_update_restore_pill_visibility()
+	_update_ball_cam_button_state()
+	_update_button_shifts()
+
+
+func restore_ball_camera() -> void:
+	if not _is_ball_cam_enabled:
+		set_ball_camera_visible(true)
+		return
+	_is_ball_cam_minimized = false
+	_stats_were_visible_before_ball_cam = is_stats_visible()
+	if is_stats_visible():
+		set_stats_visible(false)
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		_ball_cam_panel.set_minimized(false)
+	_update_restore_pill_visibility()
+	_update_ball_cam_button_state()
+	_update_button_shifts()
+
+
+func _update_ball_cam_button_state() -> void:
+	if _ball_cam_btn != null and is_instance_valid(_ball_cam_btn):
+		if not _is_ball_cam_enabled:
+			_ball_cam_btn.text = "Ball Cam: OFF"
+			apply_material_button_style(_ball_cam_btn, Color(0.10, 0.20, 0.24, 0.90))
+		elif _is_ball_cam_minimized:
+			_ball_cam_btn.text = "Ball Cam: MIN [REC]"
+			apply_material_button_style(_ball_cam_btn, Color(0.10, 0.28, 0.40, 0.94))
+		else:
+			_ball_cam_btn.text = "Ball Cam: ON"
+			apply_material_button_style(_ball_cam_btn, Color(0.05, 0.42, 0.28, 0.92))
+
+
+func open_ball_camera_setup() -> void:
+	if not _is_ball_cam_enabled:
+		set_ball_camera_visible(true)
+	elif _is_ball_cam_minimized:
+		restore_ball_camera()
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		_ball_cam_panel._toggle_setup_dialog()
+
+
+func _pop_out_golfer_camera() -> void:
+	if _golfer_popout_window != null and is_instance_valid(_golfer_popout_window):
+		return
+	var cam_id := "putter" if _is_putting_cam_enabled else "swing"
+	var win_title := "Putting Camera" if _is_putting_cam_enabled else "Golfer Swing Camera"
+	CameraPopoutWindowClass.prepare_native_subwindows(get_tree())
+	_golfer_popout_window = CameraPopoutWindowClass.new(cam_id, win_title)
+	_golfer_popout_window.dock_requested.connect(func(_id: String):
+		if _golfer_popout_window != null and is_instance_valid(_golfer_popout_window):
+			_golfer_popout_window.queue_free()
+		_golfer_popout_window = null
+		if _golfer_cam_panel != null and (_is_golfer_cam_enabled or _is_putting_cam_enabled):
+			_golfer_cam_panel.visible = true
+		_update_button_shifts()
+	)
+	get_tree().root.add_child(_golfer_popout_window)
+	if _camera_feed_rect != null:
+		_golfer_popout_window.bind_texture(_camera_feed_rect.texture, _camera_feed_rect.material)
+	if _golfer_cam_panel != null:
+		_golfer_cam_panel.visible = false
+	_update_button_shifts()
+	_golfer_popout_window.open_native()
 
 
 func is_golfer_camera_minimized() -> bool:
@@ -5602,7 +5922,7 @@ func _update_hit_distance_button_state() -> void:
 		return
 	var menu = null
 	if _right_panel != null:
-		menu = _right_panel.get_node_or_null("TogglesScroll/TogglesContainer/DistanceMenu")
+		menu = _right_panel.find_child("DistanceMenu", true, false)
 		if not menu:
 			menu = _right_panel.get_node_or_null("TogglesContainer/DistanceMenu")
 	if not menu:
@@ -5616,18 +5936,29 @@ func _update_hit_distance_button_state() -> void:
 		apply_material_button_style(_dist_btn, Color(0.32, 0.14, 0.36, 0.90))
 
 
+func _is_hit_menu_enabled() -> bool:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs.range_settings != null:
+			if gs.range_settings.settings.has("debug_show_hit_distance") and bool(gs.range_settings.debug_show_hit_distance.value):
+				return true
+			if gs.range_settings.settings.has("demo_mode_enabled") and bool(gs.range_settings.demo_mode_enabled.value):
+				var lm := get_node_or_null("/root/LaunchMonitorManager")
+				if lm == null or not bool(lm.is_ready):
+					var st := str(lm.status).to_lower() if lm != null else ""
+					if not (st.contains("connected") and not st.contains("disconnected")) and st != "ready":
+						return true
+	return false
+
+
 func _update_hit_distance_button_visibility() -> void:
 	if _dist_btn == null or not is_instance_valid(_dist_btn):
 		return
-	var enabled := false
-	if has_node("/root/GlobalSettings"):
-		var gs = get_node("/root/GlobalSettings")
-		if gs.range_settings != null and gs.range_settings.settings.has("debug_show_hit_distance"):
-			enabled = bool(gs.range_settings.debug_show_hit_distance.value)
+	var enabled := _is_hit_menu_enabled()
 	_dist_btn.visible = enabled
 	var menu = null
 	if _right_panel != null:
-		menu = _right_panel.get_node_or_null("TogglesScroll/TogglesContainer/DistanceMenu")
+		menu = _right_panel.find_child("DistanceMenu", true, false)
 		if not menu:
 			menu = _right_panel.get_node_or_null("TogglesContainer/DistanceMenu")
 	if not menu:
@@ -5640,14 +5971,24 @@ func _update_hit_distance_button_visibility() -> void:
 
 
 func toggle_distance_menu() -> void:
-	var enabled := false
-	if has_node("/root/GlobalSettings"):
-		var gs = get_node("/root/GlobalSettings")
-		if gs.range_settings != null and gs.range_settings.settings.has("debug_show_hit_distance"):
-			enabled = bool(gs.range_settings.debug_show_hit_distance.value)
-	if not enabled:
+	if not _is_hit_menu_enabled():
 		return
 	if _dist_btn != null and is_instance_valid(_dist_btn):
+		var menu = null
+		if _right_panel != null:
+			menu = _right_panel.find_child("DistanceMenu", true, false)
+			if not menu:
+				menu = _right_panel.get_node_or_null("TogglesContainer/DistanceMenu")
+		if not menu:
+			menu = get_node_or_null("DistanceMenu")
+		if _toggles_scroll != null and is_instance_valid(_toggles_scroll) and not _toggles_scroll.visible:
+			if _hide_helpers_btn != null and is_instance_valid(_hide_helpers_btn):
+				_hide_helpers_btn.emit_signal("pressed")
+			else:
+				_toggles_scroll.visible = true
+				_update_helpers_scroll_layout()
+			if menu != null and menu.visible:
+				return
 		_dist_btn.emit_signal("pressed")
 
 
@@ -6018,7 +6359,7 @@ func _update_helpers_scroll_layout() -> void:
 
 	if has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("helpers_panel"):
 		return
-	_right_panel.offset_left = -280 - shift - dist_shift
+	_right_panel.offset_left = -296 - shift - dist_shift
 
 
 func get_grid_canvas() -> Control:
@@ -6060,6 +6401,11 @@ func _register_hud_layout_groups() -> void:
 	if _golfer_cam_panel != null and is_instance_valid(_golfer_cam_panel):
 		hlm.register_group("golfer_camera", "Golfer Camera", _golfer_cam_panel, {
 			"default_window_size": Vector2i(400, 380)
+		})
+
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		hlm.register_group("ball_impact_camera", "Ball Impact Camera", _ball_cam_panel, {
+			"default_window_size": Vector2i(420, 420)
 		})
 
 	var bottom_bar := get_node_or_null("BottomBarContainer") as Control

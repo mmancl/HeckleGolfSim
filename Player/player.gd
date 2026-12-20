@@ -413,6 +413,8 @@ func _on_ball_rest() -> void:
 
 
 func get_ball_state():
+	if ball == null:
+		return PhysicsEnums.BallState.REST
 	return ball.state
 
 

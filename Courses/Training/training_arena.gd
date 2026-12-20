@@ -2883,6 +2883,9 @@ func _update_stats_display(is_final_rest: bool = true) -> void:
 			val = "%.1f deg" % float(val)
 		if child.has_method("set_data"):
 			child.call("set_data", val)
+		if child.has_method("set_label"):
+			var base_lbl := str(stat_def.get("short_label", child.name))
+			child.call("set_label", ShotFormatter.format_stat_label(child.name, base_lbl, _display_data, val))
 
 
 func _toggle_music() -> void:

@@ -56,8 +56,6 @@ public static class SquareShotDataMapper
             data["ClubSpeed"] = clubSpeedMph;
             if (metrics.SmashFactor > 0)
                 data["SmashFactor"] = metrics.SmashFactor;
-            else if (clubSpeedMph > 0 && speedMph > 0)
-                data["SmashFactor"] = speedMph / clubSpeedMph;
         }
         else if (metrics.SmashFactor > 0)
         {
@@ -85,10 +83,6 @@ public static class SquareShotDataMapper
             if (metrics.HasDynamicLoft)
             {
                 data["DynamicLoft"] = metrics.DynamicLoft;
-            }
-            if (metrics.HasFaceAngle && metrics.HasClubPath)
-            {
-                data["FaceToPath"] = metrics.FaceAngle - metrics.ClubPath;
             }
         }
 

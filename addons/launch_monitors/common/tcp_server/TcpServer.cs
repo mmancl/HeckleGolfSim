@@ -318,15 +318,15 @@ public partial class TcpServer : Node
 					hitData["ClubSpeed"] = clubSpeed;
 				}
 
-				// Compute SmashFactor if missing or invalid
-				float smash = 0f;
+				// Preserve SmashFactor only if directly reported (> 0.05); remove dummy 0.0 so ShotFormatter handles computed stats setting
 				if (hitData.TryGetValue("SmashFactor", out var sfCheck))
 				{
+					float smash = 0f;
 					try { smash = sfCheck.AsSingle(); } catch { smash = 0f; }
-				}
-				if (smash <= 0.05f && ballSpeed > 0f && clubSpeed > 0f)
-				{
-					hitData["SmashFactor"] = ballSpeed / clubSpeed;
+					if (smash <= 0.05f)
+					{
+						hitData.Remove("SmashFactor");
+					}
 				}
 
 				if (ballSpeed <= 0.1f)

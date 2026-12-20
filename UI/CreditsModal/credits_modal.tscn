@@ -224,7 +224,7 @@ layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
-text = "This simulator was forked and evolved from [b]OpenShotGolf[/b] (by [b]jhauck2[/b]), which provided foundational architecture for launch monitor connectivity and golf simulation under the MIT License.
+text = "This simulator was forked and evolved from [b]OpenShotGolf[/b] (by [b]jhauck2[/b]), which provided foundational architecture for launch monitor connectivity and golf simulation under the GNU General Public License v2 (GPL-2.0).
 
 Physics modeling incorporates the [b]OpenFairway[/b] realistic Reynolds-number golf ball aerodynamics and rollout physics engine by Jesse Inman and Jakobi."
 fit_content = true
@@ -263,18 +263,22 @@ text = "Heckle Golf Simulator is built using outstanding open-source technologie
 • [b]Godot Engine[/b] ([url=https://godotengine.org/]godotengine.org[/url]) - High-performance open-source 2D & 3D game engine (MIT License). Copyright © 2014-present Godot Engine contributors; Copyright © 2007-2014 Juan Linietsky, Ariel Manzur.
 • [b]OpenFairway[/b] ([url=https://github.com/jesseincode/OpenFairway]github.com/jesseincode/OpenFairway[/url]) - Realistic Reynolds-number golf ball aerodynamics and rollout physics engine by Jesse Inman / Jakobi (MIT License).
 • [b]Jolt Physics 3D[/b] ([url=https://github.com/jrouwe/JoltPhysics]github.com/jrouwe/JoltPhysics[/url]) - Advanced 3D physics and collision solver by Jorrit Rouwe (MIT License).
-• [b]Google MediaPipe & TensorFlow.js[/b] ([url=https://developers.google.com/mediapipe]developers.google.com/mediapipe[/url]) - Golfer skeleton pose estimation & swing tempo analysis (Apache License 2.0). Copyright © Google LLC.
+• [b]Google MediaPipe & Firebase[/b] ([url=https://developers.google.com/mediapipe]developers.google.com/mediapipe[/url], [url=https://firebase.google.com/]firebase.google.com[/url]) - On-device golfer pose estimation & optional cloud sync/multiplayer services (Apache License 2.0). Copyright © Google LLC.
+• [b]Google.Protobuf & Tmds.DBus[/b] - Protocol buffer serialization ([url=https://github.com/protocolbuffers/protobuf]BSD 3-Clause[/url], Copyright © Google Inc.) and Linux BlueZ D-Bus BLE transport ([url=https://github.com/tmds/Tmds.DBus]MIT License[/url], Copyright © Tom Deseyn).
 • [b]Sky3D Dynamic Environment[/b] ([url=https://github.com/CoryPetkovsek/godot-sky3d]github.com/CoryPetkovsek/godot-sky3d[/url]) - Procedural sky and atmosphere system by Cory Petkovsek and J. Cuéllar (MIT License).
   — [i]Milky Way Texture[/i]: \"The Milky Way panorama\" by ESO/S. Brunier, licensed under [url=https://creativecommons.org/licenses/by/4.0/]CC BY 4.0[/url] and used in original and modified forms ([url=https://www.eso.org/public/images/eso0932a/]ESO Archive[/url]).
   — [i]Moon Texture[/i]: Copyright © 2019 GPoSM (MIT License).
 • [b]Terrain3D[/b] ([url=https://github.com/CoryPetkovsek/godot-terrain3d]github.com/CoryPetkovsek/godot-terrain3d[/url]) - High-performance editable terrain system by Cory Petkovsek, Roope Palmroos, and Contributors (MIT License).
 • [b]Phantom Camera[/b] ([url=https://github.com/ramok/phantom-camera]github.com/ramok/phantom-camera[/url]) - Dynamic camera controls by Marcus Skov (MIT License).
+• [b]Cosmo Tree Gen[/b] - Procedural 3D foliage and tree generation. Copyright © 2026 CosmonautFrog (MIT License).
+• [b]square_camera_feed[/b] (based on [url=https://github.com/moexx399/square_impact]square_impact[/url]) - Optional read-only Square impact camera replay bridge. Upstream Copyright © 2026 Brandon Moe (MIT License).
 • [b]Garmin Approach R10 BLE Protocol Adapter[/b] ([url=https://github.com/mholow/gsp-r10-adapter]github.com/mholow/gsp-r10-adapter[/url]) - Direct Bluetooth Low Energy GATT communication sequence, COBS frame encoding/decoding, and protobuf messaging specs based on the open-source adapter by Mark Holowka / mholow (MIT License).
 • [b]PBR Textures & 3D Foliage[/b] - Materials sourced from [url=https://ambientcg.com/]ambientCG.com[/url] and Shapespark low-poly plants, dedicated to the public domain under [url=https://creativecommons.org/publicdomain/zero/1.0/]Creative Commons CC0 1.0 Universal[/url].
 • [b]Typography[/b] - Display headings in [b]Barlow Condensed[/b], UI copy in [b]Plus Jakarta Sans[/b], and telemetry readouts in [b]JetBrains Mono[/b] (SIL Open Font License 1.1).
-• [b]Music & Soundtracks[/b] - Minigame music: Music from #Uppbeat (free for Creators!):
+• [b]Sound Effects & Music[/b] - Select golf impact/bounce SFX derived from Mike Koenig (SoundBible, CC BY 3.0), lmbubec (Freesound), and Veloren open-source audio assets. Minigame music: Music from #Uppbeat (free for Creators!):
   — [i]8beatz[/i] (by 21 On The Block): [url=https://uppbeat.io/t/21-on-the-block/8beatz]https://uppbeat.io/t/21-on-the-block/8beatz[/url]
-  — [i]Boogie[/i] (by Pecan Pie): [url=https://uppbeat.io/t/pecan-pie/boogie]https://uppbeat.io/t/pecan-pie/boogie[/url]"
+  — [i]Boogie[/i] (by Pecan Pie): [url=https://uppbeat.io/t/pecan-pie/boogie]https://uppbeat.io/t/pecan-pie/boogie[/url]
+• [b]Full Third-Party Notices[/b] - Complete copyright notices and license texts are available in [url=https://github.com/mmancl/HeckleGolfSim/blob/main/THIRD_PARTY_LICENSES.md]THIRD_PARTY_LICENSES.md[/url]."
 fit_content = true
 
 [node name="HardwareCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
@@ -298,9 +302,9 @@ theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
 text = "• [b]Non-Affiliation Disclaimer[/b]: Heckle Golf Simulator is an independent, community-driven, open-source project. It is [b]NOT[/b] affiliated with, endorsed by, sponsored by, authorized by, or in any way officially connected with [b]Square Golf[/b] (SquareGolf Co., Ltd.), [b]GSPro[/b] (FlightPath Golf LLC), [b]Garmin Ltd.[/b], [b]PiTrac[/b], [b]SkyTrak[/b], [b]Bushnell Golf[/b], [b]TrackMan[/b], [b]Foresight Sports[/b], [b]FlightScope[/b], [b]Rapsodo[/b], [b]Full Swing Golf[/b], [b]Uneekor[/b], or any of their respective subsidiaries or affiliates.
 
-• [b]Trademarks & Nominative Fair Use[/b]: All product names, trademarks, logos, registered trademarks, and brand names referenced in this software or documentation are the property of their respective owners. The use of brand names (such as \"Square Golf Launch Monitor\" or \"GSPro Open Connect v1\") is solely for technical identification, compatibility description, and interoperability purposes under nominative fair use principles.
+• [b]Trademarks & Nominative Fair Use[/b]: All product names, trademarks, logos, registered trademarks, and brand names referenced in this software or documentation are the property of their respective owners. The use of brand names (such as \"Square Golf Launch Monitor\", \"Square Omni\", \"Garmin Approach R10/R50\", \"FSX\", or \"GSPro Open Connect v1\") is solely for technical identification, compatibility description, and interoperability purposes under nominative fair use principles.
 
-• [b]Clean-Room Interoperability[/b]: Device connectivity in Heckle Golf Simulator utilizes open wireless Bluetooth Low Energy (BLE) GATT protocols and local TCP/IP socket network streams. [b]No proprietary software, binary drivers, decompiled copyrighted source code, firmware, or official manufacturer SDKs are packaged, copied, or distributed with this repository.[/b]"
+• [b]Clean-Room Interoperability[/b]: Device connectivity in Heckle Golf Simulator utilizes open wireless Bluetooth Low Energy (BLE) GATT protocols, local TCP/IP socket network streams, local CSV monitoring, and optional read-only USB camera capture (via the bundled [i]square_camera_feed[/i] bridge, derived from the open-source MIT [i]square_impact[/i] project, used at your own risk). [b]No proprietary software, binary drivers, decompiled copyrighted source code, firmware, or official manufacturer SDKs are packaged, copied, or distributed with this repository.[/b]"
 fit_content = true
 
 [node name="CourseDataCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]
@@ -390,18 +394,18 @@ theme_override_constants/separation = 10
 layout_mode = 2
 theme_override_colors/font_color = Color(0.4, 0.85, 0.7, 1)
 theme_override_font_sizes/font_size = 18
-text = "Privacy & Local Data Storage"
+text = "Privacy, Local Storage & Optional Cloud Sync"
 
 [node name="PrivacyText" type="RichTextLabel" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox/PrivacyCard/PrivacyVBox"]
 layout_mode = 2
 theme_override_colors/default_color = Color(0.9, 0.93, 0.96, 1)
 theme_override_font_sizes/normal_font_size = 14
 bbcode_enabled = true
-text = "• [b]100% Local Device Storage[/b]: Heckle Golf Simulator values player privacy. All player profiles, handicaps, optional email addresses, and shot statistics are stored strictly on your local device.
+text = "• [b]Offline-First Local Storage[/b]: Heckle Golf Simulator works completely offline without an account. By default, player profiles, handicaps, settings, and shot statistics are stored locally on your device. AI swing camera tracking runs strictly on-device via Google MediaPipe — no camera video or images are uploaded.
 
-• [b]No Cloud Servers or Tracking[/b]: The simulator does not operate cloud databases or tracking servers. We do not collect, transmit, sell, or rent your personal information to third parties.
+• [b]Optional Cloud & Online Services (Google Firebase)[/b]: If you choose to sign in or use online features (Cloud Profile Sync, Online Multiplayer, Public Leaderboards, Tournaments, Shared Careers, Linked Accounts, or the Web Player Portal), your account credentials, display name, and synced gameplay stats are stored securely using Google Firebase. We never sell or rent your data, and the game client contains no third-party ad tracking.
 
-• [b]User-Controlled Email Export[/b]: When you choose to export scorecards or shot stats via email, the application prepares a local file and opens your operating system's default email client. No emails are sent automatically in the background, and you retain full control over whether to send the draft and who receives it."
+• [b]Privacy Controls & Account Deletion[/b]: Public leaderboard visibility (display name & scores only — never your email) can be disabled at any time. You can permanently delete your cloud account and all synced data in-game or via the [url=https://heckle-golf-sim.web.app/portal.html]Web Player Portal[/url]. Read our full [url=https://heckle-golf-sim.web.app/privacy.html]Privacy Policy[/url] online or in [url=https://github.com/mmancl/HeckleGolfSim/blob/main/docs/PRIVACY.md]docs/PRIVACY.md[/url]."
 fit_content = true
 
 [node name="ContactCard" type="PanelContainer" parent="CenterContainer/ModalPanel/OuterVBox/MarginContainer/VBoxContainer/ScrollContainer/ScrollVBox"]

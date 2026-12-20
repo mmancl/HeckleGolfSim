@@ -27,10 +27,10 @@ uniform vec3 bark_tint       : source_color = vec3(0.95, 0.93, 0.90);
 uniform vec3 fissure_tint    : source_color = vec3(0.14, 0.11, 0.09);
 uniform vec3 moss_root_col   : source_color = vec3(0.13, 0.17, 0.08);
 uniform vec3 lichen_col      : source_color = vec3(0.42, 0.46, 0.37);
-uniform vec3 aerial_haze_color : source_color = vec3(0.56, 0.68, 0.84);
+uniform vec3 aerial_haze_color : source_color = vec3(0.64, 0.77, 0.92);
 
-uniform float bark_bump_depth : hint_range(0.0, 2.5) = 1.25;
-uniform float parallax_depth  : hint_range(0.0, 0.08) = 0.024;
+uniform float bark_bump_depth : hint_range(0.0, 2.5) = 1.40;
+uniform float parallax_depth  : hint_range(0.0, 0.08) = 0.030;
 uniform float roughness_base  : hint_range(0.4, 1.0) = 0.86;
 
 uniform vec2 wind_direction = vec2(0.85, 0.52);
@@ -172,23 +172,23 @@ void fragment() {
 	float lichen_m = smoothstep(0.72, 0.89, lichen_n) * smoothstep(0.45, 0.82, height_out) * shade_side * smoothstep(0.8, 3.0, v_local_pos.y);
 	col = mix(col, lichen_col * (0.78 + 0.32 * height_out), lichen_m * (species_mode == 1 ? 0.14 : 0.28));
 
-	// Damp dark moss & soil root-collar grounding settling realistically into lower bark crevices (0..0.85m)
-	float root_raw = 1.0 - smoothstep(-0.08, 0.85, v_local_pos.y + gnoise(v_world_pos.xz * 3.5) * 0.20);
-	float root_crevice = clamp(root_raw * (0.50 + (1.0 - height_out) * 0.65), 0.0, 1.0);
-	col = mix(col, moss_root_col * (0.65 + 0.45 * height_out), root_crevice * 0.48);
-	float root_ao = mix(1.0, 0.45, root_raw);
+	// Damp dark moss & soil root-collar grounding settling realistically into lower bark crevices (0..0.95m)
+	float root_raw = 1.0 - smoothstep(-0.08, 0.95, v_local_pos.y + gnoise(v_world_pos.xz * 3.5) * 0.22);
+	float root_crevice = clamp(root_raw * (0.55 + (1.0 - height_out) * 0.65), 0.0, 1.0);
+	col = mix(col, moss_root_col * (0.65 + 0.45 * height_out), root_crevice * 0.56);
+	float root_ao = mix(1.0, 0.42, root_raw);
 
 	// Natural per-tree value diversity
-	float tree_val = 0.88 + 0.22 * fract(v_tree_seed * 23.17);
+	float tree_val = 0.86 + 0.26 * fract(v_tree_seed * 23.17);
 	col *= tree_val;
 
-	// Synchronized drifting cloud shadow
-	vec2 cloud_uv = v_world_pos.xz * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
+	// Synchronized drifting cloud shadow (0.0028 matching terrain & foliage)
+	vec2 cloud_uv = v_world_pos.xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
 	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	col *= mix(1.0, 0.87, smoothstep(0.08, 0.58, cloud_n));
+	col *= mix(1.0, 0.88, smoothstep(0.14, 0.60, cloud_n));
 
-	// Cool alpine aerial perspective haze on distant trunks
-	float aerial = smoothstep(240.0, 680.0, v_cam_dist) * 0.32;
+	// Far-horizon aerial lift (matched to foliage_ultra; Environment depth fog handles mid-course range)
+	float aerial = smoothstep(280.0, 980.0, v_cam_dist) * 0.18;
 	col = mix(col, aerial_haze_color, aerial);
 
 	ALBEDO = clamp(col, 0.0, 1.0);

@@ -36,8 +36,15 @@ var _has_initial_look: bool = false
 var _hud_canvas: CanvasLayer = null
 var _cancel_btn: Button = null
 
+var _saved_viewport_aa: bool = false
+var _prev_use_taa: bool = false
+var _prev_msaa_3d: int = Viewport.MSAA_DISABLED
+
 
 func _ready() -> void:
+	# Camera moves every render frame in _process(); disabling physics interpolation prevents
+	# stale-transform jitter and corrupted temporal reprojection during fast aerial flight.
+	physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	set_process(false)
 	set_process_unhandled_input(false)
 
@@ -99,12 +106,33 @@ func start_flyover(
 		near = 0.1
 		far = 2500.0
 
+	# Ensure crisp infinite focus during aerial flyover (never inherit far/near DOF blur)
+	var fly_attrs := CameraAttributesPractical.new()
+	fly_attrs.dof_blur_far_enabled = false
+	fly_attrs.dof_blur_near_enabled = false
+	attributes = fly_attrs
+
+	# Temporarily switch off TAA during high-speed flyover motion (Godot 4 Forward+ TAA smears
+	# fast aerial camera sweeps over foliage/turf); use crisp 4x MSAA and restore cleanly on exit.
+	var fly_vp := get_viewport()
+	if fly_vp != null and not _saved_viewport_aa:
+		if "use_taa" in fly_vp:
+			_prev_use_taa = bool(fly_vp.use_taa)
+			if _prev_use_taa:
+				fly_vp.use_taa = false
+		if "msaa_3d" in fly_vp:
+			_prev_msaa_3d = int(fly_vp.msaa_3d)
+			if _prev_use_taa and _prev_msaa_3d < Viewport.MSAA_4X:
+				fly_vp.msaa_3d = Viewport.MSAA_4X
+		_saved_viewport_aa = true
+
 	if has_node("/root/ScreenOffsetManager"):
 		var som = get_node("/root/ScreenOffsetManager")
 		som.call("set_suppressed", true)
 
 	is_active = true
 	_apply_flyover_pose(0.0, 0.0)
+	reset_physics_interpolation()
 	make_current()
 
 	_create_hud()
@@ -137,10 +165,24 @@ func get_progress_ratio() -> float:
 	return clampf(elapsed_time / total_duration, 0.0, 1.0)
 
 
+func _restore_viewport_aa() -> void:
+	if not _saved_viewport_aa:
+		return
+	_saved_viewport_aa = false
+	var fly_vp := get_viewport()
+	if fly_vp == null:
+		return
+	if "use_taa" in fly_vp:
+		fly_vp.use_taa = _prev_use_taa
+	if "msaa_3d" in fly_vp:
+		fly_vp.msaa_3d = _prev_msaa_3d
+
+
 func _teardown(restore_camera: bool) -> void:
 	is_active = false
 	set_process(false)
 	set_process_unhandled_input(false)
+	_restore_viewport_aa()
 
 	if _hud_canvas != null and is_instance_valid(_hud_canvas):
 		_hud_canvas.queue_free()
@@ -161,6 +203,7 @@ func _teardown(restore_camera: bool) -> void:
 
 
 func _exit_tree() -> void:
+	_restore_viewport_aa()
 	if _hud_canvas != null and is_instance_valid(_hud_canvas):
 		_hud_canvas.queue_free()
 		_hud_canvas = null

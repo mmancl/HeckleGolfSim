@@ -19,86 +19,95 @@ static func get_lush_summer_instance_color(world_pos: Vector3, near_water: bool 
 
 	if near_water and h1 < 0.55:
 		# Shoreline Weeping Willow / Natural Water-Edge Tone
-		var willow := Color(0.94, 1.02, 0.90).lerp(Color(0.98, 1.04, 0.93), h2)
+		var willow := Color(0.92, 1.03, 0.86).lerp(Color(1.02, 1.06, 0.90), h2)
 		return Color(willow.r, willow.g, willow.b, wind_seed)
 
-	if h1 < 0.50:
-		# Rich Summer Emerald Oak (50%)
-		var oak := Color(0.92, 0.98, 0.90).lerp(Color(0.97, 1.02, 0.95), h2)
+	if h1 < 0.42:
+		# Rich Summer Emerald Oak (42%)
+		var oak := Color(0.88, 0.98, 0.86).lerp(Color(0.98, 1.04, 0.92), h2)
 		return Color(oak.r, oak.g, oak.b, wind_seed)
-	elif h1 < 0.75:
-		# Sunlit Parkland Deciduous Crown (25%)
-		var deciduous := Color(0.96, 1.02, 0.92).lerp(Color(1.02, 1.03, 0.95), h2)
+	elif h1 < 0.68:
+		# Sunlit Parkland Deciduous Crown (26%)
+		var deciduous := Color(0.98, 1.05, 0.88).lerp(Color(1.06, 1.08, 0.90), h2)
 		return Color(deciduous.r, deciduous.g, deciduous.b, wind_seed)
-	elif h1 < 0.85:
-		# Parkland Maple (10%)
-		var maple := Color(0.94, 1.01, 0.93).lerp(Color(0.98, 1.02, 0.96), h2)
+	elif h1 < 0.82:
+		# Parkland Maple — warm olive-green to golden-tinted summer crown (14%)
+		var maple := Color(0.96, 1.02, 0.86).lerp(Color(1.06, 1.02, 0.82), h2)
 		return Color(maple.r, maple.g, maple.b, wind_seed)
-	elif h1 < 0.93:
-		# Silver Birch Summer Canopy (8%)
-		var birch := Color(0.95, 1.03, 0.94).lerp(Color(1.00, 1.04, 0.97), h2)
+	elif h1 < 0.92:
+		# Silver Birch / Aspen Summer Canopy (10%)
+		var birch := Color(0.98, 1.06, 0.88).lerp(Color(1.06, 1.08, 0.92), h2)
 		return Color(birch.r, birch.g, birch.b, wind_seed)
 	else:
-		# Deep Forest Pine / Spruce (7%)
-		var pine := Color(0.82, 0.92, 0.85).lerp(Color(0.88, 0.96, 0.90), h2)
+		# Deep Forest Pine / Spruce (8%)
+		var pine := Color(0.80, 0.94, 0.88).lerp(Color(0.90, 0.98, 0.92), h2)
 		return Color(pine.r, pine.g, pine.b, wind_seed)
 
 
-## Creates a procedural clumped 3D shoreline reed / tall marsh grass mesh with occasional cattails for pond banks.
+## Creates a procedural clumped 3D shoreline reed / tall marsh grass mesh with thin arched & bent blades plus occasional cattails.
 static func create_shoreline_reed_cluster_mesh() -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 90210
-	var num_stalks := 30
+	var num_stalks := 36
 
 	for i in range(num_stalks):
-		var angle := (float(i) / float(num_stalks)) * TAU + rng.randf_range(-0.22, 0.22)
-		var dist := sqrt(rng.randf()) * 0.34
+		var angle := (float(i) / float(num_stalks)) * TAU + rng.randf_range(-0.26, 0.26)
+		var dist := sqrt(rng.randf()) * 0.42
 		var base := Vector3(cos(angle) * dist, 0.0, sin(angle) * dist)
-		var stalk_dir := angle + rng.randf_range(-0.48, 0.48)
+		var stalk_dir := angle + rng.randf_range(-0.55, 0.55)
 
-		# Three natural stature tiers within each clump so blades vary organically in height & arch:
-		# - Short outer arching sedge (0.35m - 0.65m)
-		# - Medium marsh grass blades (0.70m - 1.15m)
-		# - Standout reed stalks (1.20m - 1.55m)
+		# Organic stature tiers: thin arching sedge, medium marsh blades, tall tapering reeds, plus ~25% bent/broken blades
 		var tier_roll := i % 5
 		var h: float
 		var lean: float
 		var w: float
+		var is_bent := (rng.randf() < 0.26)
 		if tier_roll == 0:
-			h = rng.randf_range(1.20, 1.55)
-			lean = rng.randf_range(0.08, 0.22)
-			w = rng.randf_range(0.030, 0.046)
+			h = rng.randf_range(1.18, 1.65)
+			lean = rng.randf_range(0.16, 0.36)
+			w = rng.randf_range(0.016, 0.024)
 		elif tier_roll == 1 or tier_roll == 2:
-			h = rng.randf_range(0.70, 1.15)
-			lean = rng.randf_range(0.12, 0.28)
-			w = rng.randf_range(0.034, 0.055)
+			h = rng.randf_range(0.68, 1.18)
+			lean = rng.randf_range(0.18, 0.40)
+			w = rng.randf_range(0.017, 0.027)
 		else:
-			h = rng.randf_range(0.35, 0.65)
-			lean = rng.randf_range(0.15, 0.32)
-			w = rng.randf_range(0.036, 0.058)
+			h = rng.randf_range(0.28, 0.64)
+			lean = rng.randf_range(0.22, 0.46)
+			w = rng.randf_range(0.015, 0.025)
 
 		var blade_id := float(i) / float(num_stalks)
 		var dry_seed := rng.randf()
-		var stature_norm := clampf(h / 1.55, 0.20, 1.0)
+		if is_bent:
+			dry_seed = clampf(dry_seed * 0.65 + 0.35, 0.0, 1.0)
+		var stature_norm := clampf(h / 1.65, 0.20, 1.0)
 		var blade_col := Color(0.0, blade_id, dry_seed, stature_norm)
 
 		var fwd := Vector3(cos(stalk_dir), 0.0, sin(stalk_dir))
 		var right := Vector3(-fwd.z, 0.0, fwd.x) * (w * 0.5)
 
-		# Subterranean root vertex: extends 60cm below base into terrain so stalks firmly anchor on slopes
-		var p_sub := base - Vector3(0.0, 0.60, 0.0)
+		# Subterranean root anchor + 3 curved above-ground segments (with natural bend/droop on broken blades)
+		var p_sub := base - Vector3(0.0, 0.58, 0.0)
 		var p0 := base
-		var p1 := base + Vector3(0.0, h * 0.50, 0.0) + fwd * (lean * 0.38)
-		var p2 := base + Vector3(0.0, h, 0.0) + fwd * lean
+		var p1 := base + Vector3(0.0, h * 0.38, 0.0) + fwd * (lean * 0.22)
+		var p2: Vector3
+		var p3: Vector3
+		if is_bent:
+			# Creased / weathered marsh blade bending gracefully downward past mid-stalk
+			p2 = base + Vector3(0.0, h * 0.68, 0.0) + fwd * (lean * 0.72)
+			p3 = base + Vector3(0.0, h * 0.46, 0.0) + fwd * (lean * 1.48)
+		else:
+			p2 = base + Vector3(0.0, h * 0.72, 0.0) + fwd * (lean * 0.56)
+			p3 = base + Vector3(0.0, h, 0.0) + fwd * (lean * 1.12)
 
-		var n := (-fwd + Vector3(0.0, 0.68, 0.0)).normalized()
+		var n := (-fwd + Vector3(0.0, 0.72, 0.0)).normalized()
+		var n_tip := (-fwd * 0.4 + Vector3(0.0, 0.92, 0.0)).normalized()
 
-		# Crossed double-blade planes at slight angle for full 360-degree volumetric density
+		# Crossed slender blade planes for natural 360-degree silhouette without ribbon bulk
 		for plane_idx in range(2):
-			var r_vec := right if plane_idx == 0 else Vector3(fwd.x, 0.0, fwd.z) * (w * 0.42)
+			var r_vec := right if plane_idx == 0 else Vector3(fwd.x, 0.0, fwd.z) * (w * 0.36)
 
 			# Subterranean / ground penetration segment
 			st.set_color(blade_col)
@@ -127,7 +136,7 @@ static func create_shoreline_reed_cluster_mesh() -> ArrayMesh:
 			st.set_uv(Vector2(0.0, 1.0))
 			st.add_vertex(p0 - r_vec)
 
-			# Lower above-ground segment
+			# Lower above-ground segment (0 -> 0.38)
 			st.set_color(blade_col)
 			st.set_normal(n)
 			st.set_uv(Vector2(0.0, 1.0))
@@ -138,8 +147,8 @@ static func create_shoreline_reed_cluster_mesh() -> ArrayMesh:
 			st.add_vertex(p0 + r_vec)
 			st.set_color(blade_col)
 			st.set_normal(n)
-			st.set_uv(Vector2(0.85, 0.5))
-			st.add_vertex(p1 + r_vec * 0.72)
+			st.set_uv(Vector2(0.90, 0.64))
+			st.add_vertex(p1 + r_vec * 0.80)
 
 			st.set_color(blade_col)
 			st.set_normal(n)
@@ -147,26 +156,53 @@ static func create_shoreline_reed_cluster_mesh() -> ArrayMesh:
 			st.add_vertex(p0 - r_vec)
 			st.set_color(blade_col)
 			st.set_normal(n)
-			st.set_uv(Vector2(0.85, 0.5))
-			st.add_vertex(p1 + r_vec * 0.72)
+			st.set_uv(Vector2(0.90, 0.64))
+			st.add_vertex(p1 + r_vec * 0.80)
 			st.set_color(blade_col)
 			st.set_normal(n)
-			st.set_uv(Vector2(0.15, 0.5))
-			st.add_vertex(p1 - r_vec * 0.72)
+			st.set_uv(Vector2(0.10, 0.64))
+			st.add_vertex(p1 - r_vec * 0.80)
 
-			# Upper segment tapering to blade tip
+			# Mid arching segment (0.38 -> 0.72)
 			st.set_color(blade_col)
 			st.set_normal(n)
-			st.set_uv(Vector2(0.15, 0.5))
-			st.add_vertex(p1 - r_vec * 0.72)
+			st.set_uv(Vector2(0.10, 0.64))
+			st.add_vertex(p1 - r_vec * 0.80)
 			st.set_color(blade_col)
 			st.set_normal(n)
-			st.set_uv(Vector2(0.85, 0.5))
-			st.add_vertex(p1 + r_vec * 0.72)
+			st.set_uv(Vector2(0.90, 0.64))
+			st.add_vertex(p1 + r_vec * 0.80)
+			st.set_color(blade_col)
+			st.set_normal(n_tip)
+			st.set_uv(Vector2(0.78, 0.28))
+			st.add_vertex(p2 + r_vec * 0.48)
+
+			st.set_color(blade_col)
+			st.set_normal(n)
+			st.set_uv(Vector2(0.10, 0.64))
+			st.add_vertex(p1 - r_vec * 0.80)
+			st.set_color(blade_col)
+			st.set_normal(n_tip)
+			st.set_uv(Vector2(0.78, 0.28))
+			st.add_vertex(p2 + r_vec * 0.48)
+			st.set_color(blade_col)
+			st.set_normal(n_tip)
+			st.set_uv(Vector2(0.22, 0.28))
+			st.add_vertex(p2 - r_vec * 0.48)
+
+			# Upper fine tapering tip (0.72 -> 1.0)
+			st.set_color(blade_col)
+			st.set_normal(n_tip)
+			st.set_uv(Vector2(0.22, 0.28))
+			st.add_vertex(p2 - r_vec * 0.48)
+			st.set_color(blade_col)
+			st.set_normal(n_tip)
+			st.set_uv(Vector2(0.78, 0.28))
+			st.add_vertex(p2 + r_vec * 0.48)
 			st.set_color(blade_col)
 			st.set_normal(Vector3.UP)
 			st.set_uv(Vector2(0.5, 0.0))
-			st.add_vertex(p2)
+			st.add_vertex(p3)
 
 	# 3 Candidate 3D Cattails (Typha) with cylindrical brown seed heads and narrow top spikes.
 	# The vertex shader selectively spawns/culls each candidate per world instance so cattails

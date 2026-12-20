@@ -173,6 +173,39 @@ func _build_ui() -> void:
 		presets_hbox.add_child(p_btn)
 	info_vbox.add_child(presets_hbox)
 
+	# Computed Stats Toggle Row (synced with GlobalSettings.range_settings.computed_stats_enabled)
+	if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "computed_stats_enabled" in GlobalSettings.range_settings:
+		var comp_hbox := HBoxContainer.new()
+		comp_hbox.name = "ComputedStatsRow"
+		comp_hbox.add_theme_constant_override("separation", 10)
+		var comp_lbl := Label.new()
+		comp_lbl.text = "Enable Computed Stats (*) — derive missing Smash Factor, Club Speed & camera stats"
+		comp_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		comp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_ui_font(comp_lbl, 13, "semibold")
+		comp_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		comp_hbox.add_child(comp_lbl)
+
+		var comp_cb := CheckButton.new()
+		comp_cb.name = "ComputedStatsCheckButton"
+		comp_cb.focus_mode = Control.FOCUS_ALL
+		var comp_setting = GlobalSettings.range_settings.computed_stats_enabled
+		comp_cb.set_pressed_no_signal(bool(comp_setting.value))
+		comp_cb.toggled.connect(func(on: bool):
+			comp_setting.set_value(on)
+			GlobalSettings.save_settings()
+		)
+		var sync_cb = func(val):
+			if is_instance_valid(comp_cb):
+				comp_cb.set_pressed_no_signal(bool(val))
+		comp_setting.setting_changed.connect(sync_cb)
+		comp_cb.tree_exiting.connect(func():
+			if is_instance_valid(comp_setting) and comp_setting.setting_changed.is_connected(sync_cb):
+				comp_setting.setting_changed.disconnect(sync_cb)
+		)
+		comp_hbox.add_child(comp_cb)
+		info_vbox.add_child(comp_hbox)
+
 	# Warning banner when limit reached
 	_warning_banner = PanelContainer.new()
 	_warning_banner.visible = false

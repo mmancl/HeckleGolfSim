@@ -56,7 +56,8 @@ func _run_tests() -> void:
 	var calc_smash_raw = {
 		"Speed": 120.0,
 		"BallSpeed": 120.0,
-		"ClubSpeed": 80.0
+		"ClubSpeed": 80.0,
+		"_computed_stats_override": true
 	}
 	var calc_formatted = ShotFormatter.format_ball_display(calc_smash_raw, null, PhysicsEnums.Units.IMPERIAL, true)
 	assert(calc_formatted.get("SmashFactor") == "1.50", "SmashFactor must be calculated as 1.50, got: %s" % calc_formatted.get("SmashFactor"))

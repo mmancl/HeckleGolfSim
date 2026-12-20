@@ -43,6 +43,7 @@ func _run_all_tests() -> void:
 	await _test_4_modal_frame_focus_guard_lifecycle()
 	await _test_5_uimotion_freed_node_safety()
 	_test_6_budget_banner_zero_emoji()
+	_test_7_font_crispness_and_global_theme()
 
 	print("\n=======================================================")
 	if _failed:
@@ -194,3 +195,40 @@ func _test_6_budget_banner_zero_emoji() -> void:
 	_check(conf != null, "UIModalFrame.confirm must instantiate cleanly")
 	conf.close(false)
 	toast_parent.queue_free()
+
+
+func _test_7_font_crispness_and_global_theme() -> void:
+	print("\n--- Test 7: Variable Font Weights, Crisp Hinting, 2x Icons & Global Theme ---")
+	var ts := TextServerManager.get_primary_interface()
+	var wght_tag: int = ts.name_to_tag("wght") if ts != null else 2003265652
+
+	var ui_bold := ThemeManager.get_ui_font("bold")
+	_check(ui_bold is FontVariation, "Plus Jakarta Sans Bold must return a FontVariation")
+	if ui_bold is FontVariation:
+		var fv := ui_bold as FontVariation
+		_check(fv.variation_opentype.has(wght_tag), "FontVariation must use integer 'wght' FourCC axis tag, not string")
+		_check(int(fv.variation_opentype.get(wght_tag, 0)) >= 700, "UI bold weight must be >= 700")
+		if fv.base_font is FontFile:
+			var ff := fv.base_font as FontFile
+			_check(ff.hinting == TextServer.HINTING_NORMAL, "FontFile hinting must be HINTING_NORMAL for crisp vertical stems")
+			_check(ff.subpixel_positioning == TextServer.SUBPIXEL_POSITIONING_AUTO, "FontFile subpixel positioning must be AUTO for even spacing")
+
+	var mono_bold := ThemeManager.get_mono_font("bold")
+	_check(mono_bold is FontVariation, "JetBrains Mono Bold must return a FontVariation")
+	if mono_bold is FontVariation:
+		var mfv := mono_bold as FontVariation
+		_check(mfv.variation_opentype.has(wght_tag) and int(mfv.variation_opentype.get(wght_tag, 0)) >= 700, "Mono bold must apply integer wght >= 700")
+
+	var icon_24: Texture2D = _UIIcons.get_icon("settings", 24)
+	_check(icon_24 != null and icon_24.get_width() >= 48, "SVG icons must oversample at least 2x (48px+ for 24px target) for HiDPI/scaled crispness")
+
+	var th := ThemeManager.get_global_ui_theme()
+	_check(th != null and th.default_font != null and th.default_font != ThemeDB.fallback_font, "Global UI theme must configure bundled default font")
+	_check(root.theme == th, "SceneManager must attach global UI theme to root Window so all scenes/popups inherit crisp fonts")
+
+	var hover_ctrl := Button.new()
+	root.add_child(hover_ctrl)
+	_UIMotion.bind_card_hover(hover_ctrl)
+	hover_ctrl.mouse_entered.emit()
+	_check(hover_ctrl.scale == Vector2.ONE, "Hover choreography must keep Control scale at 1:1 to prevent text/border blur")
+	hover_ctrl.queue_free()

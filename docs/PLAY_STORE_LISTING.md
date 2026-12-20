@@ -117,5 +117,12 @@ Welcome to the Heckle Golf Simulator Open Beta!
 | Permission | Google Play Justification / Declaration |
 | :--- | :--- |
 | **CAMERA** | Used strictly on-device for MediaPipe AI golfer swing tracking and skeletal pose analysis. No video or image data is stored, sent off-device, or shared with third parties. |
-| **BLUETOOTH / BLUETOOTH_CONNECT / BLUETOOTH_SCAN** | Used solely to detect and connect to local Square Golf Launch Monitor hardware. |
-| **INTERNET / ACCESS_NETWORK_STATE** | Used to download OpenStreetMap real-world course geometries and connect to local network launch monitor TCP bridges (GSPro Open Connect v1). |
+| **BLUETOOTH / BLUETOOTH_CONNECT / BLUETOOTH_SCAN** | Used solely to detect and connect to local Bluetooth launch monitor hardware (Square Golf, Garmin Approach R10/R50, etc.). |
+| **INTERNET / ACCESS_NETWORK_STATE** | Used to download public OpenStreetMap real-world course geometries & elevation tiles, connect to local network launch monitor TCP bridges (GSPro Open Connect v1), and power optional user-initiated cloud features (Firebase Authentication, Cloud Profile Sync, Online Multiplayer, Tournaments, Shared Careers, and Public Leaderboards). |
+
+### Google Play Data Safety Summary
+- **Data collected (Optional / User-Initiated Cloud Sign-In Only)**: Email address & Firebase User ID (for Authentication), chosen display name, and synced golf statistics/scorecards/match history.
+- **Data NOT collected**: Camera video/images (MediaPipe pose tracking is 100% on-device), advertising IDs, or third-party ad tracking.
+- **Data sharing**: None sold or shared with third parties. Public leaderboard entries (display name + scores only, never email) are user-controllable and can be opted out at any time.
+- **Account & Data Deletion**: Supported in-app and via the Web Player Portal (`https://heckle-golf-sim.web.app/portal.html` → Settings → Delete Account & Cloud Data).
+- **Privacy Policy URL**: `https://heckle-golf-sim.web.app/privacy.html` (source: `docs/PRIVACY.md`).

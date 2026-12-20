@@ -109,9 +109,9 @@ class ClubFaceAngleVisual extends Control:
 			Vector2(center.x + 5, 20)
 		]), arr_col, 2.0, true)
 
-		var font = ThemeDB.fallback_font
+		var font = ThemeManager.get_ui_font("semibold")
 		if font != null:
-			draw_string(font, Vector2(center.x - 22, 10), "TARGET", HORIZONTAL_ALIGNMENT_CENTER, 44, 9, Color(0.6, 0.8, 0.95, 0.7))
+			draw_string(font, Vector2(center.x - 26, 11), "TARGET", HORIZONTAL_ALIGNMENT_CENTER, 52, 10, Color(0.75, 0.88, 0.98, 0.88))
 
 		# 3. Square reference line (orange/gold line perpendicular to target line, extends beyond clubhead)
 		var ref_extent = min(w * 0.46, 76.0)
@@ -121,9 +121,9 @@ class ClubFaceAngleVisual extends Control:
 		draw_line(ref_left, ref_right, square_col, 2.2, true)
 		if font != null:
 			if not is_lefty:
-				draw_string(font, Vector2(center.x + ref_extent - 28, center.y - 4), "0° SQ", HORIZONTAL_ALIGNMENT_RIGHT, 30, 8, Color(1.0, 0.70, 0.25, 0.9))
+				draw_string(font, Vector2(center.x + ref_extent - 34, center.y - 4), "0° SQ", HORIZONTAL_ALIGNMENT_RIGHT, 36, 10, Color(1.0, 0.75, 0.30, 0.95))
 			else:
-				draw_string(font, Vector2(center.x - ref_extent, center.y - 4), "0° SQ", HORIZONTAL_ALIGNMENT_LEFT, 30, 8, Color(1.0, 0.70, 0.25, 0.9))
+				draw_string(font, Vector2(center.x - ref_extent, center.y - 4), "0° SQ", HORIZONTAL_ALIGNMENT_LEFT, 36, 10, Color(1.0, 0.75, 0.30, 0.95))
 
 		# 4. Realistic Rotating Club Image (Shaft on Left for righty, Shaft on Right for lefty; Face Up)
 		var rot_deg = clamp(face_angle, -25.0, 25.0)
@@ -193,7 +193,7 @@ class ClubFaceAngleVisual extends Control:
 			var badge_rect = Rect2(Vector2(badge_x, badge_y), Vector2(badge_w, badge_h))
 			draw_rect(badge_rect, Color(0.04, 0.07, 0.12, 0.88), true, 4.0)
 			draw_rect(badge_rect, Color(face_stroke_col.r, face_stroke_col.g, face_stroke_col.b, 0.45), false, 1.0, 4.0)
-			draw_string(font, Vector2(badge_x, badge_y + 14), status_str, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 10, face_stroke_col)
+			draw_string(font, Vector2(badge_x, badge_y + 14), status_str, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 11, face_stroke_col)
 
 
 	func _draw_dashed_line(from: Vector2, to: Vector2, color: Color, width: float, dash_len: float, gap_len: float) -> void:
@@ -240,10 +240,10 @@ class ImpactLocationVisual extends Control:
 		if w < 10 or h < 10:
 			return
 
-		var font = ThemeDB.fallback_font
+		var font = ThemeManager.get_ui_font("semibold")
 		if font != null:
 			var disp_club = GolfSwingAnalyzer.get_club_display_name(club_name)
-			draw_string(font, Vector2(6, 12), disp_club.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, int(w - 12), 10, Color(0.6, 0.8, 0.95, 0.75))
+			draw_string(font, Vector2(6, 13), disp_club.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, int(w - 12), 11, Color(0.75, 0.88, 0.98, 0.90))
 
 		# Select realistic clubface texture
 		var is_wood = club_category in ["driver", "wood", "hybrid"]
@@ -322,7 +322,7 @@ class ImpactLocationVisual extends Control:
 				var badge_rect = Rect2(Vector2(badge_x, badge_y), Vector2(badge_w, badge_h))
 				draw_rect(badge_rect, Color(0.04, 0.07, 0.12, 0.88), true, 4.0)
 				draw_rect(badge_rect, Color(1.0, 0.85, 0.4, 0.45), false, 1.0, 4.0)
-				draw_string(font, Vector2(badge_x, badge_y + 14), hit_text, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 10, Color(1.0, 0.85, 0.4))
+				draw_string(font, Vector2(badge_x, badge_y + 14), hit_text, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 11, Color(1.0, 0.85, 0.4))
 		else:
 			var strike_pos = sweet_spot + Vector2(-horizontal_mm * mm_scale, -vertical_mm * mm_scale)
 
@@ -344,7 +344,7 @@ class ImpactLocationVisual extends Control:
 				var badge_rect = Rect2(Vector2(badge_x, badge_y), Vector2(badge_w, badge_h))
 				draw_rect(badge_rect, Color(0.04, 0.07, 0.12, 0.88), true, 4.0)
 				draw_rect(badge_rect, Color(desc_col.r, desc_col.g, desc_col.b, 0.45), false, 1.0, 4.0)
-				draw_string(font, Vector2(badge_x, badge_y + 14), desc, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 9, desc_col)
+				draw_string(font, Vector2(badge_x, badge_y + 14), desc, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 10, desc_col)
 
 
 	func _draw_dashed_line(from: Vector2, to: Vector2, color: Color, width: float, dash_len: float, gap_len: float) -> void:
@@ -434,9 +434,9 @@ class ClubPathVisual extends Control:
 			Vector2(center.x + 5, 20)
 		]), Color(0.6, 0.85, 1.0, 0.85), 2.0, true)
 
-		var font = ThemeDB.fallback_font
+		var font = ThemeManager.get_ui_font("semibold")
 		if font != null:
-			draw_string(font, Vector2(center.x - 22, 10), "TARGET", HORIZONTAL_ALIGNMENT_CENTER, 44, 9, Color(0.6, 0.8, 0.95, 0.7))
+			draw_string(font, Vector2(center.x - 26, 11), "TARGET", HORIZONTAL_ALIGNMENT_CENTER, 52, 10, Color(0.75, 0.88, 0.98, 0.88))
 
 		# 3. Realistic Clubhead at address behind the ball (Shaft on Left for righty, Shaft on Right for lefty; Face Up)
 		var is_wood = club_category in ["driver", "wood", "hybrid"]
@@ -508,7 +508,7 @@ class ClubPathVisual extends Control:
 			var badge_rect = Rect2(Vector2(badge_x, badge_y), Vector2(badge_w, badge_h))
 			draw_rect(badge_rect, Color(0.04, 0.07, 0.12, 0.88), true, 4.0)
 			draw_rect(badge_rect, Color(path_col.r, path_col.g, path_col.b, 0.45), false, 1.0, 4.0)
-			draw_string(font, Vector2(badge_x, badge_y + 14), status_str, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 10, path_col)
+			draw_string(font, Vector2(badge_x, badge_y + 14), status_str, HORIZONTAL_ALIGNMENT_CENTER, int(badge_w), 11, path_col)
 
 
 	func _draw_dashed_line(from: Vector2, to: Vector2, color: Color, width: float, dash_len: float, gap_len: float) -> void:

@@ -472,7 +472,9 @@ func simulate_test_shot(club: String = "Dr", speed: float = 155.4, vla: float = 
 		"FaceAngle": 0.5,
 		"FaceToPath": -0.7,
 		"SmashFactor": 1.45,
-		"Club": club
+		"Club": club,
+		"is_test_shot": true,
+		"src": "test"
 	}
 	_on_new_shot_parsed(shot)
 	return shot

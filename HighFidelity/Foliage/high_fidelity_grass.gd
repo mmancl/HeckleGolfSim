@@ -30,6 +30,19 @@ var _is_putting_minigame: bool = false
 var deep_radius: float = 18.0
 var deep_cell: float = 0.45
 var _deep_mmi: MultiMeshInstance3D = null
+## Static per-hole deep-rough corridor (tee/ball -> hole, up to ~350 yds / 330 m)
+const CORRIDOR_MAX_LENGTH: float = 330.0
+const CORRIDOR_MIN_LENGTH: float = 120.0
+const CORRIDOR_BACK_MARGIN: float = 25.0
+const CORRIDOR_HALF_WIDTH: float = 70.0
+const CORRIDOR_CELL: float = 2.40
+const CORRIDOR_MAX_INSTANCES: int = 9200
+var _deep_corridor_mmi: MultiMeshInstance3D = null
+var _corridor_origin: Vector2 = Vector2(99999.0, 99999.0)
+var _corridor_fwd: Vector2 = Vector2(0.0, -1.0)
+var _corridor_len: float = 0.0
+var _corridor_hole_key: Vector3 = Vector3(99999.0, 99999.0, 99999.0)
+var _corridor_built: bool = false
 var _deep_img: Image = null
 var _splat_img: Image = null
 var _bunker_polys: Array = []
@@ -53,6 +66,7 @@ func setup(scene_root: Node) -> void:
 	_discover_terrain()
 	if not _is_driving_range and not _is_putting_minigame:
 		_build_deep_rough_multimesh()
+		_build_deep_corridor_multimesh()
 	if is_inside_tree():
 		_refresh_anchor(true)
 	else:
@@ -434,6 +448,8 @@ func _refresh_anchor(force: bool) -> void:
 			_rough_mmi.visible = false
 		if _deep_mmi != null:
 			_deep_mmi.visible = false
+		if _deep_corridor_mmi != null:
+			_deep_corridor_mmi.visible = false
 		return
 
 	var anchor := Vector3.ZERO
@@ -572,6 +588,8 @@ func _refresh_anchor(force: bool) -> void:
 
 	if not _is_driving_range and _deep_mmi != null and _deep_mmi.multimesh != null:
 		_update_deep_rough_blades(anchor, nearby_bunkers, nearby_paths, nearby_water)
+	if not _is_driving_range and not _is_putting_minigame and _deep_corridor_mmi != null and _deep_corridor_mmi.multimesh != null:
+		_refresh_hole_corridor_if_needed(anchor)
 
 
 func _build_deep_rough_multimesh() -> void:
@@ -622,6 +640,53 @@ func _build_deep_rough_multimesh() -> void:
 	_deep_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	_deep_mmi.visible = true
 	add_child(_deep_mmi)
+
+
+func _build_deep_corridor_multimesh() -> void:
+	var shader := load("res://Courses/Environments/shaders/grass_blades_high.gdshader") as Shader
+	if shader == null:
+		return
+	var mat := ShaderMaterial.new()
+	mat.shader = shader
+	mat.set_shader_parameter("root_color", Color(0.16, 0.25, 0.09))
+	mat.set_shader_parameter("tip_color", Color(0.35, 0.50, 0.18))
+	mat.set_shader_parameter("dry_tip_color", Color(0.44, 0.52, 0.22))
+	mat.set_shader_parameter("dry_tip_ratio", 0.12)
+	mat.set_shader_parameter("backlight_color", Color(0.36, 0.54, 0.18))
+	mat.set_shader_parameter("backlight_strength", 0.72)
+	mat.set_shader_parameter("roughness", 0.56)
+	mat.set_shader_parameter("specular", 0.16)
+	mat.set_shader_parameter("wind_strength", 0.028)
+	mat.set_shader_parameter("fade_start_distance", 290.0)
+	mat.set_shader_parameter("max_render_distance", 365.0)
+	if _splat_tex != null:
+		mat.set_shader_parameter("use_splat_mask", true)
+		mat.set_shader_parameter("mask_allow_fairway", false)
+		mat.set_shader_parameter("splat_map", _splat_tex)
+		mat.set_shader_parameter("terrain_min_xz", _terrain_min_xz)
+		mat.set_shader_parameter("terrain_size_xz", _terrain_size_xz)
+
+	var clump_mesh := _create_grass_clump_mesh(12, 0.78, 0.24, 0.50, 0.018, 0.24)
+	clump_mesh.surface_set_material(0, mat)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = clump_mesh
+	mm.instance_count = CORRIDOR_MAX_INSTANCES
+
+	_deep_corridor_mmi = MultiMeshInstance3D.new()
+	_deep_corridor_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_deep_corridor_mmi.name = "DeepRoughCorridorMultiMesh"
+	_deep_corridor_mmi.top_level = true
+	_deep_corridor_mmi.multimesh = mm
+	_deep_corridor_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_deep_corridor_mmi.extra_cull_margin = 400.0
+	_deep_corridor_mmi.visibility_range_end = 370.0
+	_deep_corridor_mmi.visibility_range_end_margin = 30.0
+	_deep_corridor_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	_deep_corridor_mmi.visible = true
+	add_child(_deep_corridor_mmi)
 
 
 static func _cell_hash(a: int, b: int, salt: float) -> float:
@@ -884,6 +949,156 @@ func _update_deep_rough_blades(anchor: Vector3 = Vector3.ZERO, prefiltered_bunke
 		idx += 1
 
 	_deep_rough_generated = true
+
+
+func _get_hole_corridor_endpoints(anchor: Vector3) -> Dictionary:
+	var start_pos := anchor
+	var has_hole := false
+	var hole_pos := anchor
+	if _scene_root != null:
+		if "hole_position" in _scene_root:
+			var hp = _scene_root.get("hole_position")
+			if hp is Vector3:
+				hole_pos = hp
+				has_hole = true
+		if "_hole_start_position" in _scene_root:
+			var tp = _scene_root.get("_hole_start_position")
+			if tp is Vector3 and anchor.distance_to(tp) < 35.0:
+				start_pos = tp
+	return {
+		"has_hole": has_hole,
+		"start": start_pos,
+		"hole": hole_pos,
+	}
+
+
+func _needs_corridor_rebuild(anchor: Vector3, hole_pos: Vector3) -> bool:
+	if not _corridor_built:
+		return true
+	if hole_pos.distance_squared_to(_corridor_hole_key) > 4.0:
+		return true
+	var rel := Vector2(anchor.x, anchor.z) - _corridor_origin
+	var along := rel.dot(_corridor_fwd)
+	var right := Vector2(-_corridor_fwd.y, _corridor_fwd.x)
+	var lateral := absf(rel.dot(right))
+	if along < -(CORRIDOR_BACK_MARGIN - 8.0) or along > (_corridor_len - 80.0):
+		return true
+	if lateral > (CORRIDOR_HALF_WIDTH - 22.0):
+		return true
+	return false
+
+
+func _refresh_hole_corridor_if_needed(anchor: Vector3) -> void:
+	if _deep_corridor_mmi == null or _deep_corridor_mmi.multimesh == null:
+		return
+	var ep := _get_hole_corridor_endpoints(anchor)
+	if not bool(ep["has_hole"]):
+		return
+	var start_pos: Vector3 = ep["start"]
+	var hole_pos: Vector3 = ep["hole"]
+	if not _needs_corridor_rebuild(anchor, hole_pos):
+		return
+
+	var delta2d := Vector2(hole_pos.x - start_pos.x, hole_pos.z - start_pos.z)
+	var dist_to_hole := delta2d.length()
+	if dist_to_hole < 1.0:
+		return
+
+	if _deep_img == null:
+		if _terrain_mesh_inst != null and _terrain_mesh_inst.has_meta("deep_rough_image"):
+			_deep_img = _terrain_mesh_inst.get_meta("deep_rough_image") as Image
+		elif _scene_root != null and _scene_root.has_meta("deep_rough_image"):
+			_deep_img = _scene_root.get_meta("deep_rough_image") as Image
+		if _deep_img == null and _scene_root != null:
+			CourseDetailEnhancer.ensure_deep_rough_map(_scene_root, _terrain_mesh_inst)
+			if _terrain_mesh_inst != null and _terrain_mesh_inst.has_meta("deep_rough_image"):
+				_deep_img = _terrain_mesh_inst.get_meta("deep_rough_image") as Image
+
+	var fwd := delta2d / dist_to_hole
+	var right := Vector2(-fwd.y, fwd.x)
+	var fwd_len := clampf(dist_to_hole + 50.0, CORRIDOR_MIN_LENGTH, CORRIDOR_MAX_LENGTH)
+	var origin2d := Vector2(start_pos.x, start_pos.z)
+
+	_corridor_origin = origin2d
+	_corridor_fwd = fwd
+	_corridor_len = fwd_len
+	_corridor_hole_key = hole_pos
+	_corridor_built = true
+
+	var c0 := origin2d - fwd * CORRIDOR_BACK_MARGIN - right * CORRIDOR_HALF_WIDTH
+	var c1 := origin2d - fwd * CORRIDOR_BACK_MARGIN + right * CORRIDOR_HALF_WIDTH
+	var c2 := origin2d + fwd * fwd_len - right * CORRIDOR_HALF_WIDTH
+	var c3 := origin2d + fwd * fwd_len + right * CORRIDOR_HALF_WIDTH
+	var min_x := minf(minf(c0.x, c1.x), minf(c2.x, c3.x)) - 4.0
+	var max_x := maxf(maxf(c0.x, c1.x), maxf(c2.x, c3.x)) + 4.0
+	var min_z := minf(minf(c0.y, c1.y), minf(c2.y, c3.y)) - 4.0
+	var max_z := maxf(maxf(c0.y, c1.y), maxf(c2.y, c3.y)) + 4.0
+	var corr_rect := Rect2(min_x, min_z, max_x - min_x, max_z - min_z)
+
+	var corr_bunkers: Array = []
+	for b in _bunker_polys:
+		if corr_rect.intersects(b["aabb"]):
+			corr_bunkers.append(b)
+	var corr_water: Array = []
+	for w in _water_polys:
+		if corr_rect.intersects(w["aabb"]):
+			corr_water.append(w)
+	var corr_paths: Array = []
+	for cp in _cart_path_segments:
+		if corr_rect.intersects(cp["aabb"]):
+			corr_paths.append(cp)
+
+	var mm := _deep_corridor_mmi.multimesh
+	var total_slots := mm.instance_count
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO)
+	var idx := 0
+
+	var img_w_m1 := (_deep_img.get_width() - 1) if _deep_img != null else 0
+	var img_h_m1 := (_deep_img.get_height() - 1) if _deep_img != null else 0
+	var u_steps := int((fwd_len + CORRIDOR_BACK_MARGIN) / CORRIDOR_CELL)
+	var v_steps := int((CORRIDOR_HALF_WIDTH * 2.0) / CORRIDOR_CELL)
+
+	for iu in range(u_steps):
+		if idx >= total_slots:
+			break
+		var u_base := -CORRIDOR_BACK_MARGIN + float(iu) * CORRIDOR_CELL
+		for iv in range(v_steps):
+			if idx >= total_slots:
+				break
+			var v_base := -CORRIDOR_HALF_WIDTH + float(iv) * CORRIDOR_CELL
+			var base_pt := origin2d + fwd * u_base + right * v_base
+			var gx := int(floor(base_pt.x / CORRIDOR_CELL))
+			var gz := int(floor(base_pt.y / CORRIDOR_CELL))
+			var jx := (_cell_hash(gx, gz, 1.0) - 0.5) * CORRIDOR_CELL * 0.85
+			var jz := (_cell_hash(gz, gx, 2.0) - 0.5) * CORRIDOR_CELL * 0.85
+			var wx := base_pt.x + jx
+			var wz := base_pt.y + jz
+
+			var ok := false
+			if _deep_img != null and _terrain_size_xz.x > 1.0 and _terrain_size_xz.y > 1.0:
+				var px := clampi(int((wx - _terrain_min_xz.x) / _terrain_size_xz.x * float(img_w_m1)), 0, img_w_m1)
+				var pz := clampi(int((wz - _terrain_min_xz.y) / _terrain_size_xz.y * float(img_h_m1)), 0, img_h_m1)
+				if _deep_img.get_pixel(px, pz).r > 0.15:
+					ok = true
+			if not ok or _is_in_bunker_or_hazard(wx, wz, corr_bunkers, corr_paths, corr_water):
+				continue
+
+			var wy := _sample_ground_y(wx, wz, anchor.y)
+			var s := 0.95 + _cell_hash(gx, gz, 3.0) * 0.28
+			var rot_y := _cell_hash(gx, gz, 4.0) * TAU
+			var basis := Basis(Vector3.UP, rot_y).scaled(Vector3(s, s, s))
+			mm.set_instance_transform(idx, Transform3D(basis, Vector3(wx, wy - 0.01, wz)))
+			mm.set_instance_custom_data(idx, Color(
+				0.90 + _cell_hash(gx, gz, 5.0) * 0.16,
+				0.94 + _cell_hash(gx, gz, 6.0) * 0.12,
+				0.88 + _cell_hash(gx, gz, 7.0) * 0.14,
+				_cell_hash(gx, gz, 8.0)
+			))
+			idx += 1
+
+	while idx < total_slots:
+		mm.set_instance_transform(idx, hidden)
+		idx += 1
 
 func _update_terrain_tee_and_mow_uniforms(anchor: Vector3) -> void:
 	if _terrain_mesh_inst == null:

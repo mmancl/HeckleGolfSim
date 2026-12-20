@@ -4,32 +4,55 @@ class_name UltraFidelityGrass
 ## UltraFidelityGrass
 ## Cinema-realistic multi-height GPU-instanced 3D grass, native fescue, seed stalks,
 ## alpine wildflowers, and ball-lie visibility beacon for Ultra graphics mode:
-##   1. Regular Rough Turf (0 - 18m): Short (4.2 - 6.8cm) dark forest-emerald blades
-##   2. Medium-Height Rough + Wildflowers (0 - 36m): Clumped (11 - 21cm) warm olive tufts + yellow/white blossoms
-##   3. Deep Native Fescue Near (0 - 21m): Dense tall (28 - 50cm) arching ribbons + 42-66cm seed panicles
-##   4. Deep Native Fescue Silhouette Far (19 - 56m): Lightweight horizon/hillside silhouette tussocks
+##   1A. Hero Foreground Rough Ring (0 - 9.5m): Dense fine tapered (4.4 - 7.8cm) blades
+##   1B. Regular Rough Mid Ring (8.5 - 26m): Short (4.2 - 7.4cm) dark forest-emerald blades
+##   2. Medium-Height Rough + Wildflowers (0 - 42m): Clumped (12 - 24cm) warm olive tufts + yellow/white blossoms
+##   3. Deep Native Fescue Near (0 - 27m): Dense tall (28 - 62cm) arching ribbons + seed panicles
+##   4. Deep Native Fescue Silhouette Far (24.5 - 74m): Lightweight horizon/hillside silhouette tussocks
 ##   5. Resting Ball-Lie Halo: Soft warm amber ground glow when ball is nestled in tall rough
 ## Zero CPU MultiMesh rebuilds occur while the ball is in flight or rolling.
 
-const REG_ROUGH_COUNT: int = 2600
+const HERO_ROUGH_COUNT: int = 2400
+const HERO_ROUGH_RADIUS: float = 9.5
+const REG_ROUGH_COUNT: int = 1800
+const REG_ROUGH_INNER_RADIUS: float = 8.5
+const REG_ROUGH_OUTER_RADIUS: float = 26.0
 const MED_ROUGH_COUNT: int = 1800
 const NEAR_FESCUE_RADIUS: float = 27.0
 const NEAR_FESCUE_CELL: float = 0.54
 const FAR_FESCUE_RADIUS: float = 74.0
 const FAR_FESCUE_CELL: float = 1.95
+## Static per-hole far-fescue corridor (tee/ball -> hole, up to ~350 yds / 330 m)
+## Built once per hole so long grass is already rendered downrange before the ball is hit or lands.
+const CORRIDOR_MAX_LENGTH: float = 330.0
+const CORRIDOR_MIN_LENGTH: float = 120.0
+const CORRIDOR_BACK_MARGIN: float = 25.0
+const CORRIDOR_HALF_WIDTH: float = 70.0
+const CORRIDOR_CELL: float = 2.40
+const CORRIDOR_MAX_INSTANCES: int = 9200
 
 var _scene_root: Node = null
 var _terrain_mesh_inst: MeshInstance3D = null
+var _hero_mmi: MultiMeshInstance3D = null
 var _reg_mmi: MultiMeshInstance3D = null
 var _med_mmi: MultiMeshInstance3D = null
 var _fescue_near_mmi: MultiMeshInstance3D = null
 var _fescue_far_mmi: MultiMeshInstance3D = null
+var _fescue_corridor_mmi: MultiMeshInstance3D = null
 var _ball_halo_mesh: MeshInstance3D = null
+
+var _corridor_origin: Vector2 = Vector2(99999.0, 99999.0)
+var _corridor_fwd: Vector2 = Vector2(0.0, -1.0)
+var _corridor_len: float = 0.0
+var _corridor_hole_key: Vector3 = Vector3(99999.0, 99999.0, 99999.0)
+var _corridor_built: bool = false
 
 var _terrain_min_xz: Vector2 = Vector2(-500.0, -500.0)
 var _terrain_size_xz: Vector2 = Vector2(1000.0, 1000.0)
 var _splat_tex: Texture2D = null
 var _splat_img: Image = null
+var _ultra_rough_tex: Texture2D = null
+var _terrain_ao_tex: Texture2D = null
 var _ultra_zone_img: Image = null
 var _height_info: Dictionary = {}
 var _bunker_polys: Array = []
@@ -42,6 +65,7 @@ const CART_PATH_GRID_CELL: float = 25.0
 
 var _is_driving_range: bool = false
 var _is_putting_minigame: bool = false
+var _is_course_scene: bool = false
 var _tracked_ball: Node3D = null
 var _was_ball_moving: bool = false
 var _cached_player: Node = null
@@ -53,59 +77,129 @@ var _fescue_enabled: bool = true
 func setup(scene_root: Node) -> void:
 	_scene_root = scene_root
 	if _scene_root == null:
+		_cleanup_grass_nodes()
 		return
 
 	_is_driving_range = MobilePerformance.is_driving_range_node(_scene_root)
 	_is_putting_minigame = MobilePerformance.is_putting_minigame_node(_scene_root)
-	var suppress_grass := _is_driving_range or _is_putting_minigame
+	_is_course_scene = MobilePerformance.is_ultra_course_scene(_scene_root)
+	var suppress_grass := _is_grass_suppressed()
+	if suppress_grass:
+		_fescue_enabled = false
+		_cleanup_grass_nodes()
+		return
+
 	_fescue_enabled = MobilePerformance.is_ultra_fescue_enabled_for_quality(_scene_root, "Ultra")
 	_discover_terrain_and_hazards()
-	if not suppress_grass:
+	if _hero_mmi == null:
+		_build_hero_rough_multimesh()
+	if _reg_mmi == null:
 		_build_regular_rough_multimesh()
-		if _fescue_enabled:
-			_build_medium_rough_multimesh()
-			_build_deep_fescue_near_multimesh()
-			_build_deep_fescue_far_multimesh()
-			_build_ball_lie_halo()
-	if is_inside_tree():
-		_refresh_anchor(true)
-
-
-func _ready() -> void:
-	if _scene_root != null:
-		_refresh_anchor(true)
-
-
-func set_fescue_enabled(enabled: bool) -> void:
-	if _fescue_enabled == enabled:
-		return
-	_fescue_enabled = enabled
-	var suppress_grass := _is_driving_range or _is_putting_minigame
-	if enabled and not suppress_grass:
+	if _fescue_enabled:
 		if _med_mmi == null:
 			_build_medium_rough_multimesh()
 		if _fescue_near_mmi == null:
 			_build_deep_fescue_near_multimesh()
 		if _fescue_far_mmi == null:
 			_build_deep_fescue_far_multimesh()
+		if _fescue_corridor_mmi == null:
+			_build_hole_corridor_fescue_multimesh()
 		if _ball_halo_mesh == null:
 			_build_ball_lie_halo()
+	if is_inside_tree():
+		_refresh_anchor(true)
+
+
+func _ready() -> void:
+	if _scene_root != null and not _is_grass_suppressed():
+		_refresh_anchor(true)
+
+
+func _exit_tree() -> void:
+	if _was_ball_moving and is_inside_tree() and _is_course_scene and MobilePerformance.is_ultra_course_scene(_scene_root):
+		var vp := get_viewport()
+		if vp != null and "use_taa" in vp:
+			vp.use_taa = false
+	_cleanup_grass_nodes()
+
+
+func _is_grass_suppressed() -> bool:
+	if _scene_root == null:
+		return true
+	return _is_driving_range or _is_putting_minigame or not _is_course_scene or not MobilePerformance.is_ultra_course_scene(_scene_root)
+
+
+func _set_all_grass_visible(vis: bool) -> void:
+	for mmi in [_hero_mmi, _reg_mmi, _med_mmi, _fescue_near_mmi, _fescue_far_mmi, _fescue_corridor_mmi]:
+		if mmi != null:
+			mmi.visible = vis
+	if _ball_halo_mesh != null and not vis:
+		_ball_halo_mesh.visible = false
+
+
+func _cleanup_grass_nodes() -> void:
+	for node in [_hero_mmi, _reg_mmi, _med_mmi, _fescue_near_mmi, _fescue_far_mmi, _fescue_corridor_mmi, _ball_halo_mesh]:
+		if node != null and is_instance_valid(node):
+			node.visible = false
+			if node.get_parent() != null:
+				node.get_parent().remove_child(node)
+			node.queue_free()
+	_hero_mmi = null
+	_reg_mmi = null
+	_med_mmi = null
+	_fescue_near_mmi = null
+	_fescue_far_mmi = null
+	_fescue_corridor_mmi = null
+	_ball_halo_mesh = null
+	_corridor_built = false
+
+
+func set_fescue_enabled(enabled: bool) -> void:
+	var suppress_grass := _is_grass_suppressed()
+	if suppress_grass:
+		_fescue_enabled = false
+		_set_all_grass_visible(false)
+		return
+	if _fescue_enabled == enabled:
+		return
+	_fescue_enabled = enabled
+	if enabled:
+		if _med_mmi == null:
+			_build_medium_rough_multimesh()
+		if _fescue_near_mmi == null:
+			_build_deep_fescue_near_multimesh()
+		if _fescue_far_mmi == null:
+			_build_deep_fescue_far_multimesh()
+		if _fescue_corridor_mmi == null:
+			_build_hole_corridor_fescue_multimesh()
+		if _ball_halo_mesh == null:
+			_build_ball_lie_halo()
+	if _hero_mmi != null:
+		_hero_mmi.visible = true
+	if _reg_mmi != null:
+		_reg_mmi.visible = true
 	if _med_mmi != null:
-		_med_mmi.visible = enabled and not suppress_grass
+		_med_mmi.visible = enabled
 	if _fescue_near_mmi != null:
-		_fescue_near_mmi.visible = enabled and not suppress_grass
+		_fescue_near_mmi.visible = enabled
 	if _fescue_far_mmi != null:
-		_fescue_far_mmi.visible = enabled and not suppress_grass
+		_fescue_far_mmi.visible = enabled
+	if _fescue_corridor_mmi != null:
+		_fescue_corridor_mmi.visible = enabled
 	if _ball_halo_mesh != null and not enabled:
 		_ball_halo_mesh.visible = false
 	_refresh_anchor(true)
 
 
 func _process(delta: float) -> void:
-	if _is_driving_range or _is_putting_minigame:
+	if _is_grass_suppressed():
 		return
 
 	var ball_moving := _is_ball_moving()
+	if ball_moving != _was_ball_moving:
+		var vp := get_viewport() if is_inside_tree() else null
+		if vp != null and "use_taa" in vp:
+			vp.use_taa = not ball_moving
 	if _was_ball_moving and not ball_moving:
 		_was_ball_moving = false
 		_refresh_anchor(true)
@@ -173,13 +267,31 @@ func _discover_terrain_and_hazards() -> void:
 		_terrain_min_xz = Vector2(gx + aabb.position.x, gz + aabb.position.z)
 		_terrain_size_xz = Vector2(maxf(aabb.size.x, 1.0), maxf(aabb.size.z, 1.0))
 
-		var mat: Material = _terrain_mesh_inst.material_override
-		if mat == null and _terrain_mesh_inst.mesh.get_surface_count() > 0:
-			mat = _terrain_mesh_inst.mesh.surface_get_material(0)
+		_splat_tex = null
+		_ultra_rough_tex = null
+		_terrain_ao_tex = null
+
+		var surf_mat: Material = _terrain_mesh_inst.mesh.surface_get_material(0) if _terrain_mesh_inst.mesh.get_surface_count() > 0 else null
+		var mat: Material = _terrain_mesh_inst.material_override if _terrain_mesh_inst.material_override != null else surf_mat
 		if mat is ShaderMaterial:
-			_splat_tex = (mat as ShaderMaterial).get_shader_parameter("splat_map")
+			var sm := mat as ShaderMaterial
+			_splat_tex = sm.get_shader_parameter("splat_map")
+			_ultra_rough_tex = sm.get_shader_parameter("ultra_rough_map") as Texture2D
+			_terrain_ao_tex = sm.get_shader_parameter("terrain_ao_map") as Texture2D
+		if surf_mat is ShaderMaterial and surf_mat != mat:
+			var ssm := surf_mat as ShaderMaterial
+			if _splat_tex == null:
+				_splat_tex = ssm.get_shader_parameter("splat_map")
+			if _ultra_rough_tex == null:
+				_ultra_rough_tex = ssm.get_shader_parameter("ultra_rough_map") as Texture2D
+			if _terrain_ao_tex == null:
+				_terrain_ao_tex = ssm.get_shader_parameter("terrain_ao_map") as Texture2D
 		if _splat_tex == null and _terrain_mesh_inst.has_meta("orig_splat_map"):
 			_splat_tex = _terrain_mesh_inst.get_meta("orig_splat_map")
+		if _terrain_ao_tex == null and _terrain_mesh_inst.has_meta("terrain_ao_map"):
+			_terrain_ao_tex = _terrain_mesh_inst.get_meta("terrain_ao_map") as Texture2D
+		if _terrain_ao_tex == null and _terrain_mesh_inst.has_meta("orig_ao_map"):
+			_terrain_ao_tex = _terrain_mesh_inst.get_meta("orig_ao_map") as Texture2D
 
 		_splat_img = null
 		if _splat_tex != null:
@@ -190,7 +302,11 @@ func _discover_terrain_and_hazards() -> void:
 					img.decompress()
 				_splat_img = img
 
-		CourseDetailEnhancer.ensure_ultra_rough_zones_map(_scene_root, _terrain_mesh_inst)
+		var ensured_ultra_tex := CourseDetailEnhancer.ensure_ultra_rough_zones_map(_scene_root, _terrain_mesh_inst)
+		if _ultra_rough_tex == null:
+			_ultra_rough_tex = ensured_ultra_tex
+		if _ultra_rough_tex == null and _terrain_mesh_inst.has_meta("ultra_rough_map"):
+			_ultra_rough_tex = _terrain_mesh_inst.get_meta("ultra_rough_map") as Texture2D
 		if _terrain_mesh_inst.has_meta("ultra_rough_image"):
 			_ultra_zone_img = _terrain_mesh_inst.get_meta("ultra_rough_image") as Image
 
@@ -244,7 +360,7 @@ func _discover_terrain_and_hazards() -> void:
 	_path_exclusion_idx.clear()
 	_uce_script = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
 	if _uce_script != null:
-		_path_exclusion_idx = _uce_script.build_path_exclusion_index(_scene_root, 0.95, 1.25)
+		_path_exclusion_idx = _uce_script.build_path_exclusion_index(_scene_root, 1.0, 1.30)
 		_cart_path_segments = _path_exclusion_idx.get("segments", [])
 		_cart_path_grid = _path_exclusion_idx.get("grid", {})
 
@@ -257,27 +373,76 @@ func _create_ultra_grass_material(params: Dictionary) -> ShaderMaterial:
 	mat.shader = shader
 	for k in params.keys():
 		mat.set_shader_parameter(k, params[k])
+	mat.set_shader_parameter("terrain_min_xz", _terrain_min_xz)
+	mat.set_shader_parameter("terrain_size_xz", _terrain_size_xz)
+	mat.set_shader_parameter("sun_direction", _find_sun_direction())
 	if _splat_tex != null and not _is_driving_range:
 		mat.set_shader_parameter("use_splat_mask", true)
 		mat.set_shader_parameter("splat_map", _splat_tex)
-		mat.set_shader_parameter("terrain_min_xz", _terrain_min_xz)
-		mat.set_shader_parameter("terrain_size_xz", _terrain_size_xz)
+	if _ultra_rough_tex != null:
+		mat.set_shader_parameter("has_ultra_rough_map", true)
+		mat.set_shader_parameter("ultra_rough_map", _ultra_rough_tex)
+	else:
+		mat.set_shader_parameter("has_ultra_rough_map", false)
+	if _terrain_ao_tex != null:
+		mat.set_shader_parameter("has_terrain_ao_map", true)
+		mat.set_shader_parameter("terrain_ao_map", _terrain_ao_tex)
+	else:
+		mat.set_shader_parameter("has_terrain_ao_map", false)
 	return mat
+
+
+func _build_hero_rough_multimesh() -> void:
+	var mat := _create_ultra_grass_material({
+		"root_color": Color(0.115, 0.22, 0.075),
+		"mid_color": Color(0.19, 0.32, 0.11),
+		"tip_color": Color(0.28, 0.41, 0.14),
+		"straw_tip_color": Color(0.36, 0.39, 0.16),
+		"straw_patch_influence": 0.16,
+		"dry_tip_amount": 0.10,
+		"backlight_color": Color(0.24, 0.40, 0.16),
+		"backlight_strength": 0.46,
+		"wind_strength": 0.017,
+		"fade_start_distance": 7.5,
+		"max_render_distance": 10.5,
+		"seed_stalk_probability": 0.0,
+		"wildflower_probability": 0.0,
+		"mask_allow_fairway": false,
+	})
+	if mat == null:
+		return
+	var mesh := create_ultra_tussock_mesh(26, 0.21, 0.044, 0.078, 0.0072, 0.045, 0, 0)
+	mesh.surface_set_material(0, mat)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = HERO_ROUGH_COUNT
+
+	_hero_mmi = MultiMeshInstance3D.new()
+	_hero_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_hero_mmi.name = "UltraHeroRoughMMI"
+	_hero_mmi.top_level = true
+	_hero_mmi.multimesh = mm
+	_hero_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_hero_mmi.extra_cull_margin = 30.0
+	add_child(_hero_mmi)
 
 
 func _build_regular_rough_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.14, 0.22, 0.07),
-		"mid_color": Color(0.24, 0.35, 0.10),
-		"tip_color": Color(0.33, 0.43, 0.13),
-		"straw_tip_color": Color(0.42, 0.44, 0.18),
+		"root_color": Color(0.12, 0.23, 0.08),
+		"mid_color": Color(0.19, 0.32, 0.11),
+		"tip_color": Color(0.27, 0.40, 0.135),
+		"straw_tip_color": Color(0.35, 0.38, 0.155),
 		"straw_patch_influence": 0.16,
 		"dry_tip_amount": 0.10,
-		"backlight_color": Color(0.24, 0.40, 0.19),
-		"backlight_strength": 0.48,
+		"backlight_color": Color(0.24, 0.40, 0.16),
+		"backlight_strength": 0.46,
 		"wind_strength": 0.016,
-		"fade_start_distance": 20.0,
-		"max_render_distance": 29.0,
+		"fade_start_distance": 18.0,
+		"max_render_distance": 27.0,
 		"seed_stalk_probability": 0.0,
 		"wildflower_probability": 0.0,
 		"mask_allow_fairway": false,
@@ -305,14 +470,14 @@ func _build_regular_rough_multimesh() -> void:
 
 func _build_medium_rough_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.12, 0.18, 0.07),
-		"mid_color": Color(0.25, 0.33, 0.13),
-		"tip_color": Color(0.36, 0.40, 0.17),
-		"straw_tip_color": Color(0.49, 0.45, 0.22),
-		"straw_patch_influence": 0.54,
-		"dry_tip_amount": 0.34,
-		"backlight_color": Color(0.30, 0.43, 0.21),
-		"backlight_strength": 0.56,
+		"root_color": Color(0.11, 0.20, 0.075),
+		"mid_color": Color(0.195, 0.30, 0.11),
+		"tip_color": Color(0.285, 0.35, 0.14),
+		"straw_tip_color": Color(0.39, 0.37, 0.18),
+		"straw_patch_influence": 0.48,
+		"dry_tip_amount": 0.28,
+		"backlight_color": Color(0.26, 0.39, 0.17),
+		"backlight_strength": 0.50,
 		"wind_strength": 0.024,
 		"fade_start_distance": 26.0,
 		"max_render_distance": 42.0,
@@ -343,15 +508,15 @@ func _build_medium_rough_multimesh() -> void:
 
 func _build_deep_fescue_near_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.14, 0.19, 0.08),
-		"mid_color": Color(0.30, 0.36, 0.15),
-		"tip_color": Color(0.49, 0.44, 0.21),
-		"straw_tip_color": Color(0.64, 0.54, 0.28),
-		"panicle_color": Color(0.70, 0.60, 0.34),
-		"straw_patch_influence": 0.90,
-		"dry_tip_amount": 0.70,
-		"backlight_color": Color(0.44, 0.49, 0.24),
-		"backlight_strength": 0.70,
+		"root_color": Color(0.09, 0.135, 0.055),
+		"mid_color": Color(0.195, 0.25, 0.105),
+		"tip_color": Color(0.34, 0.31, 0.15),
+		"straw_tip_color": Color(0.46, 0.39, 0.20),
+		"panicle_color": Color(0.54, 0.46, 0.26),
+		"straw_patch_influence": 0.85,
+		"dry_tip_amount": 0.65,
+		"backlight_color": Color(0.34, 0.39, 0.19),
+		"backlight_strength": 0.58,
 		"wind_strength": 0.034,
 		"fade_start_distance": 20.0,
 		"max_render_distance": 28.5,
@@ -383,15 +548,15 @@ func _build_deep_fescue_near_multimesh() -> void:
 
 func _build_deep_fescue_far_multimesh() -> void:
 	var mat := _create_ultra_grass_material({
-		"root_color": Color(0.15, 0.20, 0.08),
-		"mid_color": Color(0.31, 0.37, 0.15),
-		"tip_color": Color(0.50, 0.45, 0.21),
-		"straw_tip_color": Color(0.64, 0.54, 0.28),
-		"panicle_color": Color(0.70, 0.60, 0.34),
-		"straw_patch_influence": 0.90,
-		"dry_tip_amount": 0.70,
-		"backlight_color": Color(0.42, 0.47, 0.24),
-		"backlight_strength": 0.66,
+		"root_color": Color(0.095, 0.14, 0.06),
+		"mid_color": Color(0.20, 0.255, 0.105),
+		"tip_color": Color(0.35, 0.32, 0.15),
+		"straw_tip_color": Color(0.47, 0.40, 0.20),
+		"panicle_color": Color(0.54, 0.46, 0.26),
+		"straw_patch_influence": 0.85,
+		"dry_tip_amount": 0.65,
+		"backlight_color": Color(0.33, 0.38, 0.19),
+		"backlight_strength": 0.54,
 		"wind_strength": 0.034,
 		"fade_start_distance": 50.0,
 		"max_render_distance": 76.0,
@@ -421,6 +586,45 @@ func _build_deep_fescue_far_multimesh() -> void:
 	add_child(_fescue_far_mmi)
 
 
+func _build_hole_corridor_fescue_multimesh() -> void:
+	var mat := _create_ultra_grass_material({
+		"root_color": Color(0.095, 0.14, 0.06),
+		"mid_color": Color(0.20, 0.255, 0.105),
+		"tip_color": Color(0.35, 0.32, 0.15),
+		"straw_tip_color": Color(0.47, 0.40, 0.20),
+		"panicle_color": Color(0.54, 0.46, 0.26),
+		"straw_patch_influence": 0.85,
+		"dry_tip_amount": 0.65,
+		"backlight_color": Color(0.33, 0.38, 0.19),
+		"backlight_strength": 0.50,
+		"wind_strength": 0.032,
+		"fade_start_distance": 290.0,
+		"max_render_distance": 365.0,
+		"seed_stalk_probability": 0.22,
+		"wildflower_probability": 0.0,
+		"mask_allow_fairway": false,
+	})
+	if mat == null:
+		return
+	var mesh := create_ultra_tussock_mesh(12, 0.92, 0.30, 0.64, 0.019, 0.32, 1, 0)
+	mesh.surface_set_material(0, mat)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = mesh
+	mm.instance_count = CORRIDOR_MAX_INSTANCES
+
+	_fescue_corridor_mmi = MultiMeshInstance3D.new()
+	_fescue_corridor_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	_fescue_corridor_mmi.name = "UltraHoleCorridorFescueMMI"
+	_fescue_corridor_mmi.top_level = true
+	_fescue_corridor_mmi.multimesh = mm
+	_fescue_corridor_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fescue_corridor_mmi.extra_cull_margin = 400.0
+	add_child(_fescue_corridor_mmi)
+
+
 func _build_ball_lie_halo() -> void:
 	var qm := QuadMesh.new()
 	qm.size = Vector2(0.52, 0.52)
@@ -441,7 +645,7 @@ func _build_ball_lie_halo() -> void:
 
 
 func _refresh_anchor(force: bool) -> void:
-	if _scene_root == null or not is_inside_tree() or _is_driving_range or _is_putting_minigame:
+	if not is_inside_tree() or _is_grass_suppressed():
 		return
 
 	var ball := _find_ball()
@@ -499,23 +703,21 @@ func _refresh_anchor(force: bool) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = int(floor(grid_center.x * 0.5)) * 73856093 ^ int(floor(grid_center.z * 0.5)) * 19349663
 
-	# 1. Regular Rough Turf (0 - 28m)
+	# 1A. Hero Foreground Rough Ring (0 - 9.5m)
+	if _hero_mmi != null and _hero_mmi.multimesh != null:
+		_populate_rough_ring(
+			_hero_mmi.multimesh, HERO_ROUGH_COUNT, 0.0, HERO_ROUGH_RADIUS, 0.84, 1.20,
+			grid_center, rng, ox, oz, lat_step, lat_n, heights,
+			nearby_bunkers, nearby_paths, nearby_water, hidden
+		)
+
+	# 1B. Regular Rough Mid Ring (8.5 - 26m)
 	if _reg_mmi != null and _reg_mmi.multimesh != null:
-		var mm := _reg_mmi.multimesh
-		for i in range(REG_ROUGH_COUNT):
-			var r := sqrt(rng.randf()) * 28.0
-			var theta := rng.randf_range(0.0, TAU)
-			var wx := grid_center.x + cos(theta) * r
-			var wz := grid_center.z + sin(theta) * r
-			var zones := _sample_ultra_zones(wx, wz)
-			if zones.g > 0.55 or _is_excluded_turf(wx, wz, true, nearby_bunkers, nearby_paths, nearby_water):
-				mm.set_instance_transform(i, hidden)
-				continue
-			var wy := _bilerp_height(wx, wz, ox, oz, lat_step, lat_n, heights)
-			var s := rng.randf_range(0.85, 1.25) * (1.0 - zones.g * 0.35)
-			var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
-			mm.set_instance_transform(i, Transform3D(basis, Vector3(wx, wy, wz)))
-			mm.set_instance_custom_data(i, Color(rng.randf_range(0.90, 1.06), rng.randf_range(0.94, 1.06), rng.randf_range(0.90, 1.04), rng.randf_range(0.05, 0.99)))
+		_populate_rough_ring(
+			_reg_mmi.multimesh, REG_ROUGH_COUNT, REG_ROUGH_INNER_RADIUS, REG_ROUGH_OUTER_RADIUS, 0.85, 1.25,
+			grid_center, rng, ox, oz, lat_step, lat_n, heights,
+			nearby_bunkers, nearby_paths, nearby_water, hidden
+		)
 
 	# 2. Medium-Height Rough + Wildflowers (0 - 42m)
 	if _fescue_enabled and _med_mmi != null and _med_mmi.multimesh != null:
@@ -552,7 +754,49 @@ func _refresh_anchor(force: bool) -> void:
 			ox, oz, lat_step, lat_n, heights, nearby_bunkers, nearby_paths, nearby_water
 		)
 
+	# 5. Static Per-Hole Far-Fescue Corridor (tee/ball -> hole, up to ~350 yds)
+	# Built once per hole so long grass is already visible downrange before the ball is hit or lands.
+	if _fescue_enabled and _fescue_corridor_mmi != null and _fescue_corridor_mmi.multimesh != null:
+		_refresh_hole_corridor_if_needed(anchor)
+
 	_update_ball_halo()
+
+
+func _populate_rough_ring(
+	mm: MultiMesh,
+	count: int,
+	inner_r: float,
+	outer_r: float,
+	scale_min: float,
+	scale_max: float,
+	grid_center: Vector3,
+	rng: RandomNumberGenerator,
+	ox: float,
+	oz: float,
+	lat_step: float,
+	lat_n: int,
+	heights: PackedFloat32Array,
+	nearby_bunkers: Array,
+	nearby_paths: Array,
+	nearby_water: Array,
+	hidden: Transform3D
+) -> void:
+	var inner_r2 := inner_r * inner_r
+	var outer_r2 := outer_r * outer_r
+	for i in range(count):
+		var r := sqrt(lerpf(inner_r2, outer_r2, rng.randf()))
+		var theta := rng.randf_range(0.0, TAU)
+		var wx := grid_center.x + cos(theta) * r
+		var wz := grid_center.z + sin(theta) * r
+		var zones := _sample_ultra_zones(wx, wz)
+		if zones.g > 0.55 or _is_excluded_turf(wx, wz, true, nearby_bunkers, nearby_paths, nearby_water):
+			mm.set_instance_transform(i, hidden)
+			continue
+		var wy := _bilerp_height(wx, wz, ox, oz, lat_step, lat_n, heights)
+		var s := rng.randf_range(scale_min, scale_max) * (1.0 - zones.g * 0.35)
+		var basis := Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s, s))
+		mm.set_instance_transform(i, Transform3D(basis, Vector3(wx, wy, wz)))
+		mm.set_instance_custom_data(i, Color(rng.randf_range(0.90, 1.06), rng.randf_range(0.94, 1.06), rng.randf_range(0.90, 1.04), rng.randf_range(0.05, 0.99)))
 
 
 func _populate_fescue_grid(
@@ -613,6 +857,144 @@ func _populate_fescue_grid(
 			var rot_y := _cell_hash(gx, gz, 5.0) * TAU
 			var basis := (slope_lean * Basis(Vector3.UP, rot_y)).scaled(Vector3(xz_s, stature, xz_s))
 			mm.set_instance_transform(idx, Transform3D(basis, Vector3(wx, wy - 0.015, wz)))
+			mm.set_instance_custom_data(idx, Color(
+				0.92 + _cell_hash(gx, gz, 6.0) * 0.16,
+				0.93 + _cell_hash(gx, gz, 7.0) * 0.14,
+				0.90 + _cell_hash(gx, gz, 8.0) * 0.14,
+				0.05 + _cell_hash(gx, gz, 10.0) * 0.94
+			))
+			idx += 1
+
+	while idx < total_slots:
+		mm.set_instance_transform(idx, hidden)
+		idx += 1
+
+
+func _get_hole_corridor_endpoints(anchor: Vector3) -> Dictionary:
+	var start_pos := anchor
+	var has_hole := false
+	var hole_pos := anchor
+	if _scene_root != null:
+		if "hole_position" in _scene_root:
+			var hp = _scene_root.get("hole_position")
+			if hp is Vector3:
+				hole_pos = hp
+				has_hole = true
+		if "_hole_start_position" in _scene_root:
+			var tp = _scene_root.get("_hole_start_position")
+			if tp is Vector3 and anchor.distance_to(tp) < 35.0:
+				start_pos = tp
+	return {
+		"has_hole": has_hole,
+		"start": start_pos,
+		"hole": hole_pos,
+	}
+
+
+func _needs_corridor_rebuild(anchor: Vector3, hole_pos: Vector3) -> bool:
+	if not _corridor_built:
+		return true
+	if hole_pos.distance_squared_to(_corridor_hole_key) > 4.0:
+		return true
+	var rel := Vector2(anchor.x, anchor.z) - _corridor_origin
+	var along := rel.dot(_corridor_fwd)
+	var right := Vector2(-_corridor_fwd.y, _corridor_fwd.x)
+	var lateral := absf(rel.dot(right))
+	if along < -(CORRIDOR_BACK_MARGIN - 8.0) or along > (_corridor_len - 80.0):
+		return true
+	if lateral > (CORRIDOR_HALF_WIDTH - 22.0):
+		return true
+	return false
+
+
+func _refresh_hole_corridor_if_needed(anchor: Vector3) -> void:
+	if _fescue_corridor_mmi == null or _fescue_corridor_mmi.multimesh == null:
+		return
+	var ep := _get_hole_corridor_endpoints(anchor)
+	if not bool(ep["has_hole"]):
+		return
+	var start_pos: Vector3 = ep["start"]
+	var hole_pos: Vector3 = ep["hole"]
+	if not _needs_corridor_rebuild(anchor, hole_pos):
+		return
+
+	var delta2d := Vector2(hole_pos.x - start_pos.x, hole_pos.z - start_pos.z)
+	var dist_to_hole := delta2d.length()
+	if dist_to_hole < 1.0:
+		return
+
+	var fwd := delta2d / dist_to_hole
+	var right := Vector2(-fwd.y, fwd.x)
+	var fwd_len := clampf(dist_to_hole + 50.0, CORRIDOR_MIN_LENGTH, CORRIDOR_MAX_LENGTH)
+	var origin2d := Vector2(start_pos.x, start_pos.z)
+
+	_corridor_origin = origin2d
+	_corridor_fwd = fwd
+	_corridor_len = fwd_len
+	_corridor_hole_key = hole_pos
+	_corridor_built = true
+
+	# Compute world-space AABB of the oriented corridor to pre-filter hazard polygons once
+	var c0 := origin2d - fwd * CORRIDOR_BACK_MARGIN - right * CORRIDOR_HALF_WIDTH
+	var c1 := origin2d - fwd * CORRIDOR_BACK_MARGIN + right * CORRIDOR_HALF_WIDTH
+	var c2 := origin2d + fwd * fwd_len - right * CORRIDOR_HALF_WIDTH
+	var c3 := origin2d + fwd * fwd_len + right * CORRIDOR_HALF_WIDTH
+	var min_x := minf(minf(c0.x, c1.x), minf(c2.x, c3.x)) - 4.0
+	var max_x := maxf(maxf(c0.x, c1.x), maxf(c2.x, c3.x)) + 4.0
+	var min_z := minf(minf(c0.y, c1.y), minf(c2.y, c3.y)) - 4.0
+	var max_z := maxf(maxf(c0.y, c1.y), maxf(c2.y, c3.y)) + 4.0
+	var corr_rect := Rect2(min_x, min_z, max_x - min_x, max_z - min_z)
+
+	var corr_bunkers: Array = []
+	for b in _bunker_polys:
+		if corr_rect.intersects(b["aabb"]):
+			corr_bunkers.append(b)
+	var corr_water: Array = []
+	for w in _water_polys:
+		if corr_rect.intersects(w["aabb"]):
+			corr_water.append(w)
+	var corr_paths: Array = []
+	for cp in _cart_path_segments:
+		if corr_rect.intersects(cp["aabb"]):
+			corr_paths.append(cp)
+
+	var mm := _fescue_corridor_mmi.multimesh
+	var total_slots := mm.instance_count
+	var hidden := Transform3D(Basis.from_scale(Vector3.ZERO), Vector3.ZERO)
+	var idx := 0
+
+	var u_steps := int((fwd_len + CORRIDOR_BACK_MARGIN) / CORRIDOR_CELL)
+	var v_steps := int((CORRIDOR_HALF_WIDTH * 2.0) / CORRIDOR_CELL)
+
+	for iu in range(u_steps):
+		if idx >= total_slots:
+			break
+		var u_base := -CORRIDOR_BACK_MARGIN + float(iu) * CORRIDOR_CELL
+		for iv in range(v_steps):
+			if idx >= total_slots:
+				break
+			var v_base := -CORRIDOR_HALF_WIDTH + float(iv) * CORRIDOR_CELL
+			var base_pt := origin2d + fwd * u_base + right * v_base
+			var gx := int(floor(base_pt.x / CORRIDOR_CELL))
+			var gz := int(floor(base_pt.y / CORRIDOR_CELL))
+			var jx := (_cell_hash(gx, gz, 1.0) - 0.5) * CORRIDOR_CELL * 0.85
+			var jz := (_cell_hash(gz, gx, 2.0) - 0.5) * CORRIDOR_CELL * 0.85
+			var wx := base_pt.x + jx
+			var wz := base_pt.y + jz
+
+			var zones := _sample_ultra_zones(wx, wz)
+			var canopy_shade := zones.b
+			var eff_deep := (zones.g + zones.r * 0.24) * (1.0 - canopy_shade * 0.55)
+			var edge_jit := (_cell_hash(gx, gz, 9.0) - 0.5) * 0.16
+			if eff_deep + edge_jit < 0.13 or _is_excluded_turf(wx, wz, true, corr_bunkers, corr_paths, corr_water):
+				continue
+
+			var wy := _sample_ground_y(wx, wz, anchor.y)
+			var stature := clampf((eff_deep - 0.08) / 0.62, 0.52, 1.18) * (0.86 + _cell_hash(gx, gz, 3.0) * 0.30)
+			var xz_s := 0.95 + _cell_hash(gx, gz, 4.0) * 0.30
+			var rot_y := _cell_hash(gx, gz, 5.0) * TAU
+			var basis := Basis(Vector3.UP, rot_y).scaled(Vector3(xz_s, stature, xz_s))
+			mm.set_instance_transform(idx, Transform3D(basis, Vector3(wx, wy - 0.02, wz)))
 			mm.set_instance_custom_data(idx, Color(
 				0.92 + _cell_hash(gx, gz, 6.0) * 0.16,
 				0.93 + _cell_hash(gx, gz, 7.0) * 0.14,
@@ -728,7 +1110,10 @@ func _sample_ground_y(wx: float, wz: float, fallback_y: float) -> float:
 		if _scene_root.has_meta("terrain_height_lookup"):
 			_height_info = _scene_root.get_meta("terrain_height_lookup")
 		if _height_info.is_empty():
-			_height_info = CourseDetailEnhancer._build_terrain_height_lookup(_scene_root)
+			if _uce_script != null and _uce_script.has_method("get_cached_terrain_height_lookup"):
+				_height_info = _uce_script.get_cached_terrain_height_lookup(_scene_root)
+			else:
+				_height_info = CourseDetailEnhancer._build_terrain_height_lookup(_scene_root)
 	if not _height_info.is_empty():
 		return CourseDetailEnhancer._sample_height(wx, wz, _height_info, fallback_y)
 	if _scene_root != null and _scene_root.has_method("get_height"):
@@ -754,7 +1139,36 @@ func _find_ball() -> Node3D:
 	return null
 
 
+func _find_sun_direction() -> Vector3:
+	if _scene_root == null:
+		return Vector3(-0.45, -0.75, -0.45).normalized()
+	var sun_node: DirectionalLight3D = _scene_root.find_child("SunLight", true, false) as DirectionalLight3D
+	if sun_node == null:
+		for node in _scene_root.find_children("*", "DirectionalLight3D", true, false):
+			sun_node = node as DirectionalLight3D
+			if sun_node != null:
+				break
+	if sun_node != null:
+		if sun_node.is_inside_tree():
+			return -sun_node.global_transform.basis.z.normalized()
+		return -sun_node.transform.basis.z.normalized()
+	return Vector3(-0.45, -0.75, -0.45).normalized()
+
+
+func _sync_grass_sun_direction() -> void:
+	var sun_dir := _find_sun_direction()
+	for mmi: MultiMeshInstance3D in [_hero_mmi, _reg_mmi, _med_mmi, _fescue_near_mmi, _fescue_far_mmi, _fescue_corridor_mmi]:
+		if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
+			continue
+		var mesh: Mesh = mmi.multimesh.mesh
+		if mesh.get_surface_count() > 0:
+			var sm := mesh.surface_get_material(0) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("sun_direction", sun_dir)
+
+
 func _update_terrain_tee_and_mow_uniforms(anchor: Vector3) -> void:
+	_sync_grass_sun_direction()
 	if _terrain_mesh_inst == null:
 		return
 	var mat: Material = _terrain_mesh_inst.material_override

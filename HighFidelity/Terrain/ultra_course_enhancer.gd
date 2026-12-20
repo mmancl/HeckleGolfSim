@@ -14,6 +14,218 @@ class_name UltraCourseEnhancer
 
 const UltraFidelityGrassScript = preload("res://HighFidelity/Foliage/ultra_fidelity_grass.gd")
 const UltraTreeMeshLibraryScript = preload("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
+const HighFidelityLightingScript = preload("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+
+
+## Returns a cached terrain height lookup Dictionary for `scene_root` so all Ultra enhancers
+## share a single mesh scan instead of rebuilding a 500k-1M vertex grid 8+ times during course load.
+static func get_cached_terrain_height_lookup(scene_root: Node, force_rebuild: bool = false) -> Dictionary:
+	if scene_root == null:
+		return CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	var terrain := CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	var terrain_id := terrain.get_instance_id() if terrain != null else 0
+	var mesh_id := terrain.mesh.get_instance_id() if (terrain != null and terrain.mesh != null) else 0
+	if not force_rebuild and scene_root.has_meta("_ultra_height_lookup_cache"):
+		var cached = scene_root.get_meta("_ultra_height_lookup_cache")
+		if cached is Dictionary and int(cached.get("terrain_id", -1)) == terrain_id and int(cached.get("mesh_id", -1)) == mesh_id:
+			var info_d = cached.get("info")
+			if info_d is Dictionary and not (info_d as Dictionary).is_empty():
+				return info_d as Dictionary
+	var built := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	scene_root.set_meta("_ultra_height_lookup_cache", {
+		"terrain_id": terrain_id,
+		"mesh_id": mesh_id,
+		"info": built
+	})
+	return built
+
+
+## Builds an Ultra-only R8 water proximity map (`ultra_shoreline_map`) seeded from water polygons
+## with a 1.0-4.5m soft chamfer-distance falloff so `terrain_splat_ultra.gdshader` renders
+## damp dark earth and marsh shoreline transitions without modifying `splat_map`.
+static func ensure_ultra_shoreline_map(scene_root: Node, terrain_node: MeshInstance3D = null) -> Texture2D:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
+		return null
+	var terrain := terrain_node
+	if terrain == null:
+		terrain = CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	if terrain == null or terrain.mesh == null or terrain.mesh.get_surface_count() == 0:
+		return null
+
+	if terrain.has_meta("ultra_shoreline_map"):
+		var cached := terrain.get_meta("ultra_shoreline_map") as Texture2D
+		if cached != null:
+			return cached
+	if bool(terrain.get_meta("ultra_shoreline_checked", false)):
+		return null
+
+	var shore_tex := _build_ultra_shoreline_map(scene_root, terrain)
+	if shore_tex != null:
+		terrain.set_meta("ultra_shoreline_map", shore_tex)
+	else:
+		terrain.set_meta("ultra_shoreline_checked", true)
+	return shore_tex
+
+
+static func _collect_water_polygons(scene_root: Node) -> Array[PackedVector2Array]:
+	var water_polys: Array[PackedVector2Array] = []
+	if scene_root == null:
+		return water_polys
+
+	for child in scene_root.find_children("*", "CollisionObject3D", true, false):
+		var cname := child.name.to_lower()
+		var is_wat: bool = bool(child.get_meta("is_water", false)) or cname.begins_with("water") or cname.contains("water")
+		if not is_wat:
+			continue
+		var child_xform: Transform3D = (child as Node3D).global_transform if child.is_inside_tree() else (child as Node3D).transform
+		var poly := PackedVector2Array()
+		for meta_key in ["water_points", "boundary_polygon"]:
+			if child.has_meta(meta_key):
+				var p_meta = child.get_meta(meta_key)
+				if p_meta is PackedVector2Array and (p_meta as PackedVector2Array).size() >= 3:
+					for pt in (p_meta as PackedVector2Array):
+						var wp := child_xform * Vector3(pt.x, 0.0, pt.y)
+						poly.append(Vector2(wp.x, wp.z))
+					break
+				elif p_meta is Array and (p_meta as Array).size() >= 3:
+					for pt in (p_meta as Array):
+						if pt is Vector2:
+							var wp := child_xform * Vector3((pt as Vector2).x, 0.0, (pt as Vector2).y)
+							poly.append(Vector2(wp.x, wp.z))
+					if poly.size() >= 3:
+						break
+		if poly.size() < 3:
+			for sub in child.get_children():
+				if sub is CollisionPolygon3D and (sub as CollisionPolygon3D).polygon.size() >= 3:
+					var cp := sub as CollisionPolygon3D
+					for pt in cp.polygon:
+						var wp := child_xform * (cp.transform * Vector3(pt.x, 0.0, pt.y))
+						poly.append(Vector2(wp.x, wp.z))
+					break
+				elif sub is CollisionShape3D and (sub as CollisionShape3D).shape != null:
+					var cs := sub as CollisionShape3D
+					var cs_xform := child_xform * cs.transform
+					if cs.shape is ConcavePolygonShape3D:
+						var faces := (cs.shape as ConcavePolygonShape3D).get_faces()
+						var boundary := CourseDetailEnhancer._extract_boundary_polygon_from_faces(faces, cs_xform)
+						if boundary.size() >= 3:
+							poly = boundary
+							break
+					elif cs.shape is ConvexPolygonShape3D:
+						var wpts := PackedVector2Array()
+						for pt in (cs.shape as ConvexPolygonShape3D).points:
+							var wp := cs_xform * pt
+							wpts.append(Vector2(wp.x, wp.z))
+						if wpts.size() >= 3:
+							var hull := Geometry2D.convex_hull(wpts)
+							if hull.size() > 3 and hull[hull.size() - 1].is_equal_approx(hull[0]):
+								hull.remove_at(hull.size() - 1)
+							if hull.size() >= 3:
+								poly = hull
+								break
+		if poly.size() >= 3:
+			water_polys.append(poly)
+
+	if water_polys.is_empty():
+		for child in scene_root.find_children("*", "MeshInstance3D", true, false):
+			var mi := child as MeshInstance3D
+			if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+				continue
+			var lname := mi.name.to_lower()
+			if not (lname.begins_with("water") or bool(mi.get_meta("is_water", false))):
+				continue
+			var mi_xform: Transform3D = mi.global_transform if mi.is_inside_tree() else mi.transform
+			var faces := mi.mesh.get_faces()
+			var boundary := CourseDetailEnhancer._extract_boundary_polygon_from_faces(faces, mi_xform)
+			if boundary.size() >= 3:
+				water_polys.append(boundary)
+			else:
+				var arrays := mi.mesh.surface_get_arrays(0)
+				if arrays.size() > Mesh.ARRAY_VERTEX:
+					var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+					if verts.size() >= 3:
+						var wpts := PackedVector2Array()
+						for v in verts:
+							var wp := mi_xform * v
+							wpts.append(Vector2(wp.x, wp.z))
+						var hull := Geometry2D.convex_hull(wpts)
+						if hull.size() > 3 and hull[hull.size() - 1].is_equal_approx(hull[0]):
+							hull.remove_at(hull.size() - 1)
+						if hull.size() >= 3:
+							water_polys.append(hull)
+	return water_polys
+
+
+static func _build_ultra_shoreline_map(scene_root: Node, terrain: MeshInstance3D) -> ImageTexture:
+	var water_polys := _collect_water_polygons(scene_root)
+	if water_polys.is_empty():
+		return null
+
+	var aabb := terrain.mesh.get_aabb()
+	var t_gx: float = terrain.global_position.x if terrain.is_inside_tree() else terrain.position.x
+	var t_gz: float = terrain.global_position.z if terrain.is_inside_tree() else terrain.position.z
+	var min_x: float = t_gx + aabb.position.x
+	var max_x: float = t_gx + aabb.position.x + aabb.size.x
+	var min_z: float = t_gz + aabb.position.z
+	var max_z: float = t_gz + aabb.position.z + aabb.size.z
+	var width: float = maxf(max_x - min_x, 1.0)
+	var depth: float = maxf(max_z - min_z, 1.0)
+
+	var tex_size: int = 384
+	var total_cells: int = tex_size * tex_size
+	var dist_water := PackedFloat32Array()
+	dist_water.resize(total_cells)
+	dist_water.fill(99999.0)
+
+	var inv_w: float = float(tex_size - 1) / width
+	var inv_d: float = float(tex_size - 1) / depth
+	var step_x: float = width / float(tex_size - 1)
+	var step_z: float = depth / float(tex_size - 1)
+	var seeded := false
+
+	for poly in water_polys:
+		var tri_indices := Geometry2D.triangulate_polygon(poly)
+		for i in range(0, tri_indices.size() - 2, 3):
+			CourseDetailEnhancer._seed_triangle_on_dist_grid(
+				dist_water, tex_size, min_x, min_z, step_x, step_z, inv_w, inv_d,
+				poly[tri_indices[i]], poly[tri_indices[i + 1]], poly[tri_indices[i + 2]]
+			)
+			seeded = true
+		var pn := poly.size()
+		for i in range(pn):
+			var p0 := poly[i]
+			var p1 := poly[(i + 1) % pn]
+			var seg_steps := maxi(1, int(ceil(p0.distance_to(p1) / maxf(minf(step_x, step_z) * 0.5, 0.4))))
+			for s in range(seg_steps + 1):
+				var p := p0.lerp(p1, float(s) / float(seg_steps))
+				var gx := clampi(int(round((p.x - min_x) * inv_w)), 0, tex_size - 1)
+				var gz := clampi(int(round((p.y - min_z) * inv_d)), 0, tex_size - 1)
+				dist_water[gz * tex_size + gx] = 0.0
+				seeded = true
+
+	if not seeded:
+		return null
+
+	_chamfer_distance_2d(dist_water, tex_size, step_x, step_z)
+
+	var pixels := PackedByteArray()
+	pixels.resize(total_cells)
+	for idx in range(total_cells):
+		var d: float = dist_water[idx]
+		var shore_w := 0.0
+		if d <= 0.0:
+			shore_w = 1.0
+		elif d < 1.2:
+			shore_w = lerpf(1.0, 0.62, d / 1.2)
+		elif d < 4.5:
+			var t := (d - 1.2) / 3.3
+			shore_w = 0.62 * (1.0 - t * t * (3.0 - 2.0 * t))
+		pixels[idx] = int(clampf(round(shore_w * 255.0), 0.0, 255.0))
+
+	var img := Image.create_from_data(tex_size, tex_size, false, Image.FORMAT_R8, pixels)
+	terrain.set_meta("ultra_shoreline_image", img)
+	scene_root.set_meta("ultra_shoreline_image", img)
+	return ImageTexture.create_from_image(img)
 
 
 static func ensure_ultra_rough_zones_map(scene_root: Node, terrain_node: MeshInstance3D = null) -> Texture2D:
@@ -153,10 +365,33 @@ static func _build_ultra_rough_zones_map(scene_root: Node, terrain: MeshInstance
 	if seeded_tp:
 		_chamfer_distance_2d(dist_tee_path, tex_size, step_x, step_z)
 
-	# 4. Splat tree positions into canopy_ao buffer & smooth with separable 2-pass blur
+	# 4. Stamp radial tree-canopy & root-collar AO footprints (3.8m radius) so even isolated edge trees
+	# receive rich leaf litter / pine duff and grounded contact shadows instead of bare grass
 	var canopy_ao := PackedFloat32Array()
 	canopy_ao.resize(total_cells)
 	canopy_ao.fill(0.0)
+	var stamp_rad_m := 3.8
+	var stamp_rx := maxi(1, int(ceil(stamp_rad_m / maxf(step_x, 0.35))))
+	var stamp_rz := maxi(1, int(ceil(stamp_rad_m / maxf(step_z, 0.35))))
+	var stamp_tree_footprint := func(wx_t: float, wz_t: float) -> void:
+		var cgx := int(round((wx_t - min_x) * inv_w))
+		var cgz := int(round((wz_t - min_z) * inv_d))
+		var x0 := maxi(0, cgx - stamp_rx)
+		var x1 := mini(tex_size - 1, cgx + stamp_rx)
+		var z0 := maxi(0, cgz - stamp_rz)
+		var z1 := mini(tex_size - 1, cgz + stamp_rz)
+		for sz in range(z0, z1 + 1):
+			var dz := (min_z + float(sz) * step_z) - wz_t
+			var row_off_s := sz * tex_size
+			for sx in range(x0, x1 + 1):
+				var dx := (min_x + float(sx) * step_x) - wx_t
+				var dist_n := sqrt(dx * dx + dz * dz) / stamp_rad_m
+				if dist_n < 1.0:
+					var falloff := (1.0 - dist_n) * (1.0 - dist_n)
+					var w_val := 0.88 * falloff
+					var sidx := row_off_s + sx
+					canopy_ao[sidx] = clampf(maxf(canopy_ao[sidx], w_val) + w_val * 0.22, 0.0, 1.0)
+
 	var mm_container := scene_root.get_node_or_null("MultiMeshFoliageContainer")
 	if mm_container != null:
 		for ch in mm_container.get_children():
@@ -166,24 +401,17 @@ static func _build_ultra_rough_zones_map(scene_root: Node, terrain: MeshInstance
 					var vis_cnt := mm.instance_count
 					for i in range(vis_cnt):
 						var pos := mm.get_instance_transform(i).origin
-						var gx := int(round((pos.x - min_x) * inv_w))
-						var gz := int(round((pos.z - min_z) * inv_d))
-						if gx >= 0 and gx < tex_size and gz >= 0 and gz < tex_size:
-							canopy_ao[gz * tex_size + gx] = minf(1.4, canopy_ao[gz * tex_size + gx] + 0.55)
+						stamp_tree_footprint.call(pos.x, pos.z)
 	else:
 		for child in scene_root.find_children("Tree_*", "Node3D", true, false):
 			var p := (child as Node3D).position
-			var gx := int(round((p.x - min_x) * inv_w))
-			var gz := int(round((p.z - min_z) * inv_d))
-			if gx >= 0 and gx < tex_size and gz >= 0 and gz < tex_size:
-				canopy_ao[gz * tex_size + gx] = minf(1.4, canopy_ao[gz * tex_size + gx] + 0.55)
+			stamp_tree_footprint.call(p.x, p.z)
 
-	var blur_rad := maxi(2, int(round(5.0 / maxf(step_x, 0.5))))
-	canopy_ao = _box_blur_grid(canopy_ao, tex_size, blur_rad)
+	var blur_rad := maxi(1, int(round(1.8 / maxf(step_x, 0.5))))
 	canopy_ao = _box_blur_grid(canopy_ao, tex_size, blur_rad)
 
 	# 5. Terrain slope lookup for steep tee/fairway ridge fescue promotion (Silvertip 13:35)
-	var height_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	var height_info := get_cached_terrain_height_lookup(scene_root)
 
 	var pixels := PackedByteArray()
 	pixels.resize(total_cells * 3)
@@ -292,7 +520,7 @@ static func _box_blur_grid(src: PackedFloat32Array, n: int, radius: int) -> Pack
 
 ## Builds static spatial-chunked hillside wildflower & fescue crest MultiMeshes (0ms per-frame CPU cost)
 static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_save: bool = false) -> Node3D:
-	if scene_root == null or MobilePerformance.is_driving_range_node(scene_root):
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
 		return null
 	var existing := scene_root.get_node_or_null("UltraWildflowersAndCrests") as Node3D
 	if existing != null:
@@ -319,7 +547,7 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 		simg = simg.duplicate()
 		simg.decompress()
 
-	var height_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	var height_info := get_cached_terrain_height_lookup(scene_root)
 	var min_x: float = height_info.get("min_x", -300.0)
 	var max_x: float = height_info.get("max_x", 300.0)
 	var min_z: float = height_info.get("min_z", -300.0)
@@ -369,7 +597,7 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 	var sw := (simg.get_width() - 1) if simg != null else 0
 	var sh := (simg.get_height() - 1) if simg != null else 0
 
-	var path_exclusion := build_path_exclusion_index(scene_root, 0.95, 1.20)
+	var path_exclusion := build_path_exclusion_index(scene_root, 1.0, 1.30)
 	var z := min_z + 8.0
 	while z < max_z - 8.0:
 		var x := min_x + 8.0
@@ -436,7 +664,7 @@ static func ensure_ultra_wildflowers_and_crests(scene_root: Node, persist_for_sa
 
 ## Builds a 360-degree distant 3D Alpine Mountain Range + Low Valley Mist ring (Silvertip 13:35 & 13:57)
 static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: bool = false) -> Node3D:
-	if scene_root == null:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
 		return null
 	var existing := scene_root.get_node_or_null("UltraDistantMountains") as Node3D
 	if existing != null:
@@ -451,13 +679,15 @@ static func ensure_ultra_mountain_backdrop(scene_root: Node, persist_for_save: b
 	var c_max_z := 300.0
 	var is_range := MobilePerformance.is_driving_range_node(scene_root)
 	if not is_range:
-		var h_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+		var h_info := get_cached_terrain_height_lookup(scene_root)
 		c_min_x = h_info.get("min_x", -300.0)
 		c_max_x = h_info.get("max_x", 300.0)
 		c_min_z = h_info.get("min_z", -300.0)
 		c_max_z = h_info.get("max_z", 300.0)
 		center = Vector3((c_min_x + c_max_x) * 0.5, 0.0, (c_min_z + c_max_z) * 0.5)
-		base_y = float(h_info.get("avg_edge_y", 0.0)) - 10.0
+		var avg_edge_y := float(h_info.get("avg_edge_y", 0.0))
+		var min_terrain_y := float(h_info.get("min_y", avg_edge_y))
+		base_y = minf(avg_edge_y, min_terrain_y) - 45.0
 		var half_span := maxf(c_max_x - c_min_x, c_max_z - c_min_z) * 0.5
 		inner_r = maxf(950.0, half_span + 380.0)
 	else:
@@ -667,16 +897,16 @@ static func _ridged_mtn_height(ang: float, radial_t: float, _seed_off: float) ->
 	var sub_ridge := maxf(clampf(_mtn_noise.get_noise_2d(nx * 2.3 + 11.7, nz * 2.3 - 7.3) * 0.5 + 0.5, 0.0, 1.0), 0.0)
 	var massif_mod := 0.58 + 0.42 * clampf(sin(ang * 2.0 + 0.6) * 0.5 + cos(ang * 3.0 - 1.1) * 0.5 + 0.5, 0.22, 1.0)
 	var h := (ridged * sqrt(ridged) * 0.76 + sub_ridge * 0.24) * env * massif_mod
-	return 0.0 if is_nan(h) else h * 820.0
+	return 0.0 if is_nan(h) else h * 560.0
 
 
 static var _mtn_noise: FastNoiseLite = null
 
 
 static func _create_alpine_mountain_ring_mesh(r_in: float, r_out: float) -> ArrayMesh:
-	# Dense grid (~22m x ~21m cells) so ridgelines read as smooth sculpted rock, not long facets
+	# Dense grid (~22m x ~21m cells) with an inner plunging skirt (ri == 0) so deep valley views never reveal a gap underneath
 	var ang_steps := 432
-	var rad_steps := 72
+	var rad_steps := 73
 	var cols := ang_steps + 1
 	var verts := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -684,13 +914,14 @@ static func _create_alpine_mountain_ring_mesh(r_in: float, r_out: float) -> Arra
 	uvs.resize((rad_steps + 1) * cols)
 
 	for ri in range(rad_steps + 1):
-		var rt := float(ri) / float(rad_steps)
-		var r := lerpf(r_in, r_out, rt)
+		var is_skirt := (ri == 0)
+		var rt := 0.0 if is_skirt else float(ri - 1) / float(rad_steps - 1)
+		var r := r_in * 0.96 if is_skirt else lerpf(r_in, r_out, rt)
 		for ai in range(cols):
 			var ang := (float(ai % ang_steps) / float(ang_steps)) * TAU
-			var h := _ridged_mtn_height(ang, rt, 3.14)
+			var y_val := -180.0 if is_skirt else (_ridged_mtn_height(ang, rt, 3.14) - 14.0)
 			var idx := ri * cols + ai
-			verts[idx] = Vector3(cos(ang) * r, h - 14.0, sin(ang) * r)
+			verts[idx] = Vector3(cos(ang) * r, y_val, sin(ang) * r)
 			uvs[idx] = Vector2(float(ai) / float(ang_steps), rt)
 
 	# Smooth vertex normals across the entire mountain grid (zero polygonal facet seams!)
@@ -769,16 +1000,10 @@ static func _create_valley_mist_ring_mesh(radius: float, y_bot: float, y_top: fl
 # 4. ULTRA RECESSED ROUNDED BUNKERS + OVERHANGING 3D LIP GRASS (GSPro 10:05-10:12)
 # ============================================================================
 
-static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = false) -> Node3D:
-	if scene_root == null or MobilePerformance.is_driving_range_node(scene_root):
-		return null
-	var existing := scene_root.get_node_or_null("UltraBunkers") as Node3D
-	if existing != null and existing.get_child_count() > 0:
-		return existing
-	if existing != null:
-		existing.queue_free()
-
+static func _collect_bunker_polygons(scene_root: Node) -> Array[PackedVector2Array]:
 	var polygons: Array[PackedVector2Array] = []
+	if scene_root == null:
+		return polygons
 	var hf_bunkers := scene_root.get_node_or_null("HighFidelityBunkers")
 	if hf_bunkers != null:
 		for ch in hf_bunkers.get_children():
@@ -802,7 +1027,6 @@ static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = fals
 						wpoly.append(Vector2(wp.x, wp.z))
 					polygons.append(wpoly)
 					continue
-			# Fallback for existing downloaded courses where bunker polygons live on CollisionShape3D / CollisionPolygon3D
 			for sub in child.get_children():
 				if sub is CollisionPolygon3D and (sub as CollisionPolygon3D).polygon.size() >= 3:
 					var cp := sub as CollisionPolygon3D
@@ -840,11 +1064,25 @@ static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = fals
 								hull.remove_at(hull.size() - 1)
 							if hull.size() >= 4:
 								polygons.append(hull)
+	return polygons
 
+
+static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = false) -> Node3D:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
+		return null
+	var existing := scene_root.get_node_or_null("UltraBunkers") as Node3D
+	if existing != null and existing.get_child_count() > 0:
+		return existing
+	if existing != null:
+		existing.queue_free()
+
+	var polygons := _collect_bunker_polygons(scene_root)
 	if polygons.is_empty():
 		return null
 
-	var height_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	# Smooth sharp 2m-grid bunker rim angles on UnifiedTerrain at runtime so ground mounds roll organically
+	_smooth_terrain_around_bunkers(scene_root, polygons)
+	var height_info := get_cached_terrain_height_lookup(scene_root)
 	var bunker_mat := _create_ultra_bunker_material()
 
 	var container := Node3D.new()
@@ -858,7 +1096,7 @@ static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = fals
 
 	var built_idx := 0
 	for raw_poly in polygons:
-		var smooth_poly := _chaikin_smooth_closed_polygon(raw_poly, 3)
+		var smooth_poly := _chaikin_smooth_closed_polygon(raw_poly, 4)
 		if smooth_poly.size() < 6:
 			continue
 		# Ensure CCW orientation in XZ so inward normals (-e.y, e.x) always point into the bunker
@@ -882,54 +1120,122 @@ static func ensure_ultra_bunkers(scene_root: Node, persist_for_save: bool = fals
 			mi.owner = scene_root
 		built_idx += 1
 
-	# Dense overhanging 3D rough grass tufts perched along every bunker's outer turf crest (GSPro 10:09!)
-	if not lip_transforms.is_empty() and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_fidelity_grass.gd"):
-		var ufg_script = load("res://HighFidelity/Foliage/ultra_fidelity_grass.gd")
-		var tuft_mesh: ArrayMesh = ufg_script.create_ultra_tussock_mesh(24, 0.28, 0.125, 0.245, 0.013, 0.115, 0, 0)
-		var g_shader := load("res://Courses/Environments/shaders/grass_blades_ultra.gdshader") as Shader
-		if g_shader != null and tuft_mesh != null:
-			var g_mat := ShaderMaterial.new()
-			g_mat.shader = g_shader
-			g_mat.set_shader_parameter("root_color", Color(0.13, 0.19, 0.07))
-			g_mat.set_shader_parameter("mid_color", Color(0.24, 0.34, 0.13))
-			g_mat.set_shader_parameter("tip_color", Color(0.36, 0.44, 0.17))
-			g_mat.set_shader_parameter("straw_tip_color", Color(0.49, 0.49, 0.23))
-			g_mat.set_shader_parameter("straw_patch_influence", 0.25)
-			g_mat.set_shader_parameter("dry_tip_amount", 0.18)
-			g_mat.set_shader_parameter("backlight_color", Color(0.36, 0.54, 0.18))
-			g_mat.set_shader_parameter("backlight_strength", 0.72)
-			g_mat.set_shader_parameter("wind_strength", 0.018)
-			g_mat.set_shader_parameter("fade_start_distance", 34.0)
-			g_mat.set_shader_parameter("max_render_distance", 58.0)
-			g_mat.set_shader_parameter("seed_stalk_probability", 0.0)
-			g_mat.set_shader_parameter("wildflower_probability", 0.0)
-			g_mat.set_shader_parameter("use_splat_mask", false)
-			tuft_mesh.surface_set_material(0, g_mat)
-
-			var mm := MultiMesh.new()
-			mm.transform_format = MultiMesh.TRANSFORM_3D
-			mm.use_custom_data = true
-			mm.mesh = tuft_mesh
-			mm.instance_count = lip_transforms.size()
-			for i in range(lip_transforms.size()):
-				mm.set_instance_transform(i, lip_transforms[i])
-				mm.set_instance_custom_data(i, lip_customs[i])
-
-			var mmi := MultiMeshInstance3D.new()
-			mmi.name = "UltraBunkerLipGrass"
-			mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
-			mmi.multimesh = mm
-			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			mmi.visibility_range_end = 62.0
-			mmi.visibility_range_end_margin = 10.0
-			container.add_child(mmi)
-			if persist_for_save:
-				mmi.owner = scene_root
-
+	container.set_meta("_lip_transforms", lip_transforms)
+	container.set_meta("_lip_customs", lip_customs)
 	scene_root.add_child(container)
 	if persist_for_save:
 		container.owner = scene_root
 	return container
+
+
+## Builds node `UltraBunkerLipGrass` (Ultra-only): a MultiMesh ring of leaning overhanging
+## rough/fescue tufts hugging bunker rim polygons so bunkers have authentic shaggy turf lips.
+static func ensure_ultra_bunker_lip_grass(scene_root: Node, persist_for_save: bool = false) -> Node3D:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
+		return null
+	var existing := scene_root.get_node_or_null("UltraBunkerLipGrass") as Node3D
+	if existing != null:
+		return existing
+
+	var lip_transforms: Array[Transform3D] = []
+	var lip_customs: Array[Color] = []
+
+	var ultra_bunkers := scene_root.get_node_or_null("UltraBunkers") as Node3D
+	if ultra_bunkers != null and ultra_bunkers.has_meta("_lip_transforms") and ultra_bunkers.has_meta("_lip_customs"):
+		var cached_xf = ultra_bunkers.get_meta("_lip_transforms")
+		var cached_cu = ultra_bunkers.get_meta("_lip_customs")
+		if cached_xf is Array and cached_cu is Array:
+			for xf in cached_xf:
+				lip_transforms.append(xf)
+			for cu in cached_cu:
+				lip_customs.append(cu)
+
+	if lip_transforms.is_empty():
+		var polygons := _collect_bunker_polygons(scene_root)
+		if polygons.is_empty():
+			return null
+		var height_info := get_cached_terrain_height_lookup(scene_root)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 10051012
+		for raw_poly in polygons:
+			var smooth_poly := _chaikin_smooth_closed_polygon(raw_poly, 4)
+			var n := smooth_poly.size()
+			if n < 6:
+				continue
+			if _signed_area_2d(smooth_poly) < 0.0:
+				smooth_poly.reverse()
+			for i in range(n):
+				var prev := smooth_poly[(i - 1 + n) % n]
+				var p := smooth_poly[i]
+				var next := smooth_poly[(i + 1) % n]
+				var e1 := (p - prev).normalized()
+				var e2 := (next - p).normalized()
+				var idir := (Vector2(-e1.y, e1.x) + Vector2(-e2.y, e2.x)).normalized()
+				if idir.length_squared() < 0.0001:
+					idir = Vector2(-e1.y, e1.x)
+				var mound_wave := sin(p.x * 0.19 + p.y * 0.13) * 0.55 + cos(p.x * 0.11 - p.y * 0.23) * 0.45
+				var mound_scale := clampf(0.76 + mound_wave * 0.28, 0.48, 1.12)
+				var edge_len := p.distance_to(next)
+				var tuft_steps := maxi(1, int(floor(edge_len / 0.32)))
+				for ts in range(tuft_steps):
+					var frac := (float(ts) + rng.randf_range(0.12, 0.88)) / float(tuft_steps)
+					var gp2 := p.lerp(next, frac) - idir * rng.randf_range(0.06, 0.30)
+					var gy := CourseDetailEnhancer._sample_height(gp2.x, gp2.y, height_info, 0.0) + 0.105 * mound_scale
+					var lean_axis := Vector3(-idir.y, 0.0, idir.x).normalized()
+					var lean_basis := Basis(lean_axis, rng.randf_range(0.18, 0.36)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+					var sc := rng.randf_range(0.84, 1.22)
+					lip_transforms.append(Transform3D(lean_basis.scaled(Vector3(sc, sc * rng.randf_range(0.80, 1.12), sc)), Vector3(gp2.x, gy, gp2.y)))
+					lip_customs.append(Color(rng.randf_range(0.92, 1.06), rng.randf_range(0.94, 1.05), rng.randf_range(0.88, 1.02), rng.randf_range(0.05, 0.99)))
+
+	if lip_transforms.is_empty():
+		return null
+
+	var g_shader := load("res://Courses/Environments/shaders/grass_blades_ultra.gdshader") as Shader
+	var tuft_mesh: ArrayMesh = UltraFidelityGrassScript.create_ultra_tussock_mesh(24, 0.30, 0.13, 0.26, 0.013, 0.125, 0, 0)
+	if g_shader == null or tuft_mesh == null:
+		return null
+
+	var g_mat := ShaderMaterial.new()
+	g_mat.shader = g_shader
+	g_mat.set_shader_parameter("root_color", Color(0.13, 0.19, 0.07))
+	g_mat.set_shader_parameter("mid_color", Color(0.24, 0.34, 0.13))
+	g_mat.set_shader_parameter("tip_color", Color(0.38, 0.46, 0.18))
+	g_mat.set_shader_parameter("straw_tip_color", Color(0.52, 0.50, 0.24))
+	g_mat.set_shader_parameter("straw_patch_influence", 0.30)
+	g_mat.set_shader_parameter("dry_tip_amount", 0.24)
+	g_mat.set_shader_parameter("backlight_color", Color(0.36, 0.54, 0.18))
+	g_mat.set_shader_parameter("backlight_strength", 0.72)
+	g_mat.set_shader_parameter("wind_strength", 0.018)
+	g_mat.set_shader_parameter("fade_start_distance", 45.0)
+	g_mat.set_shader_parameter("max_render_distance", 75.0)
+	g_mat.set_shader_parameter("seed_stalk_probability", 0.0)
+	g_mat.set_shader_parameter("wildflower_probability", 0.0)
+	g_mat.set_shader_parameter("use_splat_mask", false)
+	g_mat.set_shader_parameter("sun_direction", _find_sun_direction(scene_root))
+	tuft_mesh.surface_set_material(0, g_mat)
+
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_custom_data = true
+	mm.mesh = tuft_mesh
+	mm.instance_count = lip_transforms.size()
+	for i in range(lip_transforms.size()):
+		mm.set_instance_transform(i, lip_transforms[i])
+		mm.set_instance_custom_data(i, lip_customs[i])
+
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = "UltraBunkerLipGrass"
+	mmi.visible = false
+	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+	mmi.multimesh = mm
+	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mmi.visibility_range_end = 78.0
+	mmi.visibility_range_end_margin = 12.0
+	mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+	scene_root.add_child(mmi)
+	if persist_for_save:
+		mmi.owner = scene_root
+	return mmi
 
 
 static func _create_ultra_bunker_material() -> ShaderMaterial:
@@ -979,14 +1285,28 @@ static func _chaikin_smooth_closed_polygon(poly: PackedVector2Array, iterations:
 			var p0 := cur[i]
 			var p1 := cur[(i + 1) % n]
 			var d := p0.distance_to(p1)
-			if d < 0.28:
+			if d < 0.22:
 				next.append(p0)
 			else:
 				next.append(p0.lerp(p1, 0.25))
 				next.append(p0.lerp(p1, 0.75))
 		cur = next
-		if cur.size() > 320:
+		if cur.size() > 360:
 			break
+
+	# Two gentle Laplacian corner-rounding passes eliminate any residual sharp polygon angles
+	for _lp in range(2):
+		var n := cur.size()
+		if n < 6:
+			break
+		var smoothed := PackedVector2Array()
+		smoothed.resize(n)
+		for i in range(n):
+			var prev := cur[(i - 1 + n) % n]
+			var curr := cur[i]
+			var nxt := cur[(i + 1) % n]
+			smoothed[i] = curr.lerp((prev + nxt) * 0.5, 0.36)
+		cur = smoothed
 	return cur
 
 
@@ -1014,15 +1334,28 @@ static func _create_ultra_bunker_mesh(
 		var s := n1 + n2
 		in_dirs[i] = s.normalized() if s.length_squared() > 0.0001 else n1
 
-	# Compute safe inward inset per vertex so narrow bunker fingers never self-intersect
+	# Smooth inward normals across neighboring vertices so offset rings flow organically without kinks
+	for _np in range(3):
+		var next_dirs := PackedVector2Array()
+		next_dirs.resize(n)
+		for i in range(n):
+			var d_avg := in_dirs[(i - 1 + n) % n] + in_dirs[i] * 2.0 + in_dirs[(i + 1) % n]
+			next_dirs[i] = d_avg.normalized() if d_avg.length_squared() > 0.0001 else in_dirs[i]
+		in_dirs = next_dirs
+
+	# 6-ring smooth rolling grass berm -> rounded brow -> gentle curved lip -> concave sand basin
 	var r_outer := PackedVector3Array()
+	var r_berm := PackedVector3Array()
 	var r_crest := PackedVector3Array()
-	var r_bevel := PackedVector3Array()
+	var r_lip_top := PackedVector3Array()
+	var r_lip_bot := PackedVector3Array()
 	var r_sand := PackedVector3Array()
 	var sand_poly_2d := PackedVector2Array()
 	r_outer.resize(n)
+	r_berm.resize(n)
 	r_crest.resize(n)
-	r_bevel.resize(n)
+	r_lip_top.resize(n)
+	r_lip_bot.resize(n)
 	r_sand.resize(n)
 	sand_poly_2d.resize(n)
 
@@ -1034,77 +1367,345 @@ static func _create_ultra_bunker_mesh(
 	for i in range(n):
 		var p := poly[i]
 		var idir := in_dirs[i]
-		var to_c := centroid - p
-		var dist_c := to_c.length()
-		var safe_in := clampf(dist_c * 0.18, 0.12, 0.34)
-		var p_out := p - idir * 0.85
-		var p_crest := p + idir * 0.02
-		var p_bevel := p + idir * clampf(safe_in * 0.44, 0.07, 0.16)
+		var dist_c := (centroid - p).length()
+		var safe_in := clampf(dist_c * 0.28, 0.26, 0.92)
+
+		# Organic low-frequency mounding height variation so grass swells roll naturally (never a rigid uniform curb)
+		var mound_wave := sin(p.x * 0.19 + p.y * 0.13) * 0.55 + cos(p.x * 0.11 - p.y * 0.23) * 0.45
+		var mound_scale := clampf(0.76 + mound_wave * 0.28, 0.48, 1.12)
+
+		var p_outer := p - idir * 2.15
+		var p_berm := p - idir * 0.92
+		var p_crest := p - idir * 0.14
+		var p_lip_top := p + idir * (safe_in * 0.26)
+		var p_lip_bot := p + idir * (safe_in * 0.62)
 		var p_sand := p + idir * safe_in
+
 		if not Geometry2D.is_point_in_polygon(p_sand, poly):
-			p_sand = p.lerp(centroid, 0.15)
-			p_bevel = p.lerp(p_sand, 0.45)
+			p_sand = p.lerp(centroid, 0.20)
+			p_lip_bot = p.lerp(p_sand, 0.62)
+			p_lip_top = p.lerp(p_sand, 0.26)
 
-		var y_out := CourseDetailEnhancer._sample_height(p_out.x, p_out.y, height_info, 0.0) + 0.008
-		var y_crest := CourseDetailEnhancer._sample_height(p_crest.x, p_crest.y, height_info, 0.0) + 0.155
-		var y_bevel := CourseDetailEnhancer._sample_height(p_bevel.x, p_bevel.y, height_info, 0.0) + 0.052
-		var y_sand := CourseDetailEnhancer._sample_height(p_sand.x, p_sand.y, height_info, 0.0) + 0.014
+		var y_outer := CourseDetailEnhancer._sample_height(p_outer.x, p_outer.y, height_info, 0.0) + 0.008
+		var y_berm := CourseDetailEnhancer._sample_height(p_berm.x, p_berm.y, height_info, 0.0) + 0.088 * mound_scale
+		var y_crest := CourseDetailEnhancer._sample_height(p_crest.x, p_crest.y, height_info, 0.0) + 0.125 * mound_scale
+		var y_lip_top := CourseDetailEnhancer._sample_height(p_lip_top.x, p_lip_top.y, height_info, 0.0) + 0.085 * mound_scale
+		var y_lip_bot := CourseDetailEnhancer._sample_height(p_lip_bot.x, p_lip_bot.y, height_info, 0.0) + 0.062
+		var y_sand := CourseDetailEnhancer._sample_height(p_sand.x, p_sand.y, height_info, 0.0) + 0.055
 
-		r_outer[i] = Vector3(p_out.x, y_out, p_out.y)
+		r_outer[i] = Vector3(p_outer.x, y_outer, p_outer.y)
+		r_berm[i] = Vector3(p_berm.x, y_berm, p_berm.y)
 		r_crest[i] = Vector3(p_crest.x, y_crest, p_crest.y)
-		r_bevel[i] = Vector3(p_bevel.x, y_bevel, p_bevel.y)
+		r_lip_top[i] = Vector3(p_lip_top.x, y_lip_top, p_lip_top.y)
+		r_lip_bot[i] = Vector3(p_lip_bot.x, y_lip_bot, p_lip_bot.y)
 		r_sand[i] = Vector3(p_sand.x, y_sand, p_sand.y)
 		sand_poly_2d[i] = p_sand
 
-		# Spawn dense overhanging 3D grass tufts along the smoothed outer crest every ~0.26m
+		# Soft overhanging 3D grass tufts tucked along the smooth rounded brow every ~0.32m
 		var edge_len := p.distance_to(poly[(i + 1) % n])
-		var tuft_steps := maxi(1, int(floor(edge_len / 0.26)))
+		var tuft_steps := maxi(1, int(floor(edge_len / 0.32)))
 		for ts in range(tuft_steps):
-			var frac := (float(ts) + rng.randf_range(0.1, 0.9)) / float(tuft_steps)
-			var gp2 := p.lerp(poly[(i + 1) % n], frac) - idir * rng.randf_range(-0.04, 0.18)
-			var gy := CourseDetailEnhancer._sample_height(gp2.x, gp2.y, height_info, y_crest) + 0.142
-			# Slight inward lean over the recessed bunker lip (GSPro 10:09 overhanging turf!)
+			var frac := (float(ts) + rng.randf_range(0.12, 0.88)) / float(tuft_steps)
+			var gp2 := p.lerp(poly[(i + 1) % n], frac) - idir * rng.randf_range(0.06, 0.32)
+			var gy := CourseDetailEnhancer._sample_height(gp2.x, gp2.y, height_info, y_crest) + 0.105 * mound_scale
 			var lean_axis := Vector3(-idir.y, 0.0, idir.x).normalized()
-			var lean_basis := Basis(lean_axis, rng.randf_range(0.14, 0.30)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
-			var sc := rng.randf_range(0.90, 1.32)
-			lip_transforms.append(Transform3D(lean_basis.scaled(Vector3(sc, sc * rng.randf_range(0.85, 1.20), sc)), Vector3(gp2.x, gy, gp2.y)))
-			lip_customs.append(Color(rng.randf_range(0.92, 1.08), rng.randf_range(0.94, 1.06), rng.randf_range(0.88, 1.04), rng.randf_range(0.05, 0.99)))
+			var lean_basis := Basis(lean_axis, rng.randf_range(0.10, 0.24)) * Basis(Vector3.UP, rng.randf_range(0.0, TAU))
+			var sc := rng.randf_range(0.82, 1.18)
+			lip_transforms.append(Transform3D(lean_basis.scaled(Vector3(sc, sc * rng.randf_range(0.78, 1.08), sc)), Vector3(gp2.x, gy, gp2.y)))
+			lip_customs.append(Color(rng.randf_range(0.92, 1.06), rng.randf_range(0.94, 1.05), rng.randf_range(0.88, 1.02), rng.randf_range(0.05, 0.99)))
+
+	# Smooth perimeter ring elevations along the loop so rolling bunker shoulders never ripple or kink
+	for _ys in range(3):
+		for ring in [r_berm, r_crest, r_lip_top, r_lip_bot, r_sand]:
+			var ys := PackedFloat32Array()
+			ys.resize(n)
+			for i in range(n):
+				ys[i] = (ring[(i - 1 + n) % n].y + ring[i].y * 2.0 + ring[(i + 1) % n].y) * 0.25
+			for i in range(n):
+				ring[i].y = ys[i]
 
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var c_outer := Color(0.0, 0.0, 1.0, 0.0) # Feathered outer turf edge
-	var c_crest := Color(0.0, 0.18, 0.82, 1.0) # Overhanging rough grass crest
-	var c_bevel := Color(0.18, 0.82, 0.0, 1.0) # Recessed steep earth bevel lip
-	var c_sand  := Color(1.0, 0.0, 0.0, 1.0)   # Smooth silica sand basin
+	var c_outer   := Color(0.0, 0.0, 1.0, 0.0)   # Seamless feathered outer rough skirt
+	var c_berm    := Color(0.0, 0.02, 0.98, 0.85) # Soft rolling grass mound shoulder
+	var c_crest   := Color(0.0, 0.10, 0.90, 1.0) # Rounded overhanging turf brow
+	var c_lip_top := Color(0.18, 0.42, 0.40, 1.0) # Gentle curved turf-to-lip rollover
+	var c_lip_bot := Color(0.76, 0.24, 0.0, 1.0)  # Soft concave sand fillet
+	var c_sand    := Color(1.0, 0.0, 0.0, 1.0)    # Smooth concave silica sand bowl
 
 	for i in range(n):
 		var ni := (i + 1) % n
-		# Band 1: Outer turf collar -> raised overhanging crest
-		_add_bunker_quad(st, r_outer[i], r_outer[ni], r_crest[ni], r_crest[i], c_outer, c_outer, c_crest, c_crest)
-		# Band 2: Overhanging crest -> steep earth bevel
-		_add_bunker_quad(st, r_crest[i], r_crest[ni], r_bevel[ni], r_bevel[i], c_crest, c_crest, c_bevel, c_bevel)
-		# Band 3: Earth bevel -> sand basin perimeter
-		_add_bunker_quad(st, r_bevel[i], r_bevel[ni], r_sand[ni], r_sand[i], c_bevel, c_bevel, c_sand, c_sand)
+		_add_bunker_quad(st, r_outer[i], r_outer[ni], r_berm[ni], r_berm[i], c_outer, c_outer, c_berm, c_berm)
+		_add_bunker_quad(st, r_berm[i], r_berm[ni], r_crest[ni], r_crest[i], c_berm, c_berm, c_crest, c_crest)
+		_add_bunker_quad(st, r_crest[i], r_crest[ni], r_lip_top[ni], r_lip_top[i], c_crest, c_crest, c_lip_top, c_lip_top)
+		_add_bunker_quad(st, r_lip_top[i], r_lip_top[ni], r_lip_bot[ni], r_lip_bot[i], c_lip_top, c_lip_top, c_lip_bot, c_lip_bot)
+		_add_bunker_quad(st, r_lip_bot[i], r_lip_bot[ni], r_sand[ni], r_sand[i], c_lip_bot, c_lip_bot, c_sand, c_sand)
 
-	# Solid triangulated silica sand basin interior (concave dish covering the entire bunker floor!)
+	# Uniformly subdivided ground-conforming sand basin interior (depth=3 -> ~1.2m tris, ZERO T-junctions & zero poke-through!)
 	var tri_idx := Geometry2D.triangulate_polygon(sand_poly_2d)
 	for k in range(0, tri_idx.size() - 2, 3):
 		var a := r_sand[tri_idx[k]]
 		var b := r_sand[tri_idx[k + 1]]
 		var c := r_sand[tri_idx[k + 2]]
-		# Ensure upward-facing winding (+Y normal)
-		var fn := (b - a).cross(c - a)
-		if fn.y < 0.0:
-			var tmp := b
-			b = c
-			c = tmp
-		st.set_color(c_sand); st.add_vertex(a)
-		st.set_color(c_sand); st.add_vertex(b)
-		st.set_color(c_sand); st.add_vertex(c)
+		_add_subdivided_sand_tri(st, a, b, c, c_sand, height_info, 3)
 
+	# CRITICAL: index shared vertices BEFORE generating normals so every ring, berm, and sand bowl has silky-smooth interpolated normals!
+	st.index()
 	st.generate_normals()
 	return st.commit()
+
+
+static func _smooth_terrain_around_bunkers(scene_root: Node, polygons: Array[PackedVector2Array]) -> void:
+	if scene_root == null or polygons.is_empty():
+		return
+	var terrain := CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	if terrain == null or not (terrain.mesh is ArrayMesh) or terrain.mesh.get_surface_count() == 0:
+		return
+	if bool(terrain.get_meta("ultra_bunkers_terrain_smoothed", false)):
+		return
+
+	var am := terrain.mesh as ArrayMesh
+	var arrays := am.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return
+	var verts: PackedVector3Array = (arrays[Mesh.ARRAY_VERTEX] as PackedVector3Array).duplicate()
+	var num_verts := verts.size()
+	if num_verts < 9:
+		return
+
+	var z0 := verts[0].z
+	var cols := 0
+	for i in range(1, num_verts):
+		if absf(verts[i].z - z0) > 0.001:
+			cols = i
+			break
+	if cols < 3 or (num_verts % cols) != 0:
+		return
+	var rows := num_verts / cols
+
+	var t_xform := terrain.global_transform if terrain.is_inside_tree() else terrain.transform
+	var bunker_aabbs: Array[Rect2] = []
+	for poly in polygons:
+		if poly.size() < 3:
+			continue
+		var min_p := poly[0]
+		var max_p := poly[0]
+		for pt in poly:
+			min_p.x = minf(min_p.x, pt.x); min_p.y = minf(min_p.y, pt.y)
+			max_p.x = maxf(max_p.x, pt.x); max_p.y = maxf(max_p.y, pt.y)
+		bunker_aabbs.append(Rect2(min_p - Vector2(5.5, 5.5), (max_p - min_p) + Vector2(11.0, 11.0)))
+	if bunker_aabbs.is_empty():
+		return
+
+	# Collect active terrain vertex indices inside or within 5.5m of any bunker using grid bounds
+	var active_indices := PackedInt32Array()
+	var active_weights := PackedFloat32Array()
+	var interior_depress := PackedFloat32Array()
+
+	var p00 := t_xform * verts[0]
+	var p10 := t_xform * verts[cols - 1]
+	var p01 := t_xform * verts[(rows - 1) * cols]
+	var g_span_x := p10.x - p00.x
+	var g_span_z := p01.z - p00.z
+	var use_fast_bounds := (absf(g_span_x) > 1.0 and absf(g_span_z) > 1.0)
+	if use_fast_bounds:
+		var visited_verts := PackedByteArray()
+		visited_verts.resize(num_verts)
+		visited_verts.fill(0)
+		var cell_bunkers: Dictionary = {}
+		for b_idx in range(bunker_aabbs.size()):
+			var ab := bunker_aabbs[b_idx]
+			var u0 := (ab.position.x - p00.x) / g_span_x
+			var u1 := (ab.position.x + ab.size.x - p00.x) / g_span_x
+			var v0 := (ab.position.y - p00.z) / g_span_z
+			var v1 := (ab.position.y + ab.size.y - p00.z) / g_span_z
+			var c_lo := clampi(int(floor(minf(u0, u1) * float(cols - 1))) - 1, 1, cols - 2)
+			var c_hi := clampi(int(ceil(maxf(u0, u1) * float(cols - 1))) + 1, 1, cols - 2)
+			var r_lo := clampi(int(floor(minf(v0, v1) * float(rows - 1))) - 1, 1, rows - 2)
+			var r_hi := clampi(int(ceil(maxf(v0, v1) * float(rows - 1))) + 1, 1, rows - 2)
+			for r in range(r_lo, r_hi + 1):
+				var row_off := r * cols
+				for c in range(c_lo, c_hi + 1):
+					var idx := row_off + c
+					if cell_bunkers.has(idx):
+						(cell_bunkers[idx] as Array).append(b_idx)
+					else:
+						cell_bunkers[idx] = [b_idx]
+		for idx_v in cell_bunkers.keys():
+			var idx := int(idx_v)
+			if visited_verts[idx] != 0:
+				continue
+			visited_verts[idx] = 1
+			var wv := t_xform * verts[idx]
+			var p2 := Vector2(wv.x, wv.z)
+			var min_dist := 999.0
+			var inside_bunk := false
+			var inside_edge_dist := 0.0
+			for b_idx in (cell_bunkers[idx] as Array):
+				var poly := polygons[int(b_idx)]
+				if poly.size() < 3 or not bunker_aabbs[int(b_idx)].has_point(p2):
+					continue
+				if Geometry2D.is_point_in_polygon(p2, poly):
+					inside_bunk = true
+					inside_edge_dist = maxf(inside_edge_dist, CourseDetailEnhancer._edge_distance_to_polygon_2d(p2, poly))
+					min_dist = 0.0
+					break
+				min_dist = minf(min_dist, CourseDetailEnhancer._edge_distance_to_polygon_2d(p2, poly))
+			if inside_bunk or min_dist < 5.0:
+				var w := 1.0 if inside_bunk else clampf(1.0 - (min_dist / 5.0), 0.0, 1.0)
+				w = w * w * (3.0 - 2.0 * w)
+				active_indices.append(idx)
+				active_weights.append(w)
+				interior_depress.append(clampf(inside_edge_dist / 1.6, 0.0, 1.0) * 0.10 if inside_bunk else 0.0)
+	else:
+		for r in range(1, rows - 1):
+			for c in range(1, cols - 1):
+				var idx := r * cols + c
+				var wv := t_xform * verts[idx]
+				var p2 := Vector2(wv.x, wv.z)
+				var in_any := false
+				for ab in bunker_aabbs:
+					if ab.has_point(p2):
+						in_any = true
+						break
+				if not in_any:
+					continue
+				var min_dist := 999.0
+				var inside_bunk := false
+				var inside_edge_dist := 0.0
+				for b_idx in range(polygons.size()):
+					var poly := polygons[b_idx]
+					if poly.size() < 3 or not bunker_aabbs[b_idx].has_point(p2):
+						continue
+					if Geometry2D.is_point_in_polygon(p2, poly):
+						inside_bunk = true
+						inside_edge_dist = maxf(inside_edge_dist, CourseDetailEnhancer._edge_distance_to_polygon_2d(p2, poly))
+						min_dist = 0.0
+						break
+					min_dist = minf(min_dist, CourseDetailEnhancer._edge_distance_to_polygon_2d(p2, poly))
+				if inside_bunk or min_dist < 5.0:
+					var w := 1.0 if inside_bunk else clampf(1.0 - (min_dist / 5.0), 0.0, 1.0)
+					w = w * w * (3.0 - 2.0 * w)
+					active_indices.append(idx)
+					active_weights.append(w)
+					# Gently tuck interior terrain slightly beneath UltraBunker's smooth sand dish so terrain never pokes through
+					interior_depress.append(clampf(inside_edge_dist / 1.6, 0.0, 1.0) * 0.10 if inside_bunk else 0.0)
+
+	if active_indices.is_empty():
+		terrain.set_meta("ultra_bunkers_terrain_smoothed", true)
+		return
+
+	# 4 passes of 3x3 Gaussian height smoothing eliminate sharp 2m-grid cliffs & polygon corners!
+	for _pass in range(4):
+		var new_y := PackedFloat32Array()
+		new_y.resize(active_indices.size())
+		for k in range(active_indices.size()):
+			var idx := active_indices[k]
+			var r := idx / cols
+			var c := idx % cols
+			var avg := (
+				verts[(r - 1) * cols + (c - 1)].y * 1.0 + verts[(r - 1) * cols + c].y * 2.0 + verts[(r - 1) * cols + (c + 1)].y * 1.0 +
+				verts[r * cols + (c - 1)].y * 2.0       + verts[idx].y * 4.0                 + verts[r * cols + (c + 1)].y * 2.0 +
+				verts[(r + 1) * cols + (c - 1)].y * 1.0 + verts[(r + 1) * cols + c].y * 2.0 + verts[(r + 1) * cols + (c + 1)].y * 1.0
+			) / 16.0
+			new_y[k] = lerpf(verts[idx].y, avg, active_weights[k] * 0.85)
+		for k in range(active_indices.size()):
+			verts[active_indices[k]].y = new_y[k]
+
+	# Apply gentle interior clearance after smoothing so UltraBunker's sand floor stays 100% clean above UnifiedTerrain
+	for k in range(active_indices.size()):
+		if interior_depress[k] > 0.0:
+			verts[active_indices[k]].y -= interior_depress[k]
+
+	# Recompute smooth terrain normals for all smoothed vertices & their 1-ring neighbors
+	var norms := PackedVector3Array()
+	if arrays.size() > Mesh.ARRAY_NORMAL and arrays[Mesh.ARRAY_NORMAL] != null and (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array).size() == num_verts:
+		norms = (arrays[Mesh.ARRAY_NORMAL] as PackedVector3Array).duplicate()
+	else:
+		norms.resize(num_verts)
+		norms.fill(Vector3.UP)
+
+	var dirty := PackedByteArray()
+	dirty.resize(num_verts)
+	dirty.fill(0)
+	var dirty_indices := PackedInt32Array()
+	for idx in active_indices:
+		var r := idx / cols
+		var c := idx % cols
+		for dr in range(-1, 2):
+			for dc in range(-1, 2):
+				var nr := clampi(r + dr, 0, rows - 1)
+				var nc := clampi(c + dc, 0, cols - 1)
+				var nidx := nr * cols + nc
+				if dirty[nidx] == 0:
+					dirty[nidx] = 1
+					dirty_indices.append(nidx)
+
+	for idx in dirty_indices:
+		var r := idx / cols
+		var c := idx % cols
+		var v_l := verts[r * cols + maxi(0, c - 1)]
+		var v_r := verts[r * cols + mini(cols - 1, c + 1)]
+		var v_d := verts[maxi(0, r - 1) * cols + c]
+		var v_u := verts[mini(rows - 1, r + 1) * cols + c]
+		var n := (v_u - v_d).cross(v_r - v_l)
+		if n.length_squared() > 1e-8:
+			norms[idx] = n.normalized()
+
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	var old_mat := am.surface_get_material(0)
+	var new_mesh := ArrayMesh.new()
+	new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if old_mat != null:
+		new_mesh.surface_set_material(0, old_mat)
+	terrain.mesh = new_mesh
+	terrain.set_meta("ultra_bunkers_terrain_smoothed", true)
+	if scene_root.has_meta("_ultra_height_lookup_cache"):
+		var cached_hl = scene_root.get_meta("_ultra_height_lookup_cache")
+		if cached_hl is Dictionary and int(cached_hl.get("terrain_id", -1)) == terrain.get_instance_id():
+			var info_d = cached_hl.get("info")
+			if info_d is Dictionary and bool((info_d as Dictionary).get("is_regular_grid", false)):
+				var h_arr = (info_d as Dictionary).get("height_array")
+				if h_arr is PackedFloat32Array and (h_arr as PackedFloat32Array).size() == num_verts:
+					for idx in active_indices:
+						(h_arr as PackedFloat32Array)[idx] = (t_xform * verts[idx]).y
+					cached_hl["mesh_id"] = new_mesh.get_instance_id()
+				else:
+					scene_root.remove_meta("_ultra_height_lookup_cache")
+			else:
+				scene_root.remove_meta("_ultra_height_lookup_cache")
+
+
+static func _add_subdivided_sand_tri(
+	st: SurfaceTool,
+	a: Vector3, b: Vector3, c: Vector3,
+	col: Color,
+	height_info: Dictionary,
+	depth: int
+) -> void:
+	# Uniform subdivision on ALL 3 edges guarantees zero T-junctions & seamless terrain conformance
+	if depth > 0:
+		var ab := (a + b) * 0.5
+		var bc := (b + c) * 0.5
+		var ca := (c + a) * 0.5
+		ab.y = CourseDetailEnhancer._sample_height(ab.x, ab.z, height_info, ab.y) + 0.075
+		bc.y = CourseDetailEnhancer._sample_height(bc.x, bc.z, height_info, bc.y) + 0.075
+		ca.y = CourseDetailEnhancer._sample_height(ca.x, ca.z, height_info, ca.y) + 0.075
+		_add_subdivided_sand_tri(st, a, ab, ca, col, height_info, depth - 1)
+		_add_subdivided_sand_tri(st, ab, b, bc, col, height_info, depth - 1)
+		_add_subdivided_sand_tri(st, ca, bc, c, col, height_info, depth - 1)
+		_add_subdivided_sand_tri(st, ab, bc, ca, col, height_info, depth - 1)
+		return
+	var fn := (b - a).cross(c - a)
+	if fn.y < 0.0:
+		var tmp := b
+		b = c
+		c = tmp
+	st.set_color(col); st.add_vertex(a)
+	st.set_color(col); st.add_vertex(b)
+	st.set_color(col); st.add_vertex(c)
 
 
 static func _add_bunker_quad(
@@ -1134,12 +1735,13 @@ static func _add_bunker_quad(
 # ============================================================================
 
 static var _ultra_rock_meshes: Array[ArrayMesh] = []
-static var _ultra_skirt_mat: StandardMaterial3D = null
+static var _ultra_skirt_mat: Material = null
 static var _ultra_reed_mat: ShaderMaterial = null
+static var _ultra_water_shader: Shader = null
 
 
 static func ensure_ultra_rock_outcrops(scene_root: Node, persist_for_save: bool = false) -> Node3D:
-	if scene_root == null or MobilePerformance.is_driving_range_node(scene_root):
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
 		return null
 	var existing := scene_root.get_node_or_null("UltraRockOutcrops") as Node3D
 	if existing != null:
@@ -1166,7 +1768,7 @@ static func ensure_ultra_rock_outcrops(scene_root: Node, persist_for_save: bool 
 		simg = simg.duplicate()
 		simg.decompress()
 
-	var height_info := CourseDetailEnhancer._build_terrain_height_lookup(scene_root)
+	var height_info := get_cached_terrain_height_lookup(scene_root)
 	var min_x: float = height_info.get("min_x", -300.0)
 	var max_x: float = height_info.get("max_x", 300.0)
 	var min_z: float = height_info.get("min_z", -300.0)
@@ -1367,41 +1969,579 @@ static func apply_ultra_horizon_skirt(scene_root: Node, enabled: bool) -> void:
 		skirt.set_meta("orig_ultra_skirt_mat", skirt.material_override)
 	if enabled:
 		if _ultra_skirt_mat == null:
-			var sm := StandardMaterial3D.new()
-			sm.albedo_color = Color(0.29, 0.34, 0.21)
-			sm.roughness = 0.96
-			sm.metallic_specular = 0.02
-			sm.uv1_triplanar = true
-			sm.uv1_scale = Vector3(0.06, 0.06, 0.06)
-			if ResourceLoader.exists("res://Courses/Environments/high/grass_rough_albedo.png"):
-				sm.albedo_texture = load("res://Courses/Environments/high/grass_rough_albedo.png") as Texture2D
-			elif ResourceLoader.exists("res://Courses/Environments/grass-rough/albedo.png"):
-				sm.albedo_texture = load("res://Courses/Environments/grass-rough/albedo.png") as Texture2D
-			_ultra_skirt_mat = sm
+			if ResourceLoader.exists("res://Courses/Environments/shaders/horizon_skirt_ultra.gdshader"):
+				var hsm := ShaderMaterial.new()
+				hsm.shader = load("res://Courses/Environments/shaders/horizon_skirt_ultra.gdshader") as Shader
+				if ResourceLoader.exists("res://Courses/Environments/high/grass_rough_albedo.png"):
+					hsm.set_shader_parameter("tex_ground", load("res://Courses/Environments/high/grass_rough_albedo.png") as Texture2D)
+				elif ResourceLoader.exists("res://Courses/Environments/grass-rough/albedo.png"):
+					hsm.set_shader_parameter("tex_ground", load("res://Courses/Environments/grass-rough/albedo.png") as Texture2D)
+				_ultra_skirt_mat = hsm
+			else:
+				var sm := StandardMaterial3D.new()
+				sm.albedo_color = Color(0.24, 0.30, 0.17)
+				sm.roughness = 0.96
+				sm.metallic_specular = 0.02
+				sm.uv1_triplanar = true
+				sm.uv1_scale = Vector3(0.06, 0.06, 0.06)
+				if ResourceLoader.exists("res://Courses/Environments/high/grass_rough_albedo.png"):
+					sm.albedo_texture = load("res://Courses/Environments/high/grass_rough_albedo.png") as Texture2D
+				elif ResourceLoader.exists("res://Courses/Environments/grass-rough/albedo.png"):
+					sm.albedo_texture = load("res://Courses/Environments/grass-rough/albedo.png") as Texture2D
+				_ultra_skirt_mat = sm
 		skirt.material_override = _ultra_skirt_mat
 	else:
 		skirt.material_override = skirt.get_meta("orig_ultra_skirt_mat") as Material
 
 
+static func _find_sun_direction(scene_root: Node) -> Vector3:
+	if scene_root != null:
+		var sun_node := scene_root.find_child("SunLight", true, false) as DirectionalLight3D
+		if sun_node == null:
+			for nd in scene_root.find_children("*", "DirectionalLight3D", true, false):
+				sun_node = nd as DirectionalLight3D
+				if sun_node != null:
+					break
+		if sun_node != null:
+			return -(sun_node.global_transform.basis.z if sun_node.is_inside_tree() else sun_node.transform.basis.z).normalized()
+	return Vector3(-0.45, -0.75, -0.45).normalized()
+
+
+static func _get_splat_data(terrain: MeshInstance3D) -> Dictionary:
+	var splat_tex: Texture2D = null
+	if terrain != null and terrain.mesh != null and terrain.mesh.get_surface_count() > 0:
+		var base_m: Material = terrain.mesh.surface_get_material(0)
+		if base_m == null:
+			base_m = terrain.material_override
+		if base_m is ShaderMaterial:
+			splat_tex = (base_m as ShaderMaterial).get_shader_parameter("splat_map") as Texture2D
+		if splat_tex == null and terrain.has_meta("orig_splat_map"):
+			splat_tex = terrain.get_meta("orig_splat_map") as Texture2D
+	var simg: Image = splat_tex.get_image() if splat_tex != null else null
+	if simg != null and simg.is_compressed():
+		simg = simg.duplicate()
+		simg.decompress()
+	return { "tex": splat_tex, "img": simg }
+
+
+static func _collect_excluded_course_polygons(scene_root: Node) -> Array[Dictionary]:
+	if scene_root != null and scene_root.has_meta("_ultra_excluded_polys_cache"):
+		var cached = scene_root.get_meta("_ultra_excluded_polys_cache")
+		if cached is Array:
+			var out_c: Array[Dictionary] = []
+			for e in cached:
+				if e is Dictionary:
+					out_c.append(e as Dictionary)
+			return out_c
+	var polys: Array[Dictionary] = []
+	if scene_root == null:
+		return polys
+	for child in scene_root.find_children("*", "CollisionObject3D", true, false):
+		var cname := child.name.to_lower()
+		var st: int = int(child.get_meta("surface_type", -1))
+		var is_wat: bool = bool(child.get_meta("is_water", false)) or cname.begins_with("water") or cname.contains("water")
+		var is_sand: bool = bool(child.get_meta("is_sand", false)) or st == 5 or cname.begins_with("bunker") or cname.contains("bunker")
+		var is_bld: bool = bool(child.get_meta("is_building", false)) or cname.begins_with("clubhouse_") or cname.begins_with("building_") or cname.begins_with("house_")
+		var is_green: bool = cname.begins_with("green_static") or cname.contains("green") or st == 4
+		var is_tee: bool = cname.begins_with("tee_static") or cname.contains("tee")
+		var is_fairway: bool = cname.begins_with("fairway_static") or cname.contains("fairway") or st == 0
+		if not (is_wat or is_sand or is_bld or is_green or is_tee or is_fairway):
+			continue
+		var child_xform: Transform3D = (child as Node3D).global_transform if child.is_inside_tree() else (child as Node3D).transform
+		var poly := PackedVector2Array()
+		for meta_key in ["water_points", "boundary_polygon"]:
+			if child.has_meta(meta_key):
+				var p_meta = child.get_meta(meta_key)
+				if p_meta is PackedVector2Array:
+					poly = p_meta
+				elif p_meta is Array:
+					for pt in p_meta:
+						if pt is Vector2:
+							poly.append(pt)
+				if poly.size() >= 3:
+					break
+		if poly.size() < 3:
+			for sub in child.get_children():
+				if sub is CollisionPolygon3D and (sub as CollisionPolygon3D).polygon.size() >= 3:
+					poly = (sub as CollisionPolygon3D).polygon
+					break
+		if poly.size() < 3:
+			continue
+		var wpoly := PackedVector2Array()
+		var min_p := Vector2(99999.0, 99999.0)
+		var max_p := Vector2(-99999.0, -99999.0)
+		for pt in poly:
+			var wp := child_xform * Vector3(pt.x, 0.0, pt.y)
+			var p2 := Vector2(wp.x, wp.z)
+			wpoly.append(p2)
+			min_p.x = minf(min_p.x, p2.x)
+			min_p.y = minf(min_p.y, p2.y)
+			max_p.x = maxf(max_p.x, p2.x)
+			max_p.y = maxf(max_p.y, p2.y)
+		polys.append({ "poly": wpoly, "aabb": Rect2(min_p, max_p - min_p) })
+	scene_root.set_meta("_ultra_excluded_polys_cache", polys)
+	return polys
+
+
+static func _build_excluded_polys_grid(excluded_polys: Array[Dictionary], cell_size: float = 32.0) -> Dictionary:
+	var grid: Dictionary = {}
+	var inv_cell := 1.0 / cell_size
+	for entry in excluded_polys:
+		var aabb: Rect2 = entry["aabb"]
+		var gx0 := int(floor(aabb.position.x * inv_cell))
+		var gx1 := int(floor((aabb.position.x + aabb.size.x) * inv_cell))
+		var gz0 := int(floor(aabb.position.y * inv_cell))
+		var gz1 := int(floor((aabb.position.y + aabb.size.y) * inv_cell))
+		for gx in range(gx0, gx1 + 1):
+			for gz in range(gz0, gz1 + 1):
+				var key := Vector2i(gx, gz)
+				if not grid.has(key):
+					grid[key] = []
+				(grid[key] as Array).append(entry)
+	return { "grid": grid, "inv_cell": inv_cell }
+
+
+static func _point_in_excluded_polys(pt: Vector2, excluded_polys: Array[Dictionary], excluded_grid: Dictionary = {}) -> bool:
+	if not excluded_grid.is_empty():
+		var inv_cell: float = float(excluded_grid.get("inv_cell", 1.0 / 32.0))
+		var grid: Dictionary = excluded_grid.get("grid", {})
+		var cell := Vector2i(int(floor(pt.x * inv_cell)), int(floor(pt.y * inv_cell)))
+		if not grid.has(cell):
+			return false
+		for entry in (grid[cell] as Array):
+			var aabb: Rect2 = entry["aabb"]
+			if not aabb.has_point(pt):
+				continue
+			if Geometry2D.is_point_in_polygon(pt, entry["poly"]):
+				return true
+		return false
+	for entry in excluded_polys:
+		var aabb: Rect2 = entry["aabb"]
+		if not aabb.has_point(pt):
+			continue
+		if Geometry2D.is_point_in_polygon(pt, entry["poly"]):
+			return true
+	return false
+
+
+static func _is_point_clear_of_course_surfaces(
+	wx: float,
+	wz: float,
+	min_x: float,
+	min_z: float,
+	size_x: float,
+	size_z: float,
+	simg: Image,
+	sw: int,
+	sh: int,
+	path_exclusion: Dictionary,
+	excluded_polys: Array[Dictionary],
+	excluded_grid: Dictionary = {}
+) -> bool:
+	if is_point_on_path_or_road(wx, wz, path_exclusion):
+		return false
+	if _point_in_excluded_polys(Vector2(wx, wz), excluded_polys, excluded_grid):
+		return false
+	if simg != null:
+		var sx := clampi(int((wx - min_x) / size_x * float(sw)), 0, sw)
+		var sz := clampi(int((wz - min_z) / size_z * float(sh)), 0, sh)
+		var sc := simg.get_pixel(sx, sz)
+		if sc.r > 0.08 or sc.g > 0.15 or sc.b > 0.10:
+			return false
+	return true
+
+
+## Builds node `UltraForestUnderstory` (Ultra-only): low woodland shrubs and edge saplings
+## tucked along tree stands and inner perimeter edges, strictly excluding fairways, greens,
+## tees, bunkers, water, and cart paths.
+static func ensure_ultra_forest_understory(scene_root: Node, persist_for_save: bool = false) -> Node3D:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
+		return null
+	var existing := scene_root.get_node_or_null("UltraForestUnderstory") as Node3D
+	if existing != null:
+		return existing
+
+	var terrain := CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	if terrain == null or terrain.mesh == null:
+		return null
+	ensure_ultra_rough_zones_map(scene_root, terrain)
+	var uimg: Image = terrain.get_meta("ultra_rough_image") as Image if terrain.has_meta("ultra_rough_image") else null
+	if uimg == null:
+		return null
+
+	var splat_data := _get_splat_data(terrain)
+	var simg: Image = splat_data["img"] as Image
+	var sw := (simg.get_width() - 1) if simg != null else 0
+	var sh := (simg.get_height() - 1) if simg != null else 0
+	var uw := uimg.get_width() - 1
+	var uh := uimg.get_height() - 1
+
+	var height_info := get_cached_terrain_height_lookup(scene_root)
+	var min_x: float = height_info.get("min_x", -300.0)
+	var max_x: float = height_info.get("max_x", 300.0)
+	var min_z: float = height_info.get("min_z", -300.0)
+	var max_z: float = height_info.get("max_z", 300.0)
+	var size_x := maxf(max_x - min_x, 1.0)
+	var size_z := maxf(max_z - min_z, 1.0)
+
+	var path_exclusion := build_path_exclusion_index(scene_root, 1.0, 1.30)
+	var excluded_polys := _collect_excluded_course_polygons(scene_root)
+	var excluded_grid := _build_excluded_polys_grid(excluded_polys)
+	var sun_dir := _find_sun_direction(scene_root)
+
+	var shrub_mesh := UltraTreeMeshLibraryScript.get_bush_mesh(null, 0, "Ultra")
+	var sapling_mesh := UltraTreeMeshLibraryScript.get_bush_mesh(null, 1, "Ultra")
+	var fern_mesh := UltraTreeMeshLibraryScript.get_bush_mesh(null, 2, "Ultra")
+	if shrub_mesh == null and sapling_mesh == null and fern_mesh == null:
+		return null
+	for m_item in [shrub_mesh, sapling_mesh, fern_mesh]:
+		var m := m_item as ArrayMesh
+		if m == null:
+			continue
+		for s_idx in range(m.get_surface_count()):
+			var sm: Material = m.surface_get_material(s_idx)
+			if sm is ShaderMaterial:
+				(sm as ShaderMaterial).set_shader_parameter("sun_direction", sun_dir)
+
+	var tree_positions: Array[Vector2] = []
+	var mm_container := scene_root.get_node_or_null("MultiMeshFoliageContainer")
+	if mm_container != null:
+		for ch in mm_container.get_children():
+			if ch is MultiMeshInstance3D and ch.name.to_lower().begins_with("treechunk"):
+				var mm := (ch as MultiMeshInstance3D).multimesh
+				if mm != null:
+					for i in range(mm.instance_count):
+						var o := mm.get_instance_transform(i).origin
+						tree_positions.append(Vector2(o.x, o.z))
+	else:
+		for ch in scene_root.find_children("Tree_*", "Node3D", true, false):
+			var p := (ch as Node3D).position
+			tree_positions.append(Vector2(p.x, p.z))
+
+	var shrub_xforms: Array[Transform3D] = []
+	var shrub_customs: Array[Color] = []
+	var sapling_xforms: Array[Transform3D] = []
+	var sapling_customs: Array[Color] = []
+	var fern_xforms: Array[Transform3D] = []
+	var fern_customs: Array[Color] = []
+	var occupied: Dictionary = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41802026
+
+	var add_candidate := func(wx: float, wz: float, is_edge: bool, is_trunk_base: bool = false) -> void:
+		if wx < min_x + 2.5 or wx > max_x - 2.5 or wz < min_z + 2.5 or wz > max_z - 2.5:
+			return
+		var cell_scale := 0.65 if is_trunk_base else 0.42
+		var cell := Vector2i(int(floor(wx * cell_scale)), int(floor(wz * cell_scale)))
+		if occupied.has(cell):
+			return
+		var ux := clampi(int((wx - min_x) / size_x * float(uw)), 0, uw)
+		var uz := clampi(int((wz - min_z) / size_z * float(uh)), 0, uh)
+		var zc := uimg.get_pixel(ux, uz)
+		# Allow undergrowth in rough zones OR directly beneath tree canopies (zc.b > 0.14)
+		if zc.r <= 0.04 and zc.g <= 0.04 and zc.b <= 0.14:
+			return
+		if not _is_point_clear_of_course_surfaces(wx, wz, min_x, min_z, size_x, size_z, simg, sw, sh, path_exclusion, excluded_polys, excluded_grid):
+			return
+		occupied[cell] = true
+		var wy := CourseDetailEnhancer._sample_height(wx, wz, height_info, 0.0)
+		if is_trunk_base and fern_mesh != null and fern_xforms.size() < 900:
+			var sc_f := rng.randf_range(0.40, 0.74)
+			var xf_f := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc_f * rng.randf_range(1.05, 1.35), sc_f * rng.randf_range(0.50, 0.76), sc_f * rng.randf_range(1.05, 1.35))), Vector3(wx, wy - 0.05, wz))
+			var tint_f := Color(rng.randf_range(0.68, 0.84), rng.randf_range(0.76, 0.90), rng.randf_range(0.60, 0.74), rng.randf_range(0.08, 0.84))
+			fern_xforms.append(xf_f)
+			fern_customs.append(tint_f)
+			return
+		var spawn_sapling := (is_edge or zc.b < 0.46) and rng.randf() < 0.32 and sapling_mesh != null
+		if spawn_sapling:
+			if sapling_xforms.size() >= 340:
+				return
+			var sx := rng.randf_range(0.95, 1.42)
+			var sy := rng.randf_range(1.30, 1.95)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sx, sy, sx)), Vector3(wx, wy - 0.06, wz))
+			var tint := Color(rng.randf_range(0.76, 0.92), rng.randf_range(0.84, 0.98), rng.randf_range(0.66, 0.80), rng.randf_range(0.08, 0.84))
+			sapling_xforms.append(xf)
+			sapling_customs.append(tint)
+		elif shrub_mesh != null and shrub_xforms.size() < 950:
+			var sc := rng.randf_range(0.68, 1.24)
+			var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(sc * rng.randf_range(0.95, 1.25), sc * rng.randf_range(0.70, 1.00), sc * rng.randf_range(0.95, 1.25))), Vector3(wx, wy - 0.06, wz))
+			var tint := Color(rng.randf_range(0.66, 0.82), rng.randf_range(0.74, 0.88), rng.randf_range(0.58, 0.74), rng.randf_range(0.08, 0.84))
+			shrub_xforms.append(xf)
+			shrub_customs.append(tint)
+
+	# 1. Tuck low ferns right around tree trunk bases (0.85m..2.4m) + woodland shrubs around tree stands (2.2m..5.8m)
+	for tp in tree_positions:
+		if shrub_xforms.size() >= 950 and sapling_xforms.size() >= 340 and fern_xforms.size() >= 900:
+			break
+		var base_cnt := rng.randi_range(1, 2)
+		for _b in range(base_cnt):
+			var b_ang := rng.randf_range(0.0, TAU)
+			var b_rad := rng.randf_range(0.85, 2.35)
+			add_candidate.call(tp.x + cos(b_ang) * b_rad, tp.y + sin(b_ang) * b_rad, false, true)
+		var count := rng.randi_range(1, 2)
+		for _k in range(count):
+			var ang := rng.randf_range(0.0, TAU)
+			var rad := rng.randf_range(2.2, 5.8)
+			add_candidate.call(tp.x + cos(ang) * rad, tp.y + sin(ang) * rad, false, false)
+
+	# 2. Inner perimeter edges along woodland borders
+	var edge_step := maxf(10.0, (size_x + size_z) / 140.0)
+	var perim := 2.0 * (size_x + size_z)
+	var p_steps := maxi(16, int(round(perim / edge_step)))
+	for si in range(p_steps):
+		if shrub_xforms.size() >= 950 and sapling_xforms.size() >= 340:
+			break
+		var d := (float(si) / float(p_steps)) * perim
+		var bx := min_x
+		var bz := min_z
+		var in_dir := Vector2.ZERO
+		if d < size_x:
+			bx = min_x + d
+			bz = min_z
+			in_dir = Vector2(0.0, 1.0)
+		elif d < size_x + size_z:
+			bx = max_x
+			bz = min_z + (d - size_x)
+			in_dir = Vector2(-1.0, 0.0)
+		elif d < 2.0 * size_x + size_z:
+			bx = max_x - (d - size_x - size_z)
+			bz = max_z
+			in_dir = Vector2(0.0, -1.0)
+		else:
+			bx = min_x
+			bz = max_z - (d - 2.0 * size_x - size_z)
+			in_dir = Vector2(1.0, 0.0)
+		var inset := rng.randf_range(5.0, 24.0)
+		var jitter := rng.randf_range(-edge_step * 0.35, edge_step * 0.35)
+		var wx := bx + in_dir.x * inset + (1.0 - absf(in_dir.x)) * jitter
+		var wz := bz + in_dir.y * inset + (1.0 - absf(in_dir.y)) * jitter
+		add_candidate.call(wx, wz, true, false)
+
+	var container := Node3D.new()
+	container.name = "UltraForestUnderstory"
+	container.visible = false
+
+	for cfg in [
+		["UnderstoryShrubs", shrub_mesh, shrub_xforms, shrub_customs],
+		["UnderstoryEdgeSaplings", sapling_mesh, sapling_xforms, sapling_customs],
+		["UnderstoryBaseFerns", fern_mesh, fern_xforms, fern_customs],
+	]:
+		var c_name: String = cfg[0]
+		var c_mesh: ArrayMesh = cfg[1]
+		var c_xforms: Array = cfg[2]
+		var c_customs: Array = cfg[3]
+		if c_mesh == null or c_xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = c_mesh
+		mm.instance_count = c_xforms.size()
+		for i in range(c_xforms.size()):
+			mm.set_instance_transform(i, c_xforms[i])
+			mm.set_instance_custom_data(i, c_customs[i])
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = c_name
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 240.0
+		mmi.visibility_range_end_margin = 35.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		container.add_child(mmi)
+		if persist_for_save:
+			mmi.owner = scene_root
+
+	scene_root.add_child(container)
+	if persist_for_save:
+		container.owner = scene_root
+	return container
+
+
+## Builds node `UltraBankFlora` (Ultra-only): taller bank sedge, broadleaf weed, and wildflower
+## clusters placed along steep rough banks and pond margins, never on playable surfaces or paths.
+static func ensure_ultra_bank_flora(scene_root: Node, persist_for_save: bool = false) -> Node3D:
+	if scene_root == null or not MobilePerformance.is_ultra_course_scene(scene_root):
+		return null
+	var existing := scene_root.get_node_or_null("UltraBankFlora") as Node3D
+	if existing != null:
+		return existing
+
+	var terrain := CourseDetailEnhancer._find_terrain_mesh_instance(scene_root)
+	if terrain == null or terrain.mesh == null:
+		return null
+	ensure_ultra_rough_zones_map(scene_root, terrain)
+	ensure_ultra_shoreline_map(scene_root, terrain)
+
+	var uimg: Image = terrain.get_meta("ultra_rough_image") as Image if terrain.has_meta("ultra_rough_image") else null
+	if uimg == null:
+		return null
+	var sh_img: Image = terrain.get_meta("ultra_shoreline_image") as Image if terrain.has_meta("ultra_shoreline_image") else null
+
+	var splat_data := _get_splat_data(terrain)
+	var splat_tex: Texture2D = splat_data["tex"] as Texture2D
+	var simg: Image = splat_data["img"] as Image
+	var sw := (simg.get_width() - 1) if simg != null else 0
+	var sh := (simg.get_height() - 1) if simg != null else 0
+	var uw := uimg.get_width() - 1
+	var uh := uimg.get_height() - 1
+	var shw := (sh_img.get_width() - 1) if sh_img != null else 0
+	var shh := (sh_img.get_height() - 1) if sh_img != null else 0
+
+	var height_info := get_cached_terrain_height_lookup(scene_root)
+	var min_x: float = height_info.get("min_x", -300.0)
+	var max_x: float = height_info.get("max_x", 300.0)
+	var min_z: float = height_info.get("min_z", -300.0)
+	var max_z: float = height_info.get("max_z", 300.0)
+	var size_x := maxf(max_x - min_x, 1.0)
+	var size_z := maxf(max_z - min_z, 1.0)
+
+	var g_shader := load("res://Courses/Environments/shaders/grass_blades_ultra.gdshader") as Shader
+	var bank_mesh := UltraFidelityGrassScript.create_ultra_tussock_mesh(20, 0.72, 0.34, 0.68, 0.015, 0.20, 3, 3)
+	if g_shader == null or bank_mesh == null:
+		return null
+
+	var mat := ShaderMaterial.new()
+	mat.shader = g_shader
+	mat.set_shader_parameter("root_color", Color(0.10, 0.17, 0.06))
+	mat.set_shader_parameter("mid_color", Color(0.24, 0.36, 0.13))
+	mat.set_shader_parameter("tip_color", Color(0.42, 0.46, 0.18))
+	mat.set_shader_parameter("straw_tip_color", Color(0.60, 0.52, 0.26))
+	mat.set_shader_parameter("straw_patch_influence", 0.72)
+	mat.set_shader_parameter("dry_tip_amount", 0.48)
+	mat.set_shader_parameter("wind_strength", 0.032)
+	mat.set_shader_parameter("fade_start_distance", 65.0)
+	mat.set_shader_parameter("max_render_distance", 105.0)
+	mat.set_shader_parameter("seed_stalk_probability", 0.36)
+	mat.set_shader_parameter("wildflower_probability", 0.24)
+	mat.set_shader_parameter("sun_direction", _find_sun_direction(scene_root))
+	if splat_tex != null:
+		mat.set_shader_parameter("use_splat_mask", true)
+		mat.set_shader_parameter("mask_allow_fairway", false)
+		mat.set_shader_parameter("splat_map", splat_tex)
+		mat.set_shader_parameter("terrain_min_xz", Vector2(min_x, min_z))
+		mat.set_shader_parameter("terrain_size_xz", Vector2(size_x, size_z))
+	bank_mesh.surface_set_material(0, mat)
+
+	var path_exclusion := build_path_exclusion_index(scene_root, 1.0, 1.30)
+	var excluded_polys := _collect_excluded_course_polygons(scene_root)
+	var excluded_grid := _build_excluded_polys_grid(excluded_polys)
+	var chunk_size := 160.0
+	var buckets: Dictionary = {}
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 73092026
+	var total_placed := 0
+	var step := maxf(2.4, sqrt((size_x * size_z) / 14000.0))
+
+	var z := min_z + 4.0
+	while z < max_z - 4.0 and total_placed < 4500:
+		var x := min_x + 4.0
+		while x < max_x - 4.0 and total_placed < 4500:
+			var wx := x + rng.randf_range(-step * 0.45, step * 0.45)
+			var wz := z + rng.randf_range(-step * 0.45, step * 0.45)
+			var ux := clampi(int((wx - min_x) / size_x * float(uw)), 0, uw)
+			var uz := clampi(int((wz - min_z) / size_z * float(uh)), 0, uh)
+			var zc := uimg.get_pixel(ux, uz)
+			if (zc.r > 0.02 or zc.g > 0.02) and zc.b < 0.72:
+				var shore_val := 0.0
+				if sh_img != null:
+					var shx := clampi(int((wx - min_x) / size_x * float(shw)), 0, shw)
+					var shz := clampi(int((wz - min_z) / size_z * float(shh)), 0, shh)
+					shore_val = sh_img.get_pixel(shx, shz).r
+				var near_pond := (shore_val >= 0.10 and shore_val <= 0.80)
+				var steep_bank := false
+				if not near_pond and (zc.r > 0.18 or zc.g > 0.15):
+					var h_l := CourseDetailEnhancer._sample_height(wx - 1.5, wz, height_info, 0.0)
+					var h_r := CourseDetailEnhancer._sample_height(wx + 1.5, wz, height_info, 0.0)
+					var h_d := CourseDetailEnhancer._sample_height(wx, wz - 1.5, height_info, 0.0)
+					var h_u := CourseDetailEnhancer._sample_height(wx, wz + 1.5, height_info, 0.0)
+					var slope := sqrt(pow((h_r - h_l) / 3.0, 2.0) + pow((h_u - h_d) / 3.0, 2.0))
+					steep_bank = (slope >= 0.18)
+
+				if (near_pond or steep_bank) and _is_point_clear_of_course_surfaces(wx, wz, min_x, min_z, size_x, size_z, simg, sw, sh, path_exclusion, excluded_polys, excluded_grid):
+					var colony := sin(wx * 0.17 - wz * 0.12) * cos(wx * 0.09 + wz * 0.15)
+					if colony > -0.22:
+						var wy := CourseDetailEnhancer._sample_height(wx, wz, height_info, 0.0)
+						var ckey := Vector2i(int(floor((wx - min_x) / chunk_size)), int(floor((wz - min_z) / chunk_size)))
+						if not buckets.has(ckey):
+							buckets[ckey] = []
+						var s := rng.randf_range(0.78, 1.24) * (1.08 if near_pond else 1.0)
+						var xf := Transform3D(Basis(Vector3.UP, rng.randf_range(0.0, TAU)).scaled(Vector3(s, s * rng.randf_range(0.90, 1.20), s)), Vector3(wx, wy - 0.015, wz))
+						buckets[ckey].append(xf)
+						total_placed += 1
+			x += step
+		z += step
+
+	var container := Node3D.new()
+	container.name = "UltraBankFlora"
+	container.visible = false
+
+	var c_idx := 0
+	for ckey in buckets.keys():
+		var xforms: Array = buckets[ckey]
+		if xforms.is_empty():
+			continue
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		mm.use_custom_data = true
+		mm.mesh = bank_mesh
+		mm.instance_count = xforms.size()
+		for i in range(xforms.size()):
+			mm.set_instance_transform(i, xforms[i])
+			mm.set_instance_custom_data(i, Color(rng.randf_range(0.90, 1.08), rng.randf_range(0.92, 1.07), rng.randf_range(0.86, 1.03), rng.randf_range(0.05, 0.99)))
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "UltraBankFloraChunk_%d" % c_idx
+		mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
+		mmi.multimesh = mm
+		mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mmi.visibility_range_end = 112.0
+		mmi.visibility_range_end_margin = 20.0
+		mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+		container.add_child(mmi)
+		if persist_for_save:
+			mmi.owner = scene_root
+		c_idx += 1
+
+	scene_root.add_child(container)
+	if persist_for_save:
+		container.owner = scene_root
+	return container
+
+
 static func apply_ultra_water_and_reeds(scene_root: Node, enabled: bool) -> void:
 	if scene_root == null:
 		return
-	var reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as MultiMeshInstance3D
-	if reeds != null:
+	var reed_nodes: Array[MultiMeshInstance3D] = []
+	var root_reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as MultiMeshInstance3D
+	if root_reeds != null:
+		reed_nodes.append(root_reeds)
+	for child in scene_root.find_children("*ShorelineReeds*", "MultiMeshInstance3D", true, false):
+		var rm_node := child as MultiMeshInstance3D
+		if rm_node != null and not reed_nodes.has(rm_node):
+			reed_nodes.append(rm_node)
+
+	for reeds in reed_nodes:
 		if not reeds.has_meta("orig_ultra_reed_mat_saved"):
 			reeds.set_meta("orig_ultra_reed_mat_saved", true)
 			reeds.set_meta("orig_ultra_reed_mat", reeds.material_override)
 		if enabled:
-			if _ultra_reed_mat == null and ResourceLoader.exists("res://Courses/Environments/shaders/grass_blades_high.gdshader"):
+			if _ultra_reed_mat == null and ResourceLoader.exists("res://Courses/Environments/shaders/reeds_ultra.gdshader"):
 				var rm := ShaderMaterial.new()
-				rm.shader = load("res://Courses/Environments/shaders/grass_blades_high.gdshader") as Shader
-				rm.set_shader_parameter("root_color", Color(0.11, 0.19, 0.08))
-				rm.set_shader_parameter("tip_color", Color(0.28, 0.36, 0.16))
-				rm.set_shader_parameter("dry_tip_color", Color(0.56, 0.46, 0.27))
-				rm.set_shader_parameter("dry_tip_ratio", 0.58)
-				rm.set_shader_parameter("head_ratio", 0.36)
-				rm.set_shader_parameter("head_color", Color(0.28, 0.16, 0.09))
-				rm.set_shader_parameter("wind_strength", 0.07)
+				rm.shader = load("res://Courses/Environments/shaders/reeds_ultra.gdshader") as Shader
+				rm.set_shader_parameter("root_color", Color(0.11, 0.17, 0.07))
+				rm.set_shader_parameter("tip_color", Color(0.34, 0.46, 0.17))
+				rm.set_shader_parameter("dry_tip_color", Color(0.58, 0.50, 0.27))
+				rm.set_shader_parameter("dry_tip_ratio", 0.62)
+				rm.set_shader_parameter("head_ratio", 0.34)
+				rm.set_shader_parameter("head_color", Color(0.30, 0.17, 0.09))
+				rm.set_shader_parameter("head_fuzz_color", Color(0.66, 0.55, 0.38))
+				rm.set_shader_parameter("sheath_color", Color(0.24, 0.28, 0.14))
+				rm.set_shader_parameter("aerial_haze_color", Color(0.64, 0.77, 0.92))
+				rm.set_shader_parameter("roughness", 0.76)
+				rm.set_shader_parameter("specular", 0.04)
+				rm.set_shader_parameter("backlight_color", Color(0.46, 0.64, 0.20))
+				rm.set_shader_parameter("backlight_strength", 0.74)
+				rm.set_shader_parameter("wind_strength", 0.085)
 				rm.set_shader_parameter("max_render_distance", 650.0)
 				rm.set_shader_parameter("fade_start_distance", 500.0)
 				_ultra_reed_mat = rm
@@ -1410,33 +2550,93 @@ static func apply_ultra_water_and_reeds(scene_root: Node, enabled: bool) -> void
 		else:
 			reeds.material_override = reeds.get_meta("orig_ultra_reed_mat") as Material
 
-	for child in scene_root.get_children():
-		if child is MeshInstance3D and child.name.to_lower().begins_with("water"):
-			var mi := child as MeshInstance3D
-			if mi.mesh != null and mi.mesh.get_surface_count() > 0:
-				var mat := mi.mesh.surface_get_material(0)
-				if mat is ShaderMaterial:
-					var sm := mat as ShaderMaterial
-					if not mi.has_meta("orig_ultra_water_saved"):
-						mi.set_meta("orig_ultra_water_saved", true)
-						mi.set_meta("orig_water_shallow", sm.get_shader_parameter("shallow_color"))
-						mi.set_meta("orig_water_deep", sm.get_shader_parameter("deep_color"))
-						mi.set_meta("orig_water_rough", sm.get_shader_parameter("roughness"))
-						mi.set_meta("orig_water_height", sm.get_shader_parameter("height_scale"))
-					if enabled:
-						sm.set_shader_parameter("shallow_color", Color(0.07, 0.14, 0.10))
-						sm.set_shader_parameter("deep_color", Color(0.015, 0.045, 0.048))
-						sm.set_shader_parameter("roughness", 0.025)
-						sm.set_shader_parameter("height_scale", 0.014)
+	if enabled and _ultra_water_shader == null and ResourceLoader.exists("res://Courses/Environments/shaders/water_ultra.gdshader"):
+		_ultra_water_shader = load("res://Courses/Environments/shaders/water_ultra.gdshader") as Shader
+
+	var sun_dir := _find_sun_direction(scene_root)
+	# Sync sky zenith & horizon colors from active Ultra lighting palette
+	var sky_zenith := Color(0.24, 0.48, 0.82)
+	var sky_horizon := Color(0.60, 0.76, 0.92)
+	var sky_rot := HighFidelityLightingScript.get_ultra_hdri_rotation_rad(sun_dir)
+	var sky_pano := HighFidelityLightingScript._get_ultra_hdri_sky_texture()
+	for we in scene_root.find_children("*", "WorldEnvironment", true, false):
+		var world_env := we as WorldEnvironment
+		if world_env != null and world_env.environment != null:
+			if world_env.environment.fog_light_color != Color.BLACK:
+				sky_horizon = world_env.environment.fog_light_color
+			var skydome := world_env.get_node_or_null("Skydome")
+			if skydome != null and "atm_day_tint" in skydome:
+				var day_tint: Color = skydome.get("atm_day_tint")
+				sky_zenith = Color(day_tint.r * 0.43, day_tint.g * 0.57, day_tint.b * 0.71)
+			break
+
+	var water_nodes: Array[Node] = []
+	for child in scene_root.find_children("*", "MeshInstance3D", true, false):
+		var lname := child.name.to_lower()
+		if lname.begins_with("water") or bool(child.get_meta("is_water", false)):
+			water_nodes.append(child)
+
+	for child in water_nodes:
+		var mi := child as MeshInstance3D
+		if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+			var mat := mi.mesh.surface_get_material(0)
+			if mat is ShaderMaterial:
+				var sm := mat as ShaderMaterial
+				if not mi.has_meta("orig_ultra_water_saved"):
+					mi.set_meta("orig_ultra_water_saved", true)
+					mi.set_meta("orig_water_shader", sm.shader)
+					mi.set_meta("orig_water_shallow", sm.get_shader_parameter("shallow_color"))
+					mi.set_meta("orig_water_deep", sm.get_shader_parameter("deep_color"))
+					mi.set_meta("orig_water_rough", sm.get_shader_parameter("roughness"))
+					mi.set_meta("orig_water_height", sm.get_shader_parameter("height_scale"))
+					mi.set_meta("orig_water_zenith", sm.get_shader_parameter("sky_zenith_color"))
+					mi.set_meta("orig_water_horizon", sm.get_shader_parameter("sky_horizon_color"))
+					mi.set_meta("orig_water_ripple", sm.get_shader_parameter("ripple_strength"))
+					mi.set_meta("orig_water_has_sky_pano", sm.get_shader_parameter("has_sky_panorama"))
+				if enabled:
+					if _ultra_water_shader != null:
+						sm.shader = _ultra_water_shader
+					sm.set_shader_parameter("shallow_color", Color(0.055, 0.095, 0.075))
+					sm.set_shader_parameter("deep_color", Color(0.015, 0.038, 0.048))
+					sm.set_shader_parameter("bank_ambient_color", Color(0.040, 0.068, 0.045))
+					sm.set_shader_parameter("roughness", 0.028)
+					sm.set_shader_parameter("height_scale", 0.016)
+					sm.set_shader_parameter("sun_direction", sun_dir)
+					sm.set_shader_parameter("sky_zenith_color", sky_zenith)
+					sm.set_shader_parameter("sky_horizon_color", sky_horizon)
+					sm.set_shader_parameter("ssr_strength", 0.96)
+					sm.set_shader_parameter("ripple_strength", 1.05)
+					if sky_pano != null:
+						sm.set_shader_parameter("sky_panorama", sky_pano)
+						sm.set_shader_parameter("has_sky_panorama", true)
+						sm.set_shader_parameter("sky_rotation_rad", sky_rot)
+						sm.set_shader_parameter("sky_exposure", 1.02)
 					else:
-						if mi.get_meta("orig_water_shallow") != null:
-							sm.set_shader_parameter("shallow_color", mi.get_meta("orig_water_shallow"))
-						if mi.get_meta("orig_water_deep") != null:
-							sm.set_shader_parameter("deep_color", mi.get_meta("orig_water_deep"))
-						if mi.get_meta("orig_water_rough") != null:
-							sm.set_shader_parameter("roughness", mi.get_meta("orig_water_rough"))
-						if mi.get_meta("orig_water_height") != null:
-							sm.set_shader_parameter("height_scale", mi.get_meta("orig_water_height"))
+						sm.set_shader_parameter("has_sky_panorama", false)
+				else:
+					if mi.has_meta("orig_water_shader"):
+						var orig_sh := mi.get_meta("orig_water_shader") as Shader
+						if orig_sh != null:
+							sm.shader = orig_sh
+					if mi.has_meta("orig_water_shallow"):
+						sm.set_shader_parameter("shallow_color", mi.get_meta("orig_water_shallow"))
+					if mi.has_meta("orig_water_deep"):
+						sm.set_shader_parameter("deep_color", mi.get_meta("orig_water_deep"))
+					if mi.has_meta("orig_water_rough"):
+						sm.set_shader_parameter("roughness", mi.get_meta("orig_water_rough"))
+					if mi.has_meta("orig_water_height"):
+						sm.set_shader_parameter("height_scale", mi.get_meta("orig_water_height"))
+					if mi.has_meta("orig_water_zenith"):
+						sm.set_shader_parameter("sky_zenith_color", mi.get_meta("orig_water_zenith"))
+					if mi.has_meta("orig_water_horizon"):
+						sm.set_shader_parameter("sky_horizon_color", mi.get_meta("orig_water_horizon"))
+					if mi.has_meta("orig_water_ripple"):
+						sm.set_shader_parameter("ripple_strength", mi.get_meta("orig_water_ripple"))
+					if mi.has_meta("orig_water_has_sky_pano"):
+						var orig_has_sky = mi.get_meta("orig_water_has_sky_pano")
+						sm.set_shader_parameter("has_sky_panorama", orig_has_sky if orig_has_sky is bool else false)
+					else:
+						sm.set_shader_parameter("has_sky_panorama", false)
 
 
 ## Builds a fast 2D spatial hash index covering ALL cart path, cart bridge, and road
@@ -1450,6 +2650,12 @@ static func build_path_exclusion_index(scene_root: Node, cart_margin: float = 0.
 	var grid: Dictionary = {}
 	if scene_root == null:
 		return { "segments": segments, "tris": tris, "grid": grid, "cell_size": CELL_SIZE }
+
+	var cache_key := "%.3f_%.3f" % [cart_margin, road_margin]
+	if scene_root.has_meta("_ultra_path_exclusion_cache"):
+		var cache_map = scene_root.get_meta("_ultra_path_exclusion_cache")
+		if cache_map is Dictionary and (cache_map as Dictionary).has(cache_key):
+			return (cache_map as Dictionary)[cache_key] as Dictionary
 
 	# 1. Collect polyline metadata from scene_root and any direct/nested course child
 	var meta_hosts: Array[Node] = [scene_root]
@@ -1540,7 +2746,11 @@ static func build_path_exclusion_index(scene_root: Node, cart_margin: float = 0.
 				tris.append(tri_entry)
 				_insert_exclusion_item(grid, tri_entry, inv_cell)
 
-	return { "segments": segments, "tris": tris, "grid": grid, "cell_size": CELL_SIZE }
+	var result := { "segments": segments, "tris": tris, "grid": grid, "cell_size": CELL_SIZE }
+	var cache_out: Dictionary = scene_root.get_meta("_ultra_path_exclusion_cache") if scene_root.has_meta("_ultra_path_exclusion_cache") else {}
+	cache_out[cache_key] = result
+	scene_root.set_meta("_ultra_path_exclusion_cache", cache_out)
+	return result
 
 
 static func _insert_exclusion_item(grid: Dictionary, item: Dictionary, inv_cell: float) -> void:

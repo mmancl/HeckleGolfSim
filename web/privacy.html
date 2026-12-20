@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy &amp; Legal Notices | Heckle Golf Simulator</title>
+  <meta name="description" content="Privacy Policy, data deletion instructions, open-source licenses, and legal disclaimers for Heckle Golf Simulator." />
+  <link rel="icon" type="image/png" href="images/app_icon.png" />
+  <style>
+    :root {
+      --bg: #080d14;
+      --surface: #111824;
+      --card-border: rgba(255, 255, 255, 0.08);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --green: #22c55e;
+      --cyan: #38bdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.65;
+    }
+    a { color: var(--cyan); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      border-bottom: 1px solid var(--card-border);
+      padding: 1.1rem 1.5rem;
+      background: rgba(8, 13, 20, 0.92);
+      position: sticky;
+      top: 0;
+      backdrop-filter: blur(8px);
+    }
+    .header-inner {
+      max-width: 900px;
+      margin: 0 auto;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+      font-weight: 800;
+      font-size: 1.1rem;
+      color: var(--text);
+    }
+    .brand img { width: 28px; height: 28px; border-radius: 6px; }
+    .brand span { color: var(--green); }
+    .nav-links { display: flex; gap: 1.25rem; flex-wrap: wrap; font-size: 0.92rem; }
+    .nav-links a { color: var(--muted); }
+    .nav-links a:hover { color: var(--text); }
+    main {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 2.5rem 1.5rem 4rem;
+    }
+    h1 { font-size: 2rem; margin-bottom: 0.4rem; }
+    .updated { color: var(--muted); font-size: 0.92rem; margin-bottom: 2rem; }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 1.5rem;
+      margin-bottom: 1.25rem;
+    }
+    h2 {
+      font-size: 1.2rem;
+      color: var(--green);
+      margin-bottom: 0.75rem;
+    }
+    p { color: #cbd5e1; margin-bottom: 0.75rem; }
+    p:last-child { margin-bottom: 0; }
+    ul { margin: 0.5rem 0 0.75rem 1.35rem; color: #cbd5e1; }
+    li { margin-bottom: 0.45rem; }
+    footer {
+      border-top: 1px solid var(--card-border);
+      padding: 2rem 1.5rem;
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    footer a { color: var(--green); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="index.html">
+        <img src="images/app_icon.png" alt="Heckle Golf Simulator" />
+        Heckle <span>Golf Simulator</span>
+      </a>
+      <nav class="nav-links">
+        <a href="index.html">Home</a>
+        <a href="leaderboards.html">Leaderboards</a>
+        <a href="portal.html">Player Portal</a>
+        <a href="https://github.com/mmancl/HeckleGolfSim" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>Privacy Policy &amp; Legal Notices</h1>
+    <p class="updated">Last Updated: December 2026 &middot; Applies to Heckle Golf Simulator (Windows, macOS, Linux, Android, iOS) and heckle-golf-sim.web.app</p>
+
+    <section>
+      <h2>1. Offline-First &amp; Local Device Storage</h2>
+      <p>Heckle Golf Simulator is designed to work completely offline without an account. By default, player profiles, handicaps, custom settings, swing tempo data, local scorecards, and ball trajectory statistics are stored strictly on your local device.</p>
+      <p><strong>On-Device AI Camera:</strong> When you use the AI Golfer Camera / swing pose tracker, camera frames are processed strictly on-device via Google MediaPipe. No camera video or images are uploaded to our servers or shared with third parties.</p>
+    </section>
+
+    <section>
+      <h2>2. Optional Cloud Features (Google Firebase)</h2>
+      <p>If you choose to sign in or use online features (Cloud Profile Sync, Online Multiplayer, Public Leaderboards, Tournaments, Shared Careers, Linked Accounts, or the Web Player Portal), the app communicates with <strong>Google Firebase</strong>:</p>
+      <ul>
+        <li><strong>Firebase Authentication:</strong> Optional sign-in via Email &amp; Password, Google Sign-In, or Anonymous sessions. Stores your Firebase User ID, email address (if provided), and display name.</li>
+        <li><strong>Cloud Firestore:</strong> Stores your synced profile, club stats, records, achievements, match summaries, uploaded range shot-analysis sessions, approved account links, tournament entries, shared career rosters, and (if enabled) public leaderboard entries (display name &amp; scores only &mdash; never your email).</li>
+        <li><strong>Firebase Realtime Database:</strong> Stores temporary multiplayer lobby, join code, device presence, and live shot relay data, which expires automatically (typically within 24 hours).</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>3. Analytics &amp; Advertising</h2>
+      <p>The Heckle Golf Simulator game client contains <strong>no third-party advertising SDKs</strong> and <strong>no ad tracking</strong>. The companion website (<code>heckle-golf-sim.web.app</code>) uses <strong>Firebase Analytics (Google Analytics)</strong> to measure aggregate site traffic. We never sell, rent, or trade your personal information.</p>
+    </section>
+
+    <section>
+      <h2>4. Hardware Connectivity &amp; Course Geodata</h2>
+      <ul>
+        <li><strong>Launch Monitors:</strong> Communications with supported launch monitors (Bluetooth BLE, USB, local TCP/CSV) occur over your local interfaces and local area network (LAN).</li>
+        <li><strong>Course &amp; Elevation Data:</strong> Real-world golf course layouts are retrieved from <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> (ODbL 1.0) and elevation tiles from USGS 3DEP / AWS Terrain Tiles. These requests do not include personal account data.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>5. Your Privacy Controls &amp; Account Deletion</h2>
+      <ul>
+        <li><strong>Public Leaderboard Opt-Out:</strong> Toggle leaderboard visibility off at any time in the <a href="portal.html">Web Player Portal</a> or in-game settings to immediately remove your public leaderboard entry.</li>
+        <li><strong>Permanent Account &amp; Data Deletion:</strong> Sign in to the <a href="portal.html">Web Player Portal</a> &rarr; <strong>Settings</strong> &rarr; <strong>Delete Account &amp; Cloud Data</strong> (or use the in-game Cloud Account settings) to permanently delete your Firebase account and all associated cloud profile, stats, and leaderboard data.</li>
+        <li><strong>Manual Requests:</strong> You may also request data deletion or ask privacy questions via <a href="https://github.com/mmancl/HeckleGolfSim/issues" target="_blank" rel="noopener">GitHub Issues</a>.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. Children's Privacy (COPPA &amp; GDPR-K)</h2>
+      <p>Heckle Golf Simulator is not directed to children under 13 (or under 16 in the EEA/UK). Offline play requires no account or personal information. If you believe a child created a cloud account without parental consent, please contact us via <a href="https://github.com/mmancl/HeckleGolfSim/issues" target="_blank" rel="noopener">GitHub Issues</a> for prompt deletion.</p>
+    </section>
+
+    <section>
+      <h2>7. Trademarks, Disclaimers &amp; Open-Source Licenses</h2>
+      <p>Heckle Golf Simulator is an independent open-source project and is <strong>not affiliated with, endorsed by, or sponsored by</strong> Square Golf (SquareGolf Co., Ltd.), GSPro (FlightPath Golf LLC), Garmin Ltd., Foresight Sports, PiTrac, SkyTrak, Bushnell Golf, TrackMan, FlightScope, Rapsodo, Full Swing Golf, Uneekor, or any golf club or governing body.</p>
+      <p>Full legal disclaimers, physical simulator safety warnings, and third-party open-source license attributions are available on GitHub:
+        <a href="https://github.com/mmancl/HeckleGolfSim/blob/main/docs/DISCLAIMER.md" target="_blank" rel="noopener">Legal Disclaimers</a> &middot;
+        <a href="https://github.com/mmancl/HeckleGolfSim/blob/main/THIRD_PARTY_LICENSES.md" target="_blank" rel="noopener">Third-Party Licenses</a> &middot;
+        <a href="https://github.com/mmancl/HeckleGolfSim/blob/main/LICENSE" target="_blank" rel="noopener">GNU GPL v2 License</a>.
+      </p>
+    </section>
+  </main>
+
+  <footer>
+    <p>© 2026 Heckle Golf Simulator &middot; Open-source under GNU GPL v2 &middot; Course data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a> &middot; Built with <a href="https://godotengine.org" target="_blank" rel="noopener">Godot Engine</a>.</p>
+  </footer>
+</body>
+</html>

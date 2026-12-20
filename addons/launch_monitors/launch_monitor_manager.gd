@@ -1045,6 +1045,8 @@ func _on_rainmaker_shot_received(data: Dictionary) -> void:
 	if status == "Connecting" or status.begins_with("Found") or status == "Disconnected":
 		_set_status("Connected")
 	_debug_log("Rainmaker shot received with %d fields" % data.size())
+	data.erase("SmashFactor")
+	data.erase("FaceToPath")
 	RainPhysics.apply_rain_shot_reduction(data)
 	BallTypePhysics.apply_ball_type_to_shot_data(data, "", _current_club_name)
 	FoamBallBoost.apply_boost(data, _current_club_name)
@@ -1146,6 +1148,8 @@ func _on_garmin_shot_received(data: Dictionary) -> void:
 	if status == "Connecting" or status.begins_with("Found") or status == "Disconnected":
 		_set_status("Connected")
 	_debug_log("Garmin shot received with %d fields" % data.size())
+	data.erase("SmashFactor")
+	data.erase("FaceToPath")
 	RainPhysics.apply_rain_shot_reduction(data)
 	BallTypePhysics.apply_ball_type_to_shot_data(data, "", _current_club_name)
 	FoamBallBoost.apply_boost(data, _current_club_name)
@@ -1330,6 +1334,8 @@ func _on_square_shot_received(data: Dictionary) -> void:
 		float(data.get("BackSpin", 0.0)),
 		float(data.get("SideSpin", 0.0))
 	])
+	data.erase("SmashFactor")
+	data.erase("FaceToPath")
 	RainPhysics.apply_rain_shot_reduction(data)
 	BallTypePhysics.apply_ball_type_to_shot_data(data, "", _current_club_name)
 	FoamBallBoost.apply_boost(data, _current_club_name)

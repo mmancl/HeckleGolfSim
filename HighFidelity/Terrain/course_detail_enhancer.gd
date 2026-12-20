@@ -13,6 +13,12 @@ const ProceduralTreeGeneratorScript = preload("res://HighFidelity/Foliage/proced
 const HighFidelityGrassScript = preload("res://HighFidelity/Foliage/high_fidelity_grass.gd")
 const UltraCourseEnhancerScript = preload("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
 
+const CURRENT_REEDS_VERSION: int = 4
+const REED_TEE_CLEARANCE_M: float = 3.5
+const REED_GREEN_CLEARANCE_M: float = 2.0
+const REED_FAIRWAY_CLEARANCE_M: float = 0.75
+const REED_BUNKER_CLEARANCE_M: float = 0.75
+
 
 static func enhance_course_scene(scene_root: Node, persist_for_save: bool = false, options: Dictionary = {}) -> Dictionary:
 	var result := {
@@ -1871,6 +1877,14 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 					return true
 		return false
 
+	# Build 2D spatial grid for mowed playable surfaces (tees, greens, fairways) and bunkers
+	# so shoreline reeds / long marsh grass never encroach onto tee boxes or playable turf
+	var surface_grid_info := _build_reed_playable_surface_grid(scene_root)
+	var is_pt_excluded := func(pt: Vector2) -> bool:
+		if is_pt_on_path.call(pt):
+			return true
+		return _is_pt_on_playable_surface(pt, surface_grid_info)
+
 	var reed_xforms: Array[Transform3D] = []
 	var reed_colors: Array[Color] = []
 	var rng := RandomNumberGenerator.new()
@@ -1916,7 +1930,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 				# Cluster 1: Shoreline margin (0.50m to 1.05m onto dry shore bank)
 				var off1 := outward * rng.randf_range(0.50, 1.05)
 				var pos1 := base_pt + off1
-				if not is_pt_on_path.call(pos1):
+				if not is_pt_excluded.call(pos1):
 					var wy1 := _sample_height(pos1.x, pos1.y, height_info, local_water_y)
 					wy1 = maxf(wy1, local_water_y - 0.12)
 					var rot_y1 := rng.randf_range(0.0, TAU)
@@ -1928,7 +1942,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 				# Cluster 2: Mid bank slope (1.20m to 2.15m up the bank slope)
 				var off2 := outward * rng.randf_range(1.20, 2.15)
 				var pos2 := base_pt + off2
-				if not is_pt_on_path.call(pos2):
+				if not is_pt_excluded.call(pos2):
 					var wy2 := _sample_height(pos2.x, pos2.y, height_info, local_water_y)
 					wy2 = maxf(wy2, local_water_y - 0.12)
 					var rot_y2 := rng.randf_range(0.0, TAU)
@@ -1940,7 +1954,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 				# Cluster 3: Upper bank wetland rough buffer (2.25m to 3.45m up the bank slope, tapering into rough)
 				var off3 := outward * rng.randf_range(2.25, 3.45)
 				var pos3 := base_pt + off3
-				if not is_pt_on_path.call(pos3):
+				if not is_pt_excluded.call(pos3):
 					var wy3 := _sample_height(pos3.x, pos3.y, height_info, local_water_y)
 					wy3 = maxf(wy3, local_water_y - 0.12)
 					var rot_y3 := rng.randf_range(0.0, TAU)
@@ -1990,7 +2004,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 	var mmi := MultiMeshInstance3D.new()
 	mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
 	mmi.name = "ShorelineReedsMultiMesh"
-	mmi.set_meta("reeds_version", 3)
+	mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
 	mmi.multimesh = mm
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mmi.visibility_range_end = 700.0
@@ -2007,6 +2021,213 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 	if persist_for_save:
 		mmi.owner = scene_root
 	return reed_xforms.size()
+
+
+static func _build_reed_playable_surface_grid(scene_root: Node, cell_size: float = 12.0) -> Dictionary:
+	var grid: Dictionary = {}
+	var inv_cell: float = 1.0 / maxf(cell_size, 1.0)
+	if scene_root == null:
+		return { "grid": grid, "inv_cell": inv_cell }
+
+	var add_triangle := func(a: Vector2, b: Vector2, c: Vector2, clearance: float) -> void:
+		var min_x := minf(a.x, minf(b.x, c.x)) - clearance
+		var max_x := maxf(a.x, maxf(b.x, c.x)) + clearance
+		var min_y := minf(a.y, minf(b.y, c.y)) - clearance
+		var max_y := maxf(a.y, maxf(b.y, c.y)) + clearance
+		var tri := {
+			"a": a,
+			"b": b,
+			"c": c,
+			"r2": clearance * clearance,
+			"aabb": Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+		}
+		var min_gx := int(floor(min_x * inv_cell))
+		var max_gx := int(floor(max_x * inv_cell))
+		var min_gy := int(floor(min_y * inv_cell))
+		var max_gy := int(floor(max_y * inv_cell))
+		for gy in range(min_gy, max_gy + 1):
+			for gx in range(min_gx, max_gx + 1):
+				var key := Vector2i(gx, gy)
+				if not grid.has(key):
+					grid[key] = [tri]
+				else:
+					(grid[key] as Array).append(tri)
+
+	for child in scene_root.find_children("*", "CollisionObject3D", true, false):
+		var cname := child.name.to_lower()
+		var st: int = int(child.get_meta("surface_type", -1))
+		var is_wat: bool = bool(child.get_meta("is_water", false)) or cname.begins_with("water") or cname.contains("water")
+		if is_wat:
+			continue
+		var is_sand: bool = bool(child.get_meta("is_sand", false)) or st == 5 or cname.begins_with("bunker") or cname.contains("bunker")
+		var is_green: bool = (st == 4 or cname.begins_with("green_") or cname == "green" or cname.contains("_green") or cname.contains("green_")) and not is_sand
+		var is_tee: bool = (st == 3 or cname.begins_with("tee_") or cname.begins_with("teebox") or cname == "tee" or cname.contains("teebox") or cname.contains("_tee")) and not is_sand and not is_green
+		var is_fairway: bool = (cname.begins_with("fairway_") or cname == "fairway" or cname.contains("fairway") or (st == 0 and not is_tee)) and not is_sand and not is_green and not is_tee
+		if not (is_tee or is_green or is_fairway or is_sand):
+			continue
+
+		var clearance: float = REED_FAIRWAY_CLEARANCE_M
+		if is_tee:
+			clearance = REED_TEE_CLEARANCE_M
+		elif is_green:
+			clearance = REED_GREEN_CLEARANCE_M
+		elif is_sand:
+			clearance = REED_BUNKER_CLEARANCE_M
+
+		var child_xform: Transform3D = (child as Node3D).global_transform if (child as Node3D).is_inside_tree() else _get_relative_transform_to_root(child as Node3D, scene_root)
+		var added_tris := false
+
+		for sub in child.get_children():
+			if sub is CollisionShape3D and (sub as CollisionShape3D).shape != null:
+				var cs := sub as CollisionShape3D
+				var full_xform: Transform3D = child_xform * cs.transform
+				if cs.shape is ConcavePolygonShape3D:
+					var faces: PackedVector3Array = (cs.shape as ConcavePolygonShape3D).get_faces()
+					if faces.size() >= 3:
+						added_tris = true
+						for i in range(0, faces.size() - 2, 3):
+							var va := full_xform * faces[i]
+							var vb := full_xform * faces[i + 1]
+							var vc := full_xform * faces[i + 2]
+							add_triangle.call(Vector2(va.x, va.z), Vector2(vb.x, vb.z), Vector2(vc.x, vc.z), clearance)
+				elif cs.shape is BoxShape3D:
+					var half: Vector3 = (cs.shape as BoxShape3D).size * 0.5
+					var c0 := full_xform * Vector3(-half.x, 0.0, -half.z)
+					var c1 := full_xform * Vector3(half.x, 0.0, -half.z)
+					var c2 := full_xform * Vector3(half.x, 0.0, half.z)
+					var c3 := full_xform * Vector3(-half.x, 0.0, half.z)
+					var p0 := Vector2(c0.x, c0.z)
+					var p1 := Vector2(c1.x, c1.z)
+					var p2 := Vector2(c2.x, c2.z)
+					var p3 := Vector2(c3.x, c3.z)
+					add_triangle.call(p0, p1, p2, clearance)
+					add_triangle.call(p0, p2, p3, clearance)
+					added_tris = true
+
+		if not added_tris:
+			var poly := PackedVector2Array()
+			if child.has_meta("boundary_polygon"):
+				var p_meta = child.get_meta("boundary_polygon")
+				if p_meta is PackedVector2Array:
+					for pt in (p_meta as PackedVector2Array):
+						var wp := child_xform * Vector3(pt.x, 0.0, pt.y)
+						poly.append(Vector2(wp.x, wp.z))
+				elif p_meta is Array:
+					for pt in (p_meta as Array):
+						if pt is Vector2:
+							var wp := child_xform * Vector3((pt as Vector2).x, 0.0, (pt as Vector2).y)
+							poly.append(Vector2(wp.x, wp.z))
+			if poly.size() < 3:
+				for sub in child.get_children():
+					if sub is CollisionPolygon3D and (sub as CollisionPolygon3D).polygon.size() >= 3:
+						var cp := sub as CollisionPolygon3D
+						for pt in cp.polygon:
+							var wp := child_xform * (cp.transform * Vector3(pt.x, 0.0, pt.y))
+							poly.append(Vector2(wp.x, wp.z))
+						break
+			if poly.size() >= 3:
+				var tri_indices := Geometry2D.triangulate_polygon(poly)
+				for i in range(0, tri_indices.size() - 2, 3):
+					add_triangle.call(poly[tri_indices[i]], poly[tri_indices[i + 1]], poly[tri_indices[i + 2]], clearance)
+
+	return { "grid": grid, "inv_cell": inv_cell }
+
+
+static func _is_pt_on_playable_surface(pt: Vector2, surface_grid_info: Dictionary) -> bool:
+	var grid: Dictionary = surface_grid_info.get("grid", {})
+	if grid.is_empty():
+		return false
+	var inv_cell: float = float(surface_grid_info.get("inv_cell", 1.0 / 12.0))
+	var key := Vector2i(int(floor(pt.x * inv_cell)), int(floor(pt.y * inv_cell)))
+	if not grid.has(key):
+		return false
+	var tris: Array = grid[key]
+	for tri in tris:
+		var aabb: Rect2 = tri["aabb"]
+		if pt.x < aabb.position.x or pt.x > aabb.end.x or pt.y < aabb.position.y or pt.y > aabb.end.y:
+			continue
+		var a: Vector2 = tri["a"]
+		var b: Vector2 = tri["b"]
+		var c: Vector2 = tri["c"]
+		if Geometry2D.point_is_inside_triangle(pt, a, b, c):
+			return true
+		var r2: float = tri["r2"]
+		if r2 > 0.0:
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, a, b)) <= r2:
+				return true
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, b, c)) <= r2:
+				return true
+			if pt.distance_squared_to(Geometry2D.get_closest_point_to_segment(pt, c, a)) <= r2:
+				return true
+	return false
+
+
+## Prunes any previously baked ShorelineReedsMultiMesh instances that encroach on mowed
+## tee boxes, greens, fairways, or bunkers (upgrades reeds_version < CURRENT_REEDS_VERSION in-place).
+static func prune_shoreline_reeds_on_playable_surfaces(scene_root: Node) -> int:
+	if scene_root == null:
+		return 0
+	var reeds_mmi := scene_root.get_node_or_null("ShorelineReedsMultiMesh") as MultiMeshInstance3D
+	if reeds_mmi == null or reeds_mmi.multimesh == null:
+		return 0
+	if int(reeds_mmi.get_meta("reeds_version", 0)) >= CURRENT_REEDS_VERSION:
+		return 0
+	var mm := reeds_mmi.multimesh
+	var count := mm.instance_count
+	if count <= 0:
+		reeds_mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
+		return 0
+
+	var surface_grid_info := _build_reed_playable_surface_grid(scene_root)
+	if (surface_grid_info.get("grid", {}) as Dictionary).is_empty():
+		reeds_mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
+		return 0
+
+	var stride := 16 if mm.use_custom_data else 12
+	var old_buf := mm.buffer
+	var has_buf := old_buf.size() >= count * stride
+	var kept_indices := PackedInt32Array()
+	for i in range(count):
+		var rx: float
+		var rz: float
+		if has_buf:
+			rx = old_buf[i * stride + 3]
+			rz = old_buf[i * stride + 11]
+		else:
+			var orig := mm.get_instance_transform(i).origin
+			rx = orig.x
+			rz = orig.z
+		if not _is_pt_on_playable_surface(Vector2(rx, rz), surface_grid_info):
+			kept_indices.append(i)
+
+	var pruned_count := count - kept_indices.size()
+	if pruned_count > 0:
+		var new_count := kept_indices.size()
+		if has_buf:
+			var new_buf := PackedFloat32Array()
+			new_buf.resize(new_count * stride)
+			for dst_idx in range(new_count):
+				var src_base := kept_indices[dst_idx] * stride
+				var dst_base := dst_idx * stride
+				for k in range(stride):
+					new_buf[dst_base + k] = old_buf[src_base + k]
+			mm.instance_count = new_count
+			mm.buffer = new_buf
+		else:
+			var kept_xforms: Array[Transform3D] = []
+			var kept_cols: Array[Color] = []
+			for idx in kept_indices:
+				kept_xforms.append(mm.get_instance_transform(idx))
+				if mm.use_custom_data:
+					kept_cols.append(mm.get_instance_custom_data(idx))
+			mm.instance_count = new_count
+			for dst_idx in range(new_count):
+				mm.set_instance_transform(dst_idx, kept_xforms[dst_idx])
+				if mm.use_custom_data:
+					mm.set_instance_custom_data(dst_idx, kept_cols[dst_idx])
+
+	reeds_mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
+	return pruned_count
 
 
 static func _get_relative_transform_to_root(node: Node3D, root_node: Node) -> Transform3D:

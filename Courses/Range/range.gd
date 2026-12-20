@@ -159,6 +159,9 @@ func get_weather_lighting_controller() -> WeatherLightingController:
 
 var course_data_dict: Dictionary = {}
 var _shot_active: bool = false
+var _shot_start_ball_clip_seq: int = -1
+var _shot_start_swing_seq: int = -1
+var _shot_camera_metrics: Dictionary = {}
 var is_sky_view_active: bool = false
 var _last_travel_yaw: float = 0.0
 var _user_custom_club: String = ""
@@ -557,6 +560,14 @@ func _ready() -> void:
 		pcam_host.interpolation_mode = 1 # InterpolationMode.IDLE to smoothly track physics via Godot 4 interpolation
 
 	_init_cached_surface_bodies()
+
+	var _cfm_node = get_node_or_null("/root/CameraFeedManager")
+	if _cfm_node != null and _cfm_node.has_signal("impact_clip_received") and not _cfm_node.impact_clip_received.is_connected(_on_ball_cam_clip_received):
+		_cfm_node.impact_clip_received.connect(_on_ball_cam_clip_received)
+	if has_node("RangeUI") and $RangeUI.has_signal("swing_frames_captured") and not $RangeUI.swing_frames_captured.is_connected(_on_golfer_swing_captured):
+		$RangeUI.swing_frames_captured.connect(_on_golfer_swing_captured)
+	if GlobalSettings.range_settings.settings.has("computed_stats_enabled"):
+		GlobalSettings.range_settings.computed_stats_enabled.setting_changed.connect(_on_computed_stats_setting_changed)
 
 	GlobalSettings.range_settings.camera_follow_mode.setting_changed.connect(set_camera_follow_mode)
 	set_camera_follow_mode(GlobalSettings.range_settings.camera_follow_mode.value)
@@ -2523,11 +2534,12 @@ func _on_golf_ball_rest(_ball_data) -> void:
 			var prev_longest_drive = -1.0
 			if mp_mgr != null and not p_name.is_empty():
 				prev_longest_drive = mp_mgr.get_player_longest_drive(p_name)
+			var is_test_shot: bool = mp_mgr != null and mp_mgr.has_method("is_test_or_simulated_shot") and bool(mp_mgr.is_test_or_simulated_shot(raw_ball_data))
 			var recorded = _record_global_shot(p_name, club_name, raw_ball_data, is_driving_range)
 			raw_ball_data["recorded_in_averages"] = recorded
-			if not recorded and has_node("RangeUI"):
+			if not recorded and not is_test_shot and has_node("RangeUI"):
 				$RangeUI.call("show_mishit_alert", "⚠️ Miss-hit excluded from club averages")
-			if has_node("/root/AchievementManager") and not practice_mode_active and recorded:
+			if has_node("/root/AchievementManager") and not practice_mode_active and recorded and not is_test_shot:
 				var total_yds = (raw_ball_data.get("TotalDistance", 0.0) as float) * 1.09361
 				get_node("/root/AchievementManager").check_shot_achievements(p_name, club_name, total_yds, prev_longest_drive)
 		if has_node("RangeUI") and $RangeUI.has_method("record_analysis_shot"):
@@ -3248,7 +3260,78 @@ func _reset_display_data() -> void:
 	display_data["SpinAxis"] = "---"
 
 
+func _on_computed_stats_setting_changed(_enabled: Variant) -> void:
+	if not raw_ball_data.is_empty():
+		_update_ball_display(not _shot_active)
+
+
+func _on_ball_cam_clip_received(camera_id: String, impact_index: int) -> void:
+	if camera_id != "ball" or raw_ball_data.is_empty():
+		return
+	if _enrich_with_cameras(impact_index, true, false):
+		_update_ball_display(not _shot_active)
+
+
+func _on_golfer_swing_captured(_seq: int) -> void:
+	if raw_ball_data.is_empty():
+		return
+	if _enrich_with_cameras(-1, false, true):
+		_update_ball_display(not _shot_active)
+
+
+## Adds camera-derived Club Speed / Attack Angle to the current shot (only when
+## Computed Stats is enabled and the engine's strict validation passes).
+func _enrich_with_cameras(impact_index: int = -1, force_ball_cam: bool = false, force_golfer_cam: bool = false) -> bool:
+	if raw_ball_data.is_empty():
+		return false
+	var changed := false
+	# Re-apply any camera metrics already captured for this shot (e.g., if the
+	# clip arrived mid-flight before raw_ball_data was replaced at ball rest).
+	if not _shot_camera_metrics.is_empty():
+		for k in _shot_camera_metrics.keys():
+			if not raw_ball_data.has(k) or raw_ball_data[k] != _shot_camera_metrics[k]:
+				raw_ball_data[k] = _shot_camera_metrics[k]
+				changed = true
+	if not ComputedStatsEngine.is_enabled(raw_ball_data):
+		return changed
+	var cfm = get_node_or_null("/root/CameraFeedManager")
+	if cfm != null and cfm.is_channel_active("ball"):
+		var ball_cfg: Dictionary = cfm.get_channel_config("ball")
+		var is_square_clip: bool = int(ball_cfg.get("source_type", 0)) == 3
+		var clip_ready: bool = force_ball_cam or (not is_square_clip) or (cfm.get_last_clip_seq("ball") != _shot_start_ball_clip_seq)
+		if clip_ready and (force_ball_cam or not bool(_shot_camera_metrics.get("_ball_cam_analyzed", false))):
+			var buf = cfm.get_frame_buffer("ball")
+			var frames: Array = buf.get_ordered_frames() if buf != null else []
+			if frames.size() >= 6:
+				var idx: int = impact_index if impact_index >= 0 else cfm.get_last_impact_index("ball")
+				var res := ComputedStatsEngine.analyze_ball_impact_frames(frames, raw_ball_data, idx, cfm.get_last_fps("ball"))
+				_shot_camera_metrics["_ball_cam_analyzed"] = true
+				raw_ball_data["_ball_cam_analyzed"] = true
+				if ComputedStatsEngine.apply_camera_metrics_to_shot(raw_ball_data, res, true):
+					for ck in ["_camera_club_speed_mph", "_camera_source", "_camera_attack_angle_deg", "_camera_has_attack_angle"]:
+						if raw_ball_data.has(ck):
+							_shot_camera_metrics[ck] = raw_ball_data[ck]
+					changed = true
+	if has_node("RangeUI") and $RangeUI.has_method("get_saved_swing_frames"):
+		var cur_sw_seq: int = $RangeUI.get_swing_capture_seq() if $RangeUI.has_method("get_swing_capture_seq") else -1
+		var swing_ready: bool = force_golfer_cam or (cur_sw_seq >= 0 and cur_sw_seq != _shot_start_swing_seq)
+		if swing_ready and (force_golfer_cam or not bool(_shot_camera_metrics.get("_golfer_cam_analyzed", false))):
+			var sw_frames: Array = $RangeUI.get_saved_swing_frames()
+			if sw_frames.size() >= 6:
+				_shot_camera_metrics["_golfer_cam_analyzed"] = true
+				raw_ball_data["_golfer_cam_analyzed"] = true
+				var res2 := ComputedStatsEngine.analyze_golfer_camera_frames(sw_frames, raw_ball_data)
+				if ComputedStatsEngine.apply_camera_metrics_to_shot(raw_ball_data, res2, false):
+					for ck in ["_camera_club_speed_mph", "_camera_source", "_camera_attack_angle_deg", "_camera_has_attack_angle"]:
+						if raw_ball_data.has(ck):
+							_shot_camera_metrics[ck] = raw_ball_data[ck]
+					changed = true
+	return changed
+
+
 func _update_ball_display(is_final_rest: bool = true) -> void:
+	if is_final_rest or not _shot_camera_metrics.is_empty():
+		_enrich_with_cameras()
 	var player = $Player
 	display_data = ShotFormatter.format_ball_display(raw_ball_data, player, GlobalSettings.range_settings.range_units.value, is_final_rest, display_data)
 	last_display = display_data.duplicate()
@@ -3275,8 +3358,21 @@ func load_practice_hole(idx: int) -> void:
 	if course_data_dict.is_empty():
 		return
 	var hole_info_data = course_data_dict.get("Hole Info", {})
-	var hole_keys = hole_info_data.keys()
-	hole_keys.sort()
+	var hole_keys: Array = []
+	var mp_mgr_keys = get_node_or_null("/root/MultiplayerManager")
+	if not GlobalSettings.is_chipping_minigame and mp_mgr_keys != null and not mp_mgr_keys.hole_ids.is_empty():
+		for hid in mp_mgr_keys.hole_ids:
+			if hole_info_data.has(hid):
+				hole_keys.append(hid)
+	if hole_keys.is_empty():
+		hole_keys = hole_info_data.keys()
+		hole_keys.sort_custom(func(a, b):
+			var na := int(str(a).to_int())
+			var nb := int(str(b).to_int())
+			if na != nb:
+				return na < nb
+			return str(a) < str(b)
+		)
 	if hole_keys.is_empty():
 		return
 	
@@ -3748,6 +3844,10 @@ func _on_shot_initiated() -> void:
 	_skip_requested = false
 	_shot_active = true
 	_shot_transition_active = false
+	_shot_camera_metrics.clear()
+	var _cfm_init = get_node_or_null("/root/CameraFeedManager")
+	_shot_start_ball_clip_seq = _cfm_init.get_last_clip_seq("ball") if (_cfm_init != null and _cfm_init.has_method("get_last_clip_seq")) else -1
+	_shot_start_swing_seq = $RangeUI.get_swing_capture_seq() if (has_node("RangeUI") and $RangeUI.has_method("get_swing_capture_seq")) else -1
 	_zoom_zone_dirty = true
 	if _aim_distance_indicator != null:
 		_aim_distance_indicator.dismiss_immediate()

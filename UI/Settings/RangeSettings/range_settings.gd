@@ -116,6 +116,7 @@ const SETTING_TOOLTIPS := {
 	"tension_effects_enabled": "Enable dramatic heartbeat audio and tunnel vision effects on high-stakes shots in Course Play.",
 	"shot_analysis_enabled": "Show post-shot swing feedback and club adjustment suggestions.",
 	"track_club_averages": "Automatically record shot distances per club to build your personal club averages.",
+	"computed_stats_enabled": "Off by default. When enabled, derives missing metrics (such as Smash Factor, Club Speed, Face to Path, Spin Axis, and Angle of Attack) from exact physics formulas and active Ball Impact or Golfer Camera feeds. Computed stats show * asterisks * next to their name.",
 
 	# Camera & Visual Effects
 	"camera_follow_mode": "Follow the golf ball in flight instead of keeping a fixed tee-box camera.",
@@ -380,7 +381,7 @@ func _setup_category_rail(tab_container: TabContainer) -> void:
 	_sidebar_rail.anchor_top = 0.0
 	_sidebar_rail.anchor_bottom = 1.0
 	_sidebar_rail.offset_left = 20
-	_sidebar_rail.offset_right = 260
+	_sidebar_rail.offset_right = 286
 	_sidebar_rail.offset_top = 16
 	_sidebar_rail.offset_bottom = -16
 	var rail_sb := StyleBoxFlat.new()
@@ -450,8 +451,42 @@ func _setup_category_rail(tab_container: TabContainer) -> void:
 				tab_container.current_tab = target_idx
 		)
 		_UIMotion.bind_card_hover(btn, 1.015)
+		if tab_ctrl != null and tab_ctrl.name == "DeveloperDebug":
+			var dev_on := false
+			if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "developer_mode_enabled" in GlobalSettings.range_settings:
+				dev_on = bool(GlobalSettings.range_settings.developer_mode_enabled.value)
+			btn.visible = dev_on
+			btn.set_meta("is_developer_tab", true)
 		btns_vbox.add_child(btn)
 		_sidebar_buttons.append(btn)
+
+	# Sidebar footer toggle to reveal Developer & Diagnostics tab on demand
+	var dev_sep := HSeparator.new()
+	btns_vbox.add_child(dev_sep)
+
+	var dev_toggle := CheckBox.new()
+	dev_toggle.name = "DeveloperModeToggle"
+	dev_toggle.text = "Developer Mode"
+	dev_toggle.tooltip_text = "Show Developer & Diagnostics settings tab"
+	dev_toggle.focus_mode = Control.FOCUS_ALL
+	ThemeManager.apply_checkbox_style(dev_toggle)
+	ThemeManager.apply_ui_font(dev_toggle, 13, "semibold")
+	dev_toggle.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "developer_mode_enabled" in GlobalSettings.range_settings:
+		dev_toggle.button_pressed = bool(GlobalSettings.range_settings.developer_mode_enabled.value)
+	dev_toggle.toggled.connect(func(on: bool):
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "developer_mode_enabled" in GlobalSettings.range_settings:
+			GlobalSettings.range_settings.developer_mode_enabled.value = on
+			GlobalSettings.save_settings()
+		for sb in _sidebar_buttons:
+			if is_instance_valid(sb) and bool(sb.get_meta("is_developer_tab", false)):
+				sb.visible = on
+				if not on and tab_container != null:
+					var cur_ctrl := tab_container.get_tab_control(tab_container.current_tab)
+					if cur_ctrl != null and cur_ctrl.name == "DeveloperDebug":
+						tab_container.current_tab = 0
+	)
+	btns_vbox.add_child(dev_toggle)
 
 	# Mobile horizontal pill bar (hidden >= 900px, shown < 900px)
 	var main_vbox := get_node_or_null("MarginContainer/VBoxContainer") as VBoxContainer
@@ -544,7 +579,7 @@ func _update_settings_responsive_layout() -> void:
 	var is_compact: bool = vp_w < 900.0
 	var margin_node := get_node_or_null("MarginContainer") as MarginContainer
 	if margin_node != null:
-		margin_node.add_theme_constant_override("margin_left", 20 if is_compact else 276)
+		margin_node.add_theme_constant_override("margin_left", 20 if is_compact else 302)
 	if _sidebar_overlay != null and is_instance_valid(_sidebar_overlay):
 		_sidebar_overlay.visible = not is_compact
 	if _mobile_pills_scroll != null and is_instance_valid(_mobile_pills_scroll):
@@ -2788,11 +2823,39 @@ func _setup_displayed_stats_section() -> void:
 	header_card.add_child(header_vbox)
 	root.add_child(header_card)
 
+	var grid_rows: Array[Array] = []
+
+	# --- Computed Stats Toggle Card (Off by Default) ---
+	if GlobalSettings != null and GlobalSettings.range_settings != null and GlobalSettings.range_settings.settings.has("computed_stats_enabled"):
+		var comp_card := PanelContainer.new()
+		comp_card.name = "ComputedStatsCard"
+		ThemeManager.apply_card_panel_style(comp_card, false, 10, 16, 12, 16, 12)
+
+		var comp_vbox := VBoxContainer.new()
+		comp_vbox.add_theme_constant_override("separation", 6)
+
+		var comp_toggle_row := _create_toggle_setting_row("Enable Computed Stats (*)", "computed_stats_enabled")
+		comp_toggle_row.name = "ComputedStatsToggleRow"
+		comp_vbox.add_child(comp_toggle_row)
+
+		var comp_desc := Label.new()
+		comp_desc.text = "Off by default. Calculates missing metrics using valid physics relationships (e.g., Smash Factor from Ball & Club Speed, Face to Path, Spin vectors) and active Ball Impact or Golfer Camera tracking (e.g., Club Speed and Angle of Attack). Computed values keep * asterisks * around the stat name."
+		comp_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		comp_desc.add_theme_font_size_override("font_size", 14)
+		comp_desc.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+		comp_vbox.add_child(comp_desc)
+
+		comp_card.add_child(comp_vbox)
+		root.add_child(comp_card)
+
+		var comp_cb := _find_check_button(comp_toggle_row)
+		if comp_cb != null:
+			grid_rows.append([comp_cb])
+
 	_update_stats_count_label()
 
 	# --- Categorized Stat Cards ---
 	var categories = ["Ball Flight", "Club Delivery", "Trajectory"]
-	var grid_rows: Array[Array] = []
 	var cur_row: Array[CheckButton] = []
 
 	for cat in categories:

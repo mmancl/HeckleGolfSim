@@ -23,7 +23,9 @@ class MockClubSelector extends Node:
 func _initialize() -> void:
 	print("\n--- Running Test: Auto Aim Putt & Hit Aim Distance Putting Power ---")
 
-	var params := PuttSolver.get_effective_green_params(5.0, 1.0, 1.0, false)
+	var params := PuttSolver.get_effective_green_params(5.0, 1.0, PuttSolver.BALL_BASE_SLOPE_FORCE_SCALE, false)
+	var runtime_params := PuttSolver.get_runtime_green_params()
+	assert(is_equal_approx(float(runtime_params.get("slope_scale", -1.0)), 0.5), "Runtime slope_scale must match Player/ball.gd base slope_force_scale (0.5), got %.3f" % float(runtime_params.get("slope_scale", -1.0)))
 
 	# 1. Flat green solve
 	var flat_fn := func(_x: float, _z: float) -> float: return 0.0
@@ -143,5 +145,137 @@ func _initialize() -> void:
 	assert(bool(rs.auto_aim_putt_enabled.value) == true, "auto_aim_putt_enabled should toggle to true")
 	print("  [PASS] RangeSettings auto_aim_putt_enabled verified")
 
+	# 7. End-to-end verification against REAL C# BallPhysics (exact Player/ball.gd parity)
+	var ball_physics_script = load("res://addons/openfairway/physics/BallPhysics.cs")
+	var physics_params_script = load("res://addons/openfairway/physics/PhysicsParams.cs")
+	assert(ball_physics_script != null and physics_params_script != null, "OpenFairway C# BallPhysics and PhysicsParams must load")
+	var csharp_physics = ball_physics_script.new()
+
+	var scenarios := [
+		{
+			"name": "Flat 20ft",
+			"ball": Vector3(0.0, 0.0, 0.0),
+			"hole": Vector3(6.0, 0.0, 0.0),
+			"fn": func(_x: float, _z: float) -> float: return 0.0,
+		},
+		{
+			"name": "4% side-slope 20ft",
+			"ball": Vector3(0.0, 0.0, 0.0),
+			"hole": Vector3(6.0, 0.0, 0.0),
+			"fn": func(_x: float, z: float) -> float: return -0.04 * z,
+		},
+		{
+			"name": "5% side + 3% uphill 25ft",
+			"ball": Vector3(0.0, 0.0, 0.0),
+			"hole": Vector3(7.6, 0.228, 0.0),
+			"fn": func(x: float, z: float) -> float: return 0.03 * x - 0.05 * z,
+		},
+		{
+			"name": "3% side + 3% downhill 20ft",
+			"ball": Vector3(0.0, 0.0, 0.0),
+			"hole": Vector3(6.0, -0.18, 0.0),
+			"fn": func(x: float, z: float) -> float: return -0.03 * x + 0.03 * z,
+		},
+		{
+			"name": "Undulating double-break 30ft",
+			"ball": Vector3(0.0, 0.0, 0.0),
+			"hole": Vector3(9.0, 0.0, 0.0),
+			"fn": func(x: float, z: float) -> float: return 0.035 * sin(x * 0.45) * z + 0.015 * x,
+		},
+	]
+
+	for sc in scenarios:
+		var bpos: Vector3 = sc["ball"]
+		var hpos: Vector3 = sc["hole"]
+		var hfn: Callable = sc["fn"]
+		hpos.y = float(hfn.call(hpos.x, hpos.z))
+		bpos.y = float(hfn.call(bpos.x, bpos.z))
+
+		var res: Dictionary = PuttSolver.solve_putt(bpos, hpos, hfn, params)
+		assert(bool(res.get("valid", false)), "%s: solve must be valid" % sc["name"])
+
+		var yaw_deg := float(res["aim_yaw_offset_deg"])
+		var speed_mps := float(res["launch_speed_mps"])
+
+		# Simulate with REAL C# BallPhysics matching Player/ball.gd (slope_force_scale = 0.5)
+		var sim_res := _simulate_real_ball_physics(csharp_physics, physics_params_script, bpos, hpos, yaw_deg, speed_mps, hfn, params)
+		var min_cup_dist := float(sim_res["min_dist"])
+		var arrival_spd := float(sim_res["arrival_speed"])
+		assert(min_cup_dist < 0.030, "%s: real BallPhysics putt missed cup! min_dist=%.4fm (cup=0.054m), arrival_spd=%.2f m/s" % [sc["name"], min_cup_dist, arrival_spd])
+		assert(arrival_spd > 0.15 and arrival_spd < 1.55, "%s: arrival speed %.2f m/s outside capture window (0.15..1.55)" % [sc["name"], arrival_spd])
+		print("  [PASS] Real C# BallPhysics [%s]: yaw=%.2f deg, launch=%.2f mph -> min_cup_dist=%.4fm, arrival=%.2f m/s (HOLED!)" % [
+			sc["name"], yaw_deg, speed_mps * PuttSolver.MPS_TO_MPH, min_cup_dist, arrival_spd
+		])
+
 	print("--- ALL AUTO AIM PUTT & HIT DISTANCE TESTS PASSED ---")
 	quit(0)
+
+
+func _sample_exact_normal(hfn: Callable, x: float, z: float) -> Vector3:
+	var eps := 0.02
+	var dhdx := (float(hfn.call(x + eps, z)) - float(hfn.call(x - eps, z))) / (2.0 * eps)
+	var dhdz := (float(hfn.call(x, z + eps)) - float(hfn.call(x, z - eps))) / (2.0 * eps)
+	return Vector3(-dhdx, 1.0, -dhdz).normalized()
+
+
+func _simulate_real_ball_physics(
+	csharp_physics,
+	physics_params_script,
+	ball_pos: Vector3,
+	hole_pos: Vector3,
+	aim_yaw_deg: float,
+	speed_mps: float,
+	hfn: Callable,
+	green_params: Dictionary
+) -> Dictionary:
+	var pp = physics_params_script.new()
+	pp.set(&"RollingFriction", float(green_params["u_kr"]))
+	pp.set(&"GrassViscosity", float(green_params["nu_g"]))
+	pp.set(&"SlopeForceScale", float(green_params["slope_scale"]))
+	pp.set(&"IsPutt", true)
+
+	var pos := Vector3(ball_pos.x, float(hfn.call(ball_pos.x, ball_pos.z)), ball_pos.z)
+	var n := _sample_exact_normal(hfn, pos.x, pos.z)
+	# Match Player/ball.gd launch direction and slope projection
+	var vel := Vector3(speed_mps, 0.0, 0.0).rotated(Vector3.UP, deg_to_rad(aim_yaw_deg))
+	vel = vel - n * vel.dot(n)
+	if vel.length_squared() > 0.000001:
+		vel = vel.normalized() * speed_mps
+
+	var hole_2d := Vector2(hole_pos.x, hole_pos.z)
+	var dt := 1.0 / 60.0
+	var mass := PuttSolver.BALL_MASS
+	var radius := PuttSolver.BALL_RADIUS
+	var min_dist := Vector2(pos.x, pos.z).distance_to(hole_2d)
+	var arrival_speed := 0.0
+
+	for _step in range(720):
+		if vel.length() < 0.12:
+			break
+		n = _sample_exact_normal(hfn, pos.x, pos.z)
+		pp.set(&"FloorNormal", n)
+		var omega := n.cross(vel) / radius
+		var force: Vector3 = csharp_physics.call(&"CalculateForces", vel, omega, true, pp)
+		vel += (force / mass) * dt
+		var prev_2d := Vector2(pos.x, pos.z)
+		pos.x += vel.x * dt
+		pos.z += vel.z * dt
+		pos.y = float(hfn.call(pos.x, pos.z))
+		var n_next := _sample_exact_normal(hfn, pos.x, pos.z)
+		vel = vel - n_next * vel.dot(n_next)
+
+		# Closest point along segment prev_2d -> curr_2d to hole_2d
+		var curr_2d := Vector2(pos.x, pos.z)
+		var seg := curr_2d - prev_2d
+		var seg_len_sq := seg.length_squared()
+		var t := clampf((hole_2d - prev_2d).dot(seg) / seg_len_sq, 0.0, 1.0) if seg_len_sq > 1e-8 else 0.0
+		var closest := prev_2d + seg * t
+		var d := closest.distance_to(hole_2d)
+		if d < min_dist:
+			min_dist = d
+			arrival_speed = Vector2(vel.x, vel.z).length()
+
+	return {
+		"min_dist": min_dist,
+		"arrival_speed": arrival_speed,
+	}

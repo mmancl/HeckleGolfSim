@@ -48,14 +48,20 @@ var _hero_primary_btn: Button = null
 var _hero_secondary_btn: Button = null
 var _hero_is_career: bool = false
 var _rejoin_modal: Control = null
+var _ftue_modal: Control = null
+var _right_column_vbox: VBoxContainer = null
+var _play_top_row: HBoxContainer = null
+var _play_mid_row: HBoxContainer = null
+var _clubhouse_row: HBoxContainer = null
+var _clubhouse_section: VBoxContainer = null
 
 static var _startup_lm_checked: bool = false
 
 const _TILE_DEFS := {
 	"CoursesTile": {
 		"title": "COURSES",
-		"subtitle": "Real-world & custom 18-hole rounds",
-		"tag": "SOLO / LOCAL",
+		"subtitle": "18-hole rounds & on-course practice",
+		"tag": "SOLO / PRACTICE",
 		"icon": "flag_pin",
 		"accent": Color("#10B981"),
 	},
@@ -126,6 +132,7 @@ func _ready() -> void:
 	_connect_signals()
 	_update_version_label()
 	_enrich_tiles()
+	_organize_right_hierarchy()
 	_build_hero_spotlight()
 	_update_account_button_status()
 	_update_launch_monitor_pill()
@@ -135,7 +142,10 @@ func _ready() -> void:
 		get_viewport().size_changed.connect(_update_responsive_layout)
 
 	_setup_focus_navigation()
-	_UIMotion.stagger_children(_tiles_row, 0.035, 9)
+	if _right_column_vbox != null:
+		_UIMotion.stagger_children(_right_column_vbox, 0.04, 4)
+	else:
+		_UIMotion.stagger_children(_tiles_row, 0.035, 9)
 	_check_startup_launch_monitor()
 
 	if has_node("/root/OnlineMatchController"):
@@ -336,12 +346,26 @@ func _connect_signals() -> void:
 			cm.career_state_updated.connect(_on_career_state_updated)
 
 
+func _is_demo_mode_active() -> bool:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "demo_mode_enabled" in gs.range_settings:
+			return bool(gs.range_settings.demo_mode_enabled.value)
+	return false
+
+
 func _on_lm_state_changed(_status: String) -> void:
 	_update_launch_monitor_pill()
+	if not _hero_is_career:
+		_build_hero_spotlight()
+		_setup_focus_navigation()
 
 
 func _on_lm_ready_changed(_ready: bool) -> void:
 	_update_launch_monitor_pill()
+	if not _hero_is_career:
+		_build_hero_spotlight()
+		_setup_focus_navigation()
 
 
 func _on_lm_battery_changed(_pct: int) -> void:
@@ -377,6 +401,8 @@ func _update_launch_monitor_pill() -> void:
 		_lm_status_pill.set_status(label_txt, ThemeManager.COLOR_ACCENT_EMERALD, true, "radar_wifi")
 	elif status_str.contains("Scanning") or status_str.contains("Searching") or status_str.contains("Connecting"):
 		_lm_status_pill.set_status("SEARCHING...", ThemeManager.COLOR_ACCENT_GOLD, true, "radar_wifi")
+	elif _is_demo_mode_active():
+		_lm_status_pill.set_status("DEMO MODE • CONNECT LM", ThemeManager.COLOR_ACCENT_CYAN, true, "radar_wifi")
 	else:
 		_lm_status_pill.set_status("CONNECT LAUNCH MONITOR", ThemeManager.COLOR_TEXT_SECONDARY, true, "radar_wifi")
 
@@ -531,6 +557,167 @@ func _enrich_tiles() -> void:
 		if btn != null:
 			btn.focus_mode = Control.FOCUS_ALL
 			_bind_tile_choreography(tile, btn, accent)
+
+
+func _organize_right_hierarchy() -> void:
+	if _tiles_row == null or _right_column_vbox != null:
+		return
+	var parent_node := _tiles_row.get_parent()
+	if parent_node == null:
+		return
+
+	_right_column_vbox = VBoxContainer.new()
+	_right_column_vbox.name = "RightHierarchyVBox"
+	_right_column_vbox.add_theme_constant_override("separation", 14)
+	parent_node.add_child(_right_column_vbox)
+
+	# Row 1: 2 wide feature Play tiles (Courses & Range)
+	_play_top_row = HBoxContainer.new()
+	_play_top_row.name = "PlayTopRow"
+	_play_top_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_play_top_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_play_top_row.size_flags_stretch_ratio = 1.22
+	_play_top_row.add_theme_constant_override("separation", 16)
+	_right_column_vbox.add_child(_play_top_row)
+
+	# Row 2: 3 secondary Play tiles (Mini Games, Career, Multiplayer)
+	_play_mid_row = HBoxContainer.new()
+	_play_mid_row.name = "PlayMidRow"
+	_play_mid_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_play_mid_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_play_mid_row.size_flags_stretch_ratio = 1.0
+	_play_mid_row.add_theme_constant_override("separation", 16)
+	_right_column_vbox.add_child(_play_mid_row)
+
+	# Row 3: Compact Clubhouse Utility Strip (Players, History, Leaderboards)
+	_clubhouse_section = VBoxContainer.new()
+	_clubhouse_section.name = "ClubhouseSection"
+	_clubhouse_section.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_clubhouse_section.size_flags_vertical = Control.SIZE_SHRINK_END
+	_clubhouse_section.add_theme_constant_override("separation", 6)
+	_right_column_vbox.add_child(_clubhouse_section)
+
+	var club_hdr := Label.new()
+	club_hdr.text = "CLUBHOUSE"
+	ThemeManager.apply_ui_font(club_hdr, 11, "bold")
+	club_hdr.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_MUTED)
+	_clubhouse_section.add_child(club_hdr)
+
+	_clubhouse_row = HBoxContainer.new()
+	_clubhouse_row.name = "ClubhouseRow"
+	_clubhouse_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_clubhouse_row.add_theme_constant_override("separation", 14)
+	_clubhouse_section.add_child(_clubhouse_row)
+
+	var move_tile := func(tile_name: String, target: Control) -> PanelContainer:
+		var t := _tiles_row.get_node_or_null(tile_name) as PanelContainer
+		if t != null:
+			_tiles_row.remove_child(t)
+			t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			t.size_flags_vertical = Control.SIZE_EXPAND_FILL
+			target.add_child(t)
+		return t
+
+	move_tile.call("CoursesTile", _play_top_row)
+	move_tile.call("RangeTile", _play_top_row)
+
+	move_tile.call("MiniGamesTile", _play_mid_row)
+	move_tile.call("CareerTile", _play_mid_row)
+	move_tile.call("MultiplayerTile", _play_mid_row)
+
+	var utility_meta := {
+		"PlayersTile": {"title": "PLAYERS", "sub": "Profiles & bags", "icon": "users_group", "accent": ThemeManager.COLOR_ACCENT_CYAN},
+		"HistoryTile": {"title": "HISTORY", "sub": "Past scorecards", "icon": "calendar", "accent": ThemeManager.COLOR_TEXT_SECONDARY},
+		"LeaderboardsTile": {"title": "LEADERBOARDS", "sub": "Global records", "icon": "leaderboard_podium", "accent": ThemeManager.COLOR_ACCENT_GOLD},
+	}
+	for ut_name in ["PlayersTile", "HistoryTile", "LeaderboardsTile"]:
+		var ut: PanelContainer = move_tile.call(ut_name, _clubhouse_row)
+		if ut != null:
+			_convert_tile_to_clubhouse_pill(ut, ut_name, utility_meta[ut_name])
+
+	# Practice mode is now unified inside Courses; hide the redundant tile cleanly
+	var practice_tile := _tiles_row.get_node_or_null("PracticeTile") as Control
+	if practice_tile != null:
+		practice_tile.visible = false
+	_tiles_row.visible = false
+
+
+func _convert_tile_to_clubhouse_pill(tile: PanelContainer, tname: String, meta: Dictionary) -> void:
+	tile.custom_minimum_size = Vector2(140, 74)
+	tile.size_flags_vertical = Control.SIZE_SHRINK_END
+	var backdrop := tile.get_node_or_null(tname.replace("Tile", "TextBackdrop")) as ColorRect
+	var label := backdrop.get_node_or_null(tname.replace("Tile", "Label")) as Label if backdrop != null else null
+	var btn := backdrop.get_node_or_null(tname.replace("Tile", "Button")) as Button if backdrop != null else null
+
+	# Hide heavy tall photo/scrim/chrome children so the card becomes a sleek horizontal utility pill
+	for child in tile.get_children():
+		if child != backdrop:
+			if child is CanvasItem:
+				child.visible = false
+	if backdrop != null:
+		var chrome := backdrop.get_node_or_null("ChromeMargin")
+		if chrome != null:
+			chrome.visible = false
+	if label != null:
+		label.visible = false
+
+	if backdrop != null and backdrop.get_node_or_null("ClubhousePillContent") == null:
+		var m := MarginContainer.new()
+		m.name = "ClubhousePillContent"
+		m.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		m.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		m.add_theme_constant_override("margin_left", 14)
+		m.add_theme_constant_override("margin_right", 14)
+		m.add_theme_constant_override("margin_top", 10)
+		m.add_theme_constant_override("margin_bottom", 10)
+		backdrop.add_child(m)
+		if btn != null:
+			backdrop.move_child(m, btn.get_index())
+
+		var hb := HBoxContainer.new()
+		hb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		hb.add_theme_constant_override("separation", 12)
+		m.add_child(hb)
+
+		var icon_box := PanelContainer.new()
+		icon_box.custom_minimum_size = Vector2(40, 40)
+		icon_box.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		icon_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var ib_style := StyleBoxFlat.new()
+		ib_style.bg_color = Color(0.055, 0.095, 0.145, 0.90)
+		ib_style.border_color = Color(1, 1, 1, 0.14)
+		ib_style.set_border_width_all(1)
+		ib_style.set_corner_radius_all(99)
+		ib_style.content_margin_left = 9
+		ib_style.content_margin_right = 9
+		ib_style.content_margin_top = 9
+		ib_style.content_margin_bottom = 9
+		icon_box.add_theme_stylebox_override("panel", ib_style)
+		icon_box.add_child(_UIIcons.create_icon_rect(str(meta["icon"]), 18, meta["accent"]))
+		hb.add_child(icon_box)
+
+		var txt_vb := VBoxContainer.new()
+		txt_vb.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		txt_vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		txt_vb.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		txt_vb.add_theme_constant_override("separation", 2)
+		hb.add_child(txt_vb)
+
+		var t_lbl := Label.new()
+		t_lbl.text = str(meta["title"])
+		t_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		t_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ThemeManager.apply_display_font(t_lbl, 17, "bold")
+		t_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		txt_vb.add_child(t_lbl)
+
+		var s_lbl := Label.new()
+		s_lbl.text = str(meta["sub"])
+		s_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		s_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		ThemeManager.apply_ui_font(s_lbl, 12, "regular")
+		s_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		txt_vb.add_child(s_lbl)
 
 
 func _bind_tile_choreography(tile: PanelContainer, btn: Button, accent: Color) -> void:
@@ -694,7 +881,7 @@ func _build_hero_spotlight() -> void:
 	if _hero_is_career:
 		hero_pill.set_status("ACTIVE TOUR CAREER", ThemeManager.COLOR_ACCENT_GOLD, true, "trophy")
 	else:
-		hero_pill.set_status("FEATURED QUICK PLAY", ThemeManager.COLOR_ACCENT_EMERALD, true, "flag_pin")
+		hero_pill.set_status("READY TO PLAY", ThemeManager.COLOR_ACCENT_EMERALD, true, "flag_pin")
 	pill_row.add_child(hero_pill)
 
 	if _hero_is_career and not str(career_info.get("league_label", "")).is_empty():
@@ -785,9 +972,9 @@ func _build_hero_spotlight() -> void:
 		_UIIcons.apply_button_icon(_hero_primary_btn, "play_triangle", 18, Color("#F8FAFC"))
 		_hero_primary_btn.pressed.connect(_on_career_pressed)
 	else:
-		_hero_primary_btn.text = "PLAY ROUND"
-		_UIIcons.apply_button_icon(_hero_primary_btn, "flag_pin", 18, Color("#F8FAFC"))
-		_hero_primary_btn.pressed.connect(_on_courses_pressed)
+		_hero_primary_btn.text = "QUICK RANGE  •  INSTANT HIT"
+		_UIIcons.apply_button_icon(_hero_primary_btn, "play_triangle", 18, Color("#F8FAFC"))
+		_hero_primary_btn.pressed.connect(_on_range_pressed)
 	cta_col.add_child(_hero_primary_btn)
 
 	_hero_secondary_btn = Button.new()
@@ -800,9 +987,9 @@ func _build_hero_spotlight() -> void:
 		_UIIcons.apply_button_icon(_hero_secondary_btn, "flag_pin", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 		_hero_secondary_btn.pressed.connect(_on_courses_pressed)
 	else:
-		_hero_secondary_btn.text = "START TOUR CAREER"
-		_UIIcons.apply_button_icon(_hero_secondary_btn, "trophy", 16, ThemeManager.COLOR_ACCENT_GOLD_BRIGHT)
-		_hero_secondary_btn.pressed.connect(_on_career_pressed)
+		_hero_secondary_btn.text = "PLAY 18 HOLES"
+		_UIIcons.apply_button_icon(_hero_secondary_btn, "flag_pin", 16, ThemeManager.COLOR_TEXT_PRIMARY)
+		_hero_secondary_btn.pressed.connect(_on_courses_pressed)
 	cta_col.add_child(_hero_secondary_btn)
 
 
@@ -871,15 +1058,37 @@ func _query_active_career_summary() -> Dictionary:
 
 
 func _default_quickplay_summary() -> Dictionary:
+	var lm_val := "OFFLINE"
+	var lm_col := ThemeManager.COLOR_TEXT_SECONDARY
+	var lm := get_node_or_null("/root/LaunchMonitorManager")
+	if lm != null:
+		var st := str(lm.status)
+		if st == "Connected" or st == "Ready" or st.to_lower().contains("detecting") or st.begins_with("Monitoring") or bool(lm.is_ready):
+			lm_val = "READY"
+			lm_col = ThemeManager.COLOR_ACCENT_EMERALD
+		elif _is_demo_mode_active():
+			lm_val = "DEMO MODE"
+			lm_col = ThemeManager.COLOR_ACCENT_CYAN
+	elif _is_demo_mode_active():
+		lm_val = "DEMO MODE"
+		lm_col = ThemeManager.COLOR_ACCENT_CYAN
+
+	var golfer_name := "PLAYER 1"
+	var mp := get_node_or_null("/root/MultiplayerManager")
+	if mp != null and mp.has_method("get_default_player_name"):
+		var dn := str(mp.get_default_player_name()).strip_edges()
+		if not dn.is_empty():
+			golfer_name = dn.to_upper()
+
 	return {
 		"has_active": false,
-		"eyebrow": "OPENFAIRWAY PRO SIMULATOR",
-		"headline": "TEE IT UP TODAY",
-		"subtitle": "Play real-world OpenStreetMap courses, dial in carry & spin on the range, or launch a PGA-style Career Tour.",
+		"eyebrow": "HECKLE GOLF SIMULATOR",
+		"headline": "STEP UP TO THE TEE",
+		"subtitle": "Hit balls on the range immediately or tee off on real-world courses.",
 		"stats": [
-			{"label": "GAME MODES", "value": "9", "color": ThemeManager.COLOR_ACCENT_EMERALD},
-			{"label": "COURSES", "value": "OSM+LOCAL", "color": ThemeManager.COLOR_ACCENT_CYAN},
-			{"label": "TOUR", "value": "CAREER", "color": ThemeManager.COLOR_ACCENT_GOLD_BRIGHT},
+			{"label": "MONITOR", "value": lm_val, "color": lm_col},
+			{"label": "GOLFER", "value": golfer_name, "color": ThemeManager.COLOR_TEXT_PRIMARY},
+			{"label": "QUICK TIP", "value": "1-CLICK HIT", "color": ThemeManager.COLOR_ACCENT_EMERALD},
 		],
 	}
 
@@ -925,13 +1134,12 @@ func _update_responsive_layout() -> void:
 
 		var grid_top := top_y + hero_h + 14.0
 		var grid_h := maxf(avail_h - hero_h - 14.0, 260.0)
-		_tiles_row.position = Vector2(pad_x, grid_top)
-		_tiles_row.size = Vector2(avail_w, grid_h)
-		_tiles_row.add_theme_constant_override("h_separation", 10)
-		_tiles_row.add_theme_constant_override("v_separation", 10)
-		for tile in _tiles_row.get_children():
-			if tile is Control:
-				tile.custom_minimum_size = Vector2(96, 80)
+		if _right_column_vbox != null:
+			_right_column_vbox.position = Vector2(pad_x, grid_top)
+			_right_column_vbox.size = Vector2(avail_w, grid_h)
+		else:
+			_tiles_row.position = Vector2(pad_x, grid_top)
+			_tiles_row.size = Vector2(avail_w, grid_h)
 	else:
 		var content_h := minf(avail_h, 700.0)
 		var content_y := top_y + (avail_h - content_h) * 0.5
@@ -943,13 +1151,12 @@ func _update_responsive_layout() -> void:
 		_hero_spotlight.position = Vector2(pad_x, content_y)
 		_hero_spotlight.size = Vector2(hero_w, content_h)
 
-		_tiles_row.position = Vector2(pad_x + hero_w + gap, content_y)
-		_tiles_row.size = Vector2(grid_w, content_h)
-		_tiles_row.add_theme_constant_override("h_separation", 16)
-		_tiles_row.add_theme_constant_override("v_separation", 16)
-		for tile in _tiles_row.get_children():
-			if tile is Control:
-				tile.custom_minimum_size = Vector2(150, 120)
+		if _right_column_vbox != null:
+			_right_column_vbox.position = Vector2(pad_x + hero_w + gap, content_y)
+			_right_column_vbox.size = Vector2(grid_w, content_h)
+		else:
+			_tiles_row.position = Vector2(pad_x + hero_w + gap, content_y)
+			_tiles_row.size = Vector2(grid_w, content_h)
 
 
 func _setup_focus_navigation() -> void:
@@ -973,26 +1180,25 @@ func _setup_focus_navigation() -> void:
 	var top_left := _lm_pill_button if _lm_pill_button != null else _settings_button
 	var top_mid := _account_button if _account_button != null else _settings_button
 
-	# Row 0: Courses, Career, Multiplayer
-	set_neighbors.call(_courses_button, hero_top, _career_button, top_left, _practice_button)
-	set_neighbors.call(_career_button, _courses_button, _multiplayer_button, top_mid, _range_button)
-	set_neighbors.call(_multiplayer_button, _career_button, _courses_button, _settings_button, _minigames_button)
+	# Row 0 (2 wide Play tiles): Courses, Range
+	set_neighbors.call(_courses_button, hero_top, _range_button, top_left, _minigames_button)
+	set_neighbors.call(_range_button, _courses_button, hero_top, top_mid, _multiplayer_button)
 
-	# Row 1: Practice, Range, Mini Games
-	set_neighbors.call(_practice_button, hero_bot, _range_button, _courses_button, _history_button)
-	set_neighbors.call(_range_button, _practice_button, _minigames_button, _career_button, _leaderboards_button)
-	set_neighbors.call(_minigames_button, _range_button, _practice_button, _multiplayer_button, _players_button)
+	# Row 1 (3 Play tiles): Mini Games, Career, Multiplayer
+	set_neighbors.call(_minigames_button, hero_bot, _career_button, _courses_button, _players_button)
+	set_neighbors.call(_career_button, _minigames_button, _multiplayer_button, _courses_button, _history_button)
+	set_neighbors.call(_multiplayer_button, _career_button, _minigames_button, _range_button, _leaderboards_button)
 
-	# Row 2: History, Leaderboards, Players
-	set_neighbors.call(_history_button, _players_button, _leaderboards_button, _practice_button, _discord_button)
-	set_neighbors.call(_leaderboards_button, _history_button, _players_button, _range_button, _youtube_button)
-	set_neighbors.call(_players_button, _leaderboards_button, _history_button, _minigames_button, _community_button)
+	# Row 2 (Clubhouse strip): Players, History, Leaderboards
+	set_neighbors.call(_players_button, hero_bot, _history_button, _minigames_button, _discord_button)
+	set_neighbors.call(_history_button, _players_button, _leaderboards_button, _career_button, _youtube_button)
+	set_neighbors.call(_leaderboards_button, _history_button, _players_button, _multiplayer_button, _community_button)
 
 	# Hero Spotlight CTA buttons
 	if _hero_primary_btn != null:
-		set_neighbors.call(_hero_primary_btn, _multiplayer_button, _courses_button, top_left, _hero_secondary_btn)
+		set_neighbors.call(_hero_primary_btn, _range_button, _courses_button, top_left, _hero_secondary_btn)
 	if _hero_secondary_btn != null:
-		set_neighbors.call(_hero_secondary_btn, _players_button, _practice_button, _hero_primary_btn, _discord_button)
+		set_neighbors.call(_hero_secondary_btn, _leaderboards_button, _minigames_button, _hero_primary_btn, _discord_button)
 
 	# Top Bar
 	var top_buttons: Array[Button] = []
@@ -1160,8 +1366,134 @@ func _check_startup_launch_monitor() -> void:
 			is_connected = true
 		should_auto_connect = bool(lm.settings.get("remember_device", false)) and bool(lm.settings.get("enabled", true)) and str(lm.settings.get("device_id", "")).strip_edges() != ""
 
-	if not is_connected and not should_auto_connect:
-		call_deferred("_show_launch_monitor_connect_modal")
+	var has_completed_ftue := false
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "has_completed_ftue_setup" in gs.range_settings:
+			has_completed_ftue = bool(gs.range_settings.has_completed_ftue_setup.value)
+
+	if not is_connected and not should_auto_connect and not has_completed_ftue:
+		call_deferred("_show_ftue_welcome_modal")
+
+
+func _show_ftue_welcome_modal() -> void:
+	if _ftue_modal != null and is_instance_valid(_ftue_modal):
+		return
+	if get_node_or_null("StartupLaunchMonitorModal") != null:
+		return
+
+	var modal := _UIModalFrame.new()
+	modal.name = "FtueWelcomeModal"
+	modal.configure("HOW ARE YOU PLAYING TODAY?", "flag_pin", 660.0, ThemeManager.COLOR_ACCENT_EMERALD)
+
+	var sub_lbl := Label.new()
+	sub_lbl.text = "Pick how you'd like to get started. You can connect or switch launch monitors anytime from the top bar."
+	sub_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ThemeManager.apply_ui_font(sub_lbl, 14, "regular")
+	sub_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+	modal.body_vbox.add_child(sub_lbl)
+
+	var cards_row := HBoxContainer.new()
+	cards_row.add_theme_constant_override("separation", 16)
+	cards_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	modal.body_vbox.add_child(cards_row)
+
+	var make_choice_card := func(title_txt: String, desc_txt: String, btn_txt: String, icon_id: String, accent: Color, is_primary: bool, cb: Callable) -> PanelContainer:
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_broadcast_card_style(card, accent, true, 12, 16)
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 10)
+		card.add_child(vb)
+
+		var hdr := HBoxContainer.new()
+		hdr.add_theme_constant_override("separation", 10)
+		vb.add_child(hdr)
+		hdr.add_child(_UIIcons.create_icon_rect(icon_id, 22, accent))
+		var tl := Label.new()
+		tl.text = title_txt
+		tl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ThemeManager.apply_display_font(tl, 19, "bold")
+		tl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+		hdr.add_child(tl)
+
+		var dl := Label.new()
+		dl.text = desc_txt
+		dl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		dl.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		ThemeManager.apply_ui_font(dl, 13, "regular")
+		dl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		vb.add_child(dl)
+
+		var b := Button.new()
+		b.text = btn_txt
+		b.custom_minimum_size = Vector2(0, 46)
+		b.focus_mode = Control.FOCUS_ALL
+		if is_primary:
+			ThemeManager.apply_primary_button_style(b, 8)
+		else:
+			ThemeManager.apply_secondary_button_style(b, 8)
+		ThemeManager.apply_ui_font(b, 14, "bold")
+		b.pressed.connect(cb)
+		vb.add_child(b)
+		return card
+
+	var finish_ftue := func(enable_demo: bool, open_lm: bool):
+		if has_node("/root/GlobalSettings"):
+			var gs = get_node("/root/GlobalSettings")
+			if gs != null and gs.get("range_settings") != null:
+				if "has_completed_ftue_setup" in gs.range_settings:
+					gs.range_settings.has_completed_ftue_setup.value = true
+				if "demo_mode_enabled" in gs.range_settings:
+					gs.range_settings.demo_mode_enabled.value = enable_demo
+				gs.save_settings()
+		if is_instance_valid(_ftue_modal):
+			_ftue_modal.queue_free()
+		_ftue_modal = null
+		_update_launch_monitor_pill()
+		_build_hero_spotlight()
+		_setup_focus_navigation()
+		if open_lm:
+			call_deferred("_show_launch_monitor_connect_modal")
+		else:
+			call_deferred("_grab_initial_focus")
+
+	var lm_card: PanelContainer = make_choice_card.call(
+		"Connect Launch Monitor",
+		"Garmin R10, MLM2PRO, Square, Bushnell/FSX, Uneekor, or any GSPro Open Connect bridge.",
+		"CONNECT MONITOR",
+		"radar_wifi",
+		ThemeManager.COLOR_ACCENT_EMERALD,
+		true,
+		func(): finish_ftue.call(false, true)
+	)
+	cards_row.add_child(lm_card)
+
+	var demo_card: PanelContainer = make_choice_card.call(
+		"Just Exploring (Demo Mode)",
+		"No hardware needed — hit simulated shots immediately with the on-screen Shot Launcher.",
+		"START IN DEMO MODE",
+		"play_triangle",
+		ThemeManager.COLOR_ACCENT_CYAN,
+		false,
+		func(): finish_ftue.call(true, false)
+	)
+	cards_row.add_child(demo_card)
+
+	modal.closed.connect(func():
+		if _ftue_modal == modal:
+			_ftue_modal = null
+			if has_node("/root/GlobalSettings"):
+				var gs = get_node("/root/GlobalSettings")
+				if gs != null and gs.get("range_settings") != null and "has_completed_ftue_setup" in gs.range_settings:
+					gs.range_settings.has_completed_ftue_setup.value = true
+					gs.save_settings()
+			call_deferred("_grab_initial_focus")
+	)
+
+	add_child(modal)
+	_ftue_modal = modal
 
 
 func _show_launch_monitor_connect_modal() -> void:
@@ -1175,8 +1507,10 @@ func _show_launch_monitor_connect_modal() -> void:
 		if modal.has_signal("closed"):
 			modal.closed.connect(func():
 				_update_launch_monitor_pill()
-				if _lm_pill_button != null and is_instance_valid(_lm_pill_button):
-					_lm_pill_button.call_deferred("grab_focus")
+				if not _hero_is_career:
+					_build_hero_spotlight()
+					_setup_focus_navigation()
+				call_deferred("_grab_initial_focus")
 			)
 
 

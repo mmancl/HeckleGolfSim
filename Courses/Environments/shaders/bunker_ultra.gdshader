@@ -20,11 +20,11 @@ uniform sampler2D normal_sand : hint_normal, filter_linear_mipmap_anisotropic, r
 uniform sampler2D tex_rough : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_rough : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
-uniform vec3 sand_cream_col : source_color = vec3(0.88, 0.83, 0.75);
-uniform vec3 sand_warm_col  : source_color = vec3(0.77, 0.71, 0.62);
-uniform vec3 soil_bevel_col : source_color = vec3(0.32, 0.25, 0.17);
-uniform vec3 soil_dark_col  : source_color = vec3(0.16, 0.12, 0.08);
-uniform vec3 turf_collar_col : source_color = vec3(0.21, 0.30, 0.13);
+uniform vec3 sand_cream_col : source_color = vec3(0.76, 0.70, 0.56);
+uniform vec3 sand_warm_col  : source_color = vec3(0.62, 0.55, 0.42);
+uniform vec3 soil_bevel_col : source_color = vec3(0.38, 0.32, 0.23);
+uniform vec3 soil_dark_col  : source_color = vec3(0.25, 0.20, 0.14);
+uniform vec3 turf_collar_col : source_color = vec3(0.16, 0.24, 0.09);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -79,26 +79,26 @@ void fragment() {
 	float dune = gnoise(v_world_pos.xz * 0.28) * 0.5 + 0.5;
 	vec3 col_sand = mix(sand_warm_col, sand_cream_col, 0.55 + dune * 0.45) * s_detail;
 
-	// Very subtle, fine groomed combing & sparkling silica micro-grain (GSPro 10:09 clean finish)
-	float rake_phase = dot(v_world_pos.xz, vec2(0.707, -0.707)) * 34.0 + gnoise(v_world_pos.xz * 0.32) * 3.8;
+	// Visible groomed sand rake combing & fine silica grain
+	float rake_phase = dot(v_world_pos.xz, vec2(0.707, -0.707)) * 22.0 + gnoise(v_world_pos.xz * 0.26) * 5.2;
 	float rake_wave = sin(rake_phase) * 0.5 + 0.5;
-	float rake_fade = 1.0 - smoothstep(8.0, 34.0, v_cam_dist);
-	col_sand *= mix(0.985, 1.015, rake_wave * rake_fade + 0.5 * (1.0 - rake_fade));
+	float rake_fade = 1.0 - smoothstep(8.0, 55.0, v_cam_dist);
+	col_sand *= mix(0.955, 1.045, rake_wave * rake_fade + 0.5 * (1.0 - rake_fade));
 
 	float grain_hi = gnoise(v_world_pos.xz * 135.0) * 0.5 + gnoise(v_world_pos.xz * 62.0) * 0.5;
-	col_sand *= 1.0 + grain_hi * 0.035 * rake_fade;
+	col_sand *= 1.0 + grain_hi * 0.065 * rake_fade;
 
 	vec3 n_sand = texture(normal_sand, uv_sand).rgb * 2.0 - 1.0;
-	vec2 rake_t = vec2(cos(rake_phase), -sin(rake_phase)) * 0.065 * rake_fade;
-	n_sand = normalize(vec3(n_sand.xy * 0.55 + rake_t + vec2(grain_hi) * 0.05, max(n_sand.z, 0.86)));
+	vec2 rake_t = vec2(cos(rake_phase), -sin(rake_phase)) * 0.13 * rake_fade;
+	n_sand = normalize(vec3(n_sand.xy * 0.55 + rake_t + vec2(grain_hi) * 0.06, max(n_sand.z, 0.84)));
 
-	// 2. Clean beveled exposed-earth / fine-root bunker lip wall
+	// 2. Soft, narrow exposed-earth / sandy-loam bunker lip transition (clean manicured rim, never muddy-ringed)
 	float strata = gnoise(vec2(v_world_pos.x * 3.8 + v_world_pos.z * 3.8, v_world_pos.y * 28.0)) * 0.5 + 0.5;
 	float clod = gnoise(v_world_pos.xz * 8.5) * 0.5 + 0.5;
 	vec3 col_lip = mix(soil_dark_col, soil_bevel_col, strata * 0.65 + clod * 0.35);
-	// Soft sand wash near bottom of earth bevel
-	col_lip = mix(col_lip, col_sand * 0.82, smoothstep(0.35, 0.85, w_sand) * 0.55);
-	vec3 n_lip = normalize(vec3((clod - 0.5) * 0.65, (strata - 0.5) * 0.75, 1.0));
+	// Strong warm sand wash along lower bevel so soil blends naturally into champagne sand
+	col_lip = mix(col_lip, col_sand * 0.88, smoothstep(0.16, 0.72, w_sand) * 0.74);
+	vec3 n_lip = normalize(vec3((clod - 0.5) * 0.50, (strata - 0.5) * 0.60, 1.0));
 
 	// 3. Outer rough turf rim matching `terrain_splat_ultra.gdshader` regular rough palette
 	vec3 r_tex = texture(tex_rough, uv_turf).rgb;
@@ -109,22 +109,24 @@ void fragment() {
 	vec3 col_turf = turf_collar_col * r_detail * (1.0 + tuft * 0.22);
 	vec3 n_turf = mix(vec3(0.0, 0.0, 1.0), texture(normal_rough, uv_turf).rgb * 2.0 - 1.0, 0.65);
 
-	// Organic irregular grass-overhang breakup along crest
-	float edge_jit = gnoise(v_world_pos.xz * 5.2) * 0.13 + gnoise(v_world_pos.xz * 17.5) * 0.07;
-	float lip_m = smoothstep(0.16, 0.60, w_lip + edge_jit);
-	float turf_m = smoothstep(0.18, 0.64, w_turf + edge_jit * 0.65);
+	// Organic patchy, narrow grass-to-sand transition along rounded bunker brow
+	float edge_jit = gnoise(v_world_pos.xz * 3.8) * 0.14 + gnoise(v_world_pos.xz * 12.5) * 0.06;
+	float lip_patch = smoothstep(0.18, 0.82, gnoise(v_world_pos.xz * 1.45 + vec2(4.7, 9.2)) * 0.5 + 0.5);
+	float lip_m = smoothstep(0.28, 0.64, w_lip + edge_jit * 0.85);
+	float turf_m = smoothstep(0.12, 0.56, w_turf + edge_jit * 0.70);
 
-	vec3 final_col = mix(col_sand, col_lip, lip_m * 0.78);
+	// Blend sand softly up into subtle sandy earth pockets, then smoothly into outer rolling rough turf
+	vec3 final_col = mix(col_sand, col_lip, lip_m * mix(0.16, 0.34, lip_patch));
 	final_col = mix(final_col, col_turf, turf_m);
 
-	// Soft undercut root shadow directly under the overhanging grass lip
-	float undercut_ao = clamp(w_lip * (0.75 + w_sand * 1.5), 0.0, 1.0) * (1.0 - turf_m * 0.85);
-	final_col *= mix(1.0, 0.62, undercut_ao * 0.78);
+	// Recessed turf-lip undercut ambient shadow grounding the bunker perimeter
+	float undercut_ao = clamp((w_lip - 0.10) * (0.55 + w_sand * 0.95), 0.0, 1.0) * (1.0 - turf_m * 0.85);
+	final_col *= mix(1.0, 0.62, undercut_ao * 0.72);
 
-	// Synchronized drifting cloud shadow
-	vec2 cloud_uv = v_world_pos.xz * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
+	// Synchronized drifting cloud shadow (0.0028 matching terrain)
+	vec2 cloud_uv = v_world_pos.xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
 	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	final_col *= mix(1.0, 0.88, smoothstep(0.08, 0.58, cloud_n));
+	final_col *= mix(1.0, 0.90, smoothstep(0.18, 0.62, cloud_n));
 
 	// Subtle sunlit silica sparkle at close range
 	float sparkle = smoothstep(0.84, 0.96, gnoise(v_world_pos.xz * 210.0) * 0.5 + 0.5) * w_sand * rake_fade;
@@ -137,6 +139,6 @@ void fragment() {
 	NORMAL_MAP_DEPTH = mix(0.45, 0.85, max(lip_m, turf_m));
 	ROUGHNESS = clamp(mix(0.84 - sparkle * 0.30, 0.94, max(lip_m, turf_m)), 0.48, 0.98);
 	SPECULAR = mix(0.14 + sparkle * 0.25, 0.05, max(lip_m, turf_m));
-	AO = clamp(1.0 - undercut_ao * 0.42, 0.52, 1.0);
-	AO_LIGHT_AFFECT = 0.35;
+	AO = clamp(1.0 - undercut_ao * 0.45, 0.48, 1.0);
+	AO_LIGHT_AFFECT = 0.28;
 }

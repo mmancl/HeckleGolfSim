@@ -63,11 +63,11 @@ class _RadarSpiderChart extends Control:
 		for i in range(count):
 			var ang := -PI * 0.5 + float(i) * TAU / float(count)
 			var dir := Vector2(cos(ang), sin(ang))
-			draw_line(center, center + dir * radius, Color(0.58, 0.64, 0.72, 0.24), 1.0)
+			draw_line(center, center + dir * radius, Color(0.58, 0.64, 0.72, 0.24), 1.0, true)
 			if font != null:
-				var lpos := center + dir * (radius + 20.0) - Vector2(22.0, -4.0)
+				var lpos := center + dir * (radius + 20.0) - Vector2(26.0, -4.0)
 				var txt := "%s %d" % [axes_labels[i], int(round(axes_values[i]))]
-				draw_string(font, lpos, txt, HORIZONTAL_ALIGNMENT_CENTER, 46.0, 10, Color("#CBD5E1"))
+				draw_string(font, lpos, txt, HORIZONTAL_ALIGNMENT_CENTER, 52.0, 11, Color("#E2E8F0"))
 
 		# Value polygon
 		var poly := PackedVector2Array()

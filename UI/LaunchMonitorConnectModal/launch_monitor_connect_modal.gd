@@ -512,6 +512,26 @@ func _setup_network_config() -> void:
 	
 	_update_network_display()
 
+	# Collapse raw Port / Bind IP settings behind an Advanced toggle to reduce first-time friction
+	if network_config_card != null and network_config_card.get_parent() != null:
+		var net_parent := network_config_card.get_parent()
+		if net_parent.get_node_or_null("AdvancedNetworkToggle") == null:
+			var adv_btn := Button.new()
+			adv_btn.name = "AdvancedNetworkToggle"
+			adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▸"
+			adv_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			adv_btn.focus_mode = Control.FOCUS_ALL
+			adv_btn.custom_minimum_size = Vector2(0, 38)
+			ThemeManager.apply_secondary_button_style(adv_btn, 8)
+			ThemeManager.apply_ui_font(adv_btn, 13, "semibold")
+			network_config_card.visible = false
+			adv_btn.pressed.connect(func():
+				network_config_card.visible = not network_config_card.visible
+				adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▾" if network_config_card.visible else "Advanced Network Settings (Port & Bind IP)  ▸"
+			)
+			net_parent.add_child(adv_btn)
+			net_parent.move_child(adv_btn, network_config_card.get_index())
+
 
 func _on_ip_text_changed(new_text: String) -> void:
 	var trimmed = new_text.strip_edges()
@@ -623,6 +643,26 @@ func _set_configured_port(new_port: int) -> void:
 	_notify_active_tcp_server()
 	_update_network_display()
 
+	# Collapse raw Port / Bind IP settings behind an Advanced toggle to reduce first-time friction
+	if network_config_card != null and network_config_card.get_parent() != null:
+		var net_parent := network_config_card.get_parent()
+		if net_parent.get_node_or_null("AdvancedNetworkToggle") == null:
+			var adv_btn := Button.new()
+			adv_btn.name = "AdvancedNetworkToggle"
+			adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▸"
+			adv_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			adv_btn.focus_mode = Control.FOCUS_ALL
+			adv_btn.custom_minimum_size = Vector2(0, 38)
+			ThemeManager.apply_secondary_button_style(adv_btn, 8)
+			ThemeManager.apply_ui_font(adv_btn, 13, "semibold")
+			network_config_card.visible = false
+			adv_btn.pressed.connect(func():
+				network_config_card.visible = not network_config_card.visible
+				adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▾" if network_config_card.visible else "Advanced Network Settings (Port & Bind IP)  ▸"
+			)
+			net_parent.add_child(adv_btn)
+			net_parent.move_child(adv_btn, network_config_card.get_index())
+
 
 func _set_configured_ip(new_ip: String) -> void:
 	new_ip = new_ip.strip_edges()
@@ -635,6 +675,26 @@ func _set_configured_ip(new_ip: String) -> void:
 			gs.save_settings()
 	_notify_active_tcp_server()
 	_update_network_display()
+
+	# Collapse raw Port / Bind IP settings behind an Advanced toggle to reduce first-time friction
+	if network_config_card != null and network_config_card.get_parent() != null:
+		var net_parent := network_config_card.get_parent()
+		if net_parent.get_node_or_null("AdvancedNetworkToggle") == null:
+			var adv_btn := Button.new()
+			adv_btn.name = "AdvancedNetworkToggle"
+			adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▸"
+			adv_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			adv_btn.focus_mode = Control.FOCUS_ALL
+			adv_btn.custom_minimum_size = Vector2(0, 38)
+			ThemeManager.apply_secondary_button_style(adv_btn, 8)
+			ThemeManager.apply_ui_font(adv_btn, 13, "semibold")
+			network_config_card.visible = false
+			adv_btn.pressed.connect(func():
+				network_config_card.visible = not network_config_card.visible
+				adv_btn.text = "Advanced Network Settings (Port & Bind IP)  ▾" if network_config_card.visible else "Advanced Network Settings (Port & Bind IP)  ▸"
+			)
+			net_parent.add_child(adv_btn)
+			net_parent.move_child(adv_btn, network_config_card.get_index())
 
 
 func _save_network_preferences() -> void:
@@ -691,6 +751,26 @@ func _gui_input(event: InputEvent) -> void:
 			_on_skip_pressed()
 
 
+func _mark_ftue_completed(enable_demo_if_disconnected: bool = false) -> void:
+	if not has_node("/root/GlobalSettings"):
+		return
+	var gs = get_node("/root/GlobalSettings")
+	if gs == null or gs.get("range_settings") == null:
+		return
+	if "has_completed_ftue_setup" in gs.range_settings:
+		gs.range_settings.has_completed_ftue_setup.value = true
+	var is_conn := false
+	if _launch_monitor != null:
+		var st := str(_launch_monitor.status)
+		is_conn = (st == "Connected" or st == "Ready" or st.to_lower().contains("detecting") or st.begins_with("Monitoring") or bool(_launch_monitor.is_ready))
+	if "demo_mode_enabled" in gs.range_settings:
+		if is_conn:
+			gs.range_settings.demo_mode_enabled.value = false
+		elif enable_demo_if_disconnected:
+			gs.range_settings.demo_mode_enabled.value = true
+	gs.save_settings()
+
+
 func _on_skip_pressed() -> void:
 	if remember_device_checkbox != null and _launch_monitor != null:
 		var is_remember := remember_device_checkbox.button_pressed
@@ -700,6 +780,7 @@ func _on_skip_pressed() -> void:
 		else:
 			_launch_monitor._save_settings()
 	_save_network_preferences()
+	_mark_ftue_completed(false)
 	skipped.emit()
 	closed.emit()
 	queue_free()
@@ -714,6 +795,7 @@ func _on_continue_pressed() -> void:
 		else:
 			_launch_monitor._save_settings()
 	_save_network_preferences()
+	_mark_ftue_completed(false)
 	connected_and_continued.emit()
 	closed.emit()
 	queue_free()

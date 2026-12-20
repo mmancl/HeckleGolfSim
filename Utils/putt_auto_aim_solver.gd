@@ -16,11 +16,12 @@ const METERS_TO_YARDS := 1.0 / 0.9144
 # Synchronized with SurfacePhysicsCatalog.cs (Green) and BallPhysics.cs
 const GREEN_BASE_ROLLING_FRICTION := 0.056
 const GREEN_BASE_GRASS_VISCOSITY := 0.0009
+const BALL_BASE_SLOPE_FORCE_SCALE := 0.5
 const PUTT_HIGH_SPEED_THRESHOLD_MPS := 2.7
 const PUTT_EXCESS_SPEED_DRAG_COEFF := 0.30
 const PUTT_HIGH_SPEED_FRICTION_MAX_MULT := 4.5
 const SLOPE_HOLD_SPEED_MPS := 0.6
-const STOP_SPEED_MPS := 0.03
+const STOP_SPEED_MPS := 0.12
 const MIN_PUTT_SPEED_MPH := 1.5
 const MAX_PUTT_SPEED_MPH := 44.9
 const CUP_CAPTURE_RADIUS_M := 0.054
@@ -37,7 +38,7 @@ static func get_putt_rolling_friction_multiplier(flat_speed_mps: float) -> float
 static func get_effective_green_params(
 	effective_green_speed: float = 5.0,
 	green_resistance_scale: float = 1.0,
-	slope_force_scale: float = 1.0,
+	slope_force_scale: float = BALL_BASE_SLOPE_FORCE_SCALE,
 	is_rain: bool = false
 ) -> Dictionary:
 	var speed_mult := 10.0 / maxf(2.0, effective_green_speed)
@@ -54,7 +55,7 @@ static func get_effective_green_params(
 static func get_runtime_green_params() -> Dictionary:
 	var eff_green_speed := 5.0
 	var green_res := 1.0
-	var slope_scale := 1.0
+	var physics_slope_setting := 1.0
 	var is_rain := RainPhysics.is_rain_active()
 
 	var tree := Engine.get_main_loop() as SceneTree
@@ -66,9 +67,10 @@ static func get_runtime_green_params() -> Dictionary:
 			if "physics_green_resistance" in gs.range_settings:
 				green_res = float(gs.range_settings.physics_green_resistance.value)
 			if "physics_slope_scale" in gs.range_settings:
-				slope_scale = float(gs.range_settings.physics_slope_scale.value)
+				physics_slope_setting = float(gs.range_settings.physics_slope_scale.value)
 
-	return get_effective_green_params(eff_green_speed, green_res, slope_scale, is_rain)
+	var effective_slope_scale := BALL_BASE_SLOPE_FORCE_SCALE * physics_slope_setting
+	return get_effective_green_params(eff_green_speed, green_res, effective_slope_scale, is_rain)
 
 
 ## Simulates 1D putt rollout distance (meters) on a uniform grade (elev_diff_m over
@@ -80,7 +82,7 @@ static func simulate_1d_putt_distance_m(
 ) -> float:
 	var u_kr := float(params.get("u_kr", 0.112))
 	var nu_g := float(params.get("nu_g", 0.0009))
-	var slope_scale := float(params.get("slope_scale", 1.0))
+	var slope_scale := float(params.get("slope_scale", BALL_BASE_SLOPE_FORCE_SCALE))
 	var drag_coeff := (6.0 * PI * BALL_RADIUS * nu_g) / BALL_MASS
 	var dt := 1.0 / 120.0
 	var v := maxf(0.0, launch_speed_mps)
@@ -144,50 +146,74 @@ static func compute_putt_speed_for_distance_mph(
 	return clampf(0.5 * (lo_mps + hi_mps) * MPS_TO_MPH, MIN_PUTT_SPEED_MPH, MAX_PUTT_SPEED_MPH)
 
 
-## Local bilinear heightfield cache built once per solve so 20+ solver iterations
-## run with zero per-step raycasts and smooth interpolated normals.
+## Local corridor-oriented bilinear heightfield cache built once per solve so
+## 25+ solver iterations run with zero per-step raycasts and fine-resolution normals
+## along the ball-to-hole path.
 class HeightGrid:
-	var min_x: float
-	var min_z: float
-	var cell_size: float
-	var nx: int
-	var nz: int
+	var origin_2d: Vector2
+	var dir_u: Vector2
+	var dir_v: Vector2
+	var u_min: float
+	var v_min: float
+	var cell_u: float
+	var cell_v: float
+	var nu: int
+	var nv: int
 	var heights: PackedFloat32Array
 
-	func _init(p_min_x: float, p_min_z: float, p_cell: float, p_nx: int, p_nz: int, height_fn: Callable) -> void:
-		min_x = p_min_x
-		min_z = p_min_z
-		cell_size = p_cell
-		nx = p_nx
-		nz = p_nz
+	func _init(
+		p_origin_2d: Vector2,
+		p_dir_u: Vector2,
+		p_dir_v: Vector2,
+		p_u_min: float,
+		p_v_min: float,
+		p_cell_u: float,
+		p_cell_v: float,
+		p_nu: int,
+		p_nv: int,
+		height_fn: Callable
+	) -> void:
+		origin_2d = p_origin_2d
+		dir_u = p_dir_u
+		dir_v = p_dir_v
+		u_min = p_u_min
+		v_min = p_v_min
+		cell_u = p_cell_u
+		cell_v = p_cell_v
+		nu = p_nu
+		nv = p_nv
 		heights = PackedFloat32Array()
-		heights.resize(nx * nz)
-		for iz in range(nz):
-			var wz := min_z + float(iz) * cell_size
-			var row_off := iz * nx
-			for ix in range(nx):
-				var wx := min_x + float(ix) * cell_size
-				heights[row_off + ix] = float(height_fn.call(wx, wz))
+		heights.resize(nu * nv)
+		for iv in range(nv):
+			var v := v_min + float(iv) * cell_v
+			var row_off := iv * nu
+			for iu in range(nu):
+				var u := u_min + float(iu) * cell_u
+				var wp := origin_2d + dir_u * u + dir_v * v
+				heights[row_off + iu] = float(height_fn.call(wp.x, wp.y))
 
 	func sample_height(x: float, z: float) -> float:
-		var fx := clampf((x - min_x) / cell_size, 0.0, float(nx - 1) - 0.0001)
-		var fz := clampf((z - min_z) / cell_size, 0.0, float(nz - 1) - 0.0001)
-		var ix := int(floor(fx))
-		var iz := int(floor(fz))
-		var tx := fx - float(ix)
-		var tz := fz - float(iz)
-		var row0 := iz * nx
-		var row1 := (iz + 1) * nx
-		var h00 := heights[row0 + ix]
-		var h10 := heights[row0 + ix + 1]
-		var h01 := heights[row1 + ix]
-		var h11 := heights[row1 + ix + 1]
-		var h0 := lerpf(h00, h10, tx)
-		var h1 := lerpf(h01, h11, tx)
-		return lerpf(h0, h1, tz)
+		var rel := Vector2(x, z) - origin_2d
+		var u := rel.dot(dir_u)
+		var v := rel.dot(dir_v)
+		var fu := clampf((u - u_min) / cell_u, 0.0, float(nu - 1) - 0.0001)
+		var fv := clampf((v - v_min) / cell_v, 0.0, float(nv - 1) - 0.0001)
+		var iu := int(floor(fu))
+		var iv := int(floor(fv))
+		var tu := fu - float(iu)
+		var tv := fv - float(iv)
+		var row0 := iv * nu
+		var row1 := (iv + 1) * nu
+		var h00 := heights[row0 + iu]
+		var h10 := heights[row0 + iu + 1]
+		var h01 := heights[row1 + iu]
+		var h11 := heights[row1 + iu + 1]
+		var h0 := lerpf(h00, h10, tu)
+		var h1 := lerpf(h01, h11, tu)
+		return lerpf(h0, h1, tv)
 
 	func sample_normal(x: float, z: float) -> Vector3:
-		var eps := maxf(0.12, cell_size * 0.5)
+		var eps := maxf(0.10, minf(cell_u, cell_v) * 0.5)
 		var hx0 := sample_height(x - eps, z)
 		var hx1 := sample_height(x + eps, z)
 		var hz0 := sample_height(x, z - eps)
@@ -198,19 +224,24 @@ class HeightGrid:
 
 
 static func _build_height_grid(ball_pos: Vector3, hole_pos: Vector3, height_fn: Callable) -> HeightGrid:
-	var dist_2d := Vector2(hole_pos.x - ball_pos.x, hole_pos.z - ball_pos.z).length()
-	var margin := clampf(dist_2d * 0.45, 2.5, 9.0)
-	var min_x := minf(ball_pos.x, hole_pos.x) - margin
-	var max_x := maxf(ball_pos.x, hole_pos.x) + margin
-	var min_z := minf(ball_pos.z, hole_pos.z) - margin
-	var max_z := maxf(ball_pos.z, hole_pos.z) + margin
+	var ball_2d := Vector2(ball_pos.x, ball_pos.z)
+	var hole_2d := Vector2(hole_pos.x, hole_pos.z)
+	var diff_2d := hole_2d - ball_2d
+	var dist_2d := diff_2d.length()
+	var dir_u := diff_2d / dist_2d if dist_2d > 0.001 else Vector2.RIGHT
+	var dir_v := Vector2(-dir_u.y, dir_u.x)
 
-	var span := maxf(max_x - min_x, max_z - min_z)
-	var max_cells := 16
-	var cell := maxf(0.25, span / float(max_cells))
-	var nx := clampi(int(ceil((max_x - min_x) / cell)) + 1, 4, max_cells + 1)
-	var nz := clampi(int(ceil((max_z - min_z) / cell)) + 1, 4, max_cells + 1)
-	return HeightGrid.new(min_x, min_z, cell, nx, nz, height_fn)
+	var u_min := -0.5
+	var u_max := dist_2d + clampf(dist_2d * 0.15, 1.5, 3.0)
+	var half_w := clampf(dist_2d * 0.35, 1.5, 6.0)
+	var span_u := u_max - u_min
+	var span_v := 2.0 * half_w
+
+	var nu := clampi(int(ceil(span_u / 0.25)) + 1, 8, 28)
+	var nv := clampi(int(ceil(span_v / 0.25)) + 1, 7, 17)
+	var cell_u := span_u / float(nu - 1)
+	var cell_v := span_v / float(nv - 1)
+	return HeightGrid.new(ball_2d, dir_u, dir_v, u_min, -half_w, cell_u, cell_v, nu, nv, height_fn)
 
 
 static func _simulate_putt_on_grid(
@@ -225,7 +256,7 @@ static func _simulate_putt_on_grid(
 ) -> Dictionary:
 	var u_kr := float(params.get("u_kr", 0.112))
 	var nu_g := float(params.get("nu_g", 0.0009))
-	var slope_scale := float(params.get("slope_scale", 1.0))
+	var slope_scale := float(params.get("slope_scale", BALL_BASE_SLOPE_FORCE_SCALE))
 	var drag_coeff := (6.0 * PI * BALL_RADIUS * nu_g) / BALL_MASS
 
 	var ball_2d := Vector2(ball_pos.x, ball_pos.z)
@@ -236,7 +267,12 @@ static func _simulate_putt_on_grid(
 	var perp_dir := Vector2(-to_hole_dir.y, to_hole_dir.x)
 
 	var pos_2d := ball_2d
-	var vel_2d := Vector2(cos(angle_rad), sin(angle_rad)) * launch_speed_mps
+	# Match Player/ball.gd launch projection onto initial slope normal
+	var n0 := grid.sample_normal(pos_2d.x, pos_2d.y)
+	var vel_3d := Vector3(cos(angle_rad), 0.0, sin(angle_rad)) * launch_speed_mps
+	vel_3d = vel_3d - n0 * vel_3d.dot(n0)
+	if vel_3d.length_squared() > 0.000001:
+		vel_3d = vel_3d.normalized() * launch_speed_mps
 	var dt := 1.0 / 60.0
 
 	var min_dist_to_hole := hole_dist
@@ -255,26 +291,24 @@ static func _simulate_putt_on_grid(
 		points.append(Vector3(pos_2d.x, grid.sample_height(pos_2d.x, pos_2d.y) + LINE_SURFACE_OFFSET_M, pos_2d.y))
 
 	for _step in range(600): # up to 10 seconds
-		var speed := vel_2d.length()
-		if speed <= STOP_SPEED_MPS:
+		var speed := vel_3d.length()
+		if speed < STOP_SPEED_MPS:
 			break
 
 		var n := grid.sample_normal(pos_2d.x, pos_2d.y)
-		var ny := maxf(n.y, 0.5)
-		var vy := -(vel_2d.x * n.x + vel_2d.y * n.z) / ny
-		var v_tan := Vector3(vel_2d.x, vy, vel_2d.y)
+		var v_tan := vel_3d - n * vel_3d.dot(n)
 		var flat_speed := v_tan.length()
 
 		var putt_mult := get_putt_rolling_friction_multiplier(flat_speed)
 		var fric_mag := u_kr * putt_mult * GRAVITY
 		var inv_fs := 1.0 / maxf(flat_speed, 0.001)
-		var ax := -v_tan.x * inv_fs * fric_mag - drag_coeff * vel_2d.x
-		var az := -v_tan.z * inv_fs * fric_mag - drag_coeff * vel_2d.y
+		var ax := -v_tan.x * inv_fs * fric_mag - drag_coeff * vel_3d.x
+		var az := -v_tan.z * inv_fs * fric_mag - drag_coeff * vel_3d.z
 
 		var slope_x := GRAVITY * n.x * n.y * slope_scale
 		var slope_z := GRAVITY * n.z * n.y * slope_scale
-		if flat_speed < SLOPE_HOLD_SPEED_MPS:
-			var hold := clampf(flat_speed / SLOPE_HOLD_SPEED_MPS, 0.0, 1.0)
+		if speed < SLOPE_HOLD_SPEED_MPS:
+			var hold := clampf(speed / SLOPE_HOLD_SPEED_MPS, 0.0, 1.0)
 			slope_x *= hold
 			slope_z *= hold
 
@@ -283,14 +317,18 @@ static func _simulate_putt_on_grid(
 
 		var prev_pos := pos_2d
 		var prev_along := (prev_pos - ball_2d).dot(to_hole_dir)
-		vel_2d.x += ax * dt
-		vel_2d.y += az * dt
+		vel_3d.x += ax * dt
+		vel_3d.z += az * dt
 
-		# Stop if velocity reversed against pure rolling friction at very low speed
-		if vel_2d.length() <= STOP_SPEED_MPS:
+		pos_2d.x += vel_3d.x * dt
+		pos_2d.y += vel_3d.z * dt
+
+		# Project velocity onto new slope normal just like Player/ball.gd _handle_collision
+		var n_next := grid.sample_normal(pos_2d.x, pos_2d.y)
+		vel_3d = vel_3d - n_next * vel_3d.dot(n_next)
+
+		if vel_3d.length() < STOP_SPEED_MPS:
 			break
-
-		pos_2d += vel_2d * dt
 
 		var rel := pos_2d - ball_2d
 		var along := rel.dot(to_hole_dir)
@@ -308,7 +346,7 @@ static func _simulate_putt_on_grid(
 			var frac := clampf((hole_dist - prev_along) / maxf(along - prev_along, 0.0001), 0.0, 1.0)
 			var cross_pt := prev_pos.lerp(pos_2d, frac)
 			cross_lateral_err = (cross_pt - hole_2d).dot(perp_dir)
-			speed_at_hole = vel_2d.length()
+			speed_at_hole = Vector2(vel_3d.x, vel_3d.z).length()
 			var cross_d := cross_pt.distance_to(hole_2d)
 			if cross_d < min_dist_to_hole:
 				min_dist_to_hole = cross_d
@@ -406,8 +444,9 @@ static func solve_putt(
 	var prev_err := 0.0
 	var has_prev_err := false
 	var prev_angle := angle
+	var prev_speed := speed
 
-	for iter in range(18):
+	for iter in range(28):
 		var sim := _simulate_putt_on_grid(ball_pos, hole_pos, angle, speed, grid, p, false)
 		var min_d := float(sim["min_dist_to_hole"])
 		var crossed := bool(sim["crossed_hole_plane"])
@@ -427,41 +466,45 @@ static func solve_putt(
 			best_speed = speed
 			best_min_dist = min_d
 
-		if crossed and min_d < 0.018 and spd_hole >= 0.45 and spd_hole <= 1.25:
+		if crossed and min_d < 0.008 and spd_hole >= 0.50 and spd_hole <= 1.15:
 			converged = true
 			best_angle = angle
 			best_speed = speed
 			best_min_dist = min_d
 			break
 
+		var next_speed := speed
 		# Adjust speed first so the putt reaches the hole plane with ideal capture speed
 		if not crossed:
 			var shortfall := maxf(0.20, dist_m + 0.65 - max_along)
 			var u_kr := float(p.get("u_kr", 0.112))
 			var boost_sq := 2.0 * maxf(0.05, u_kr) * GRAVITY * shortfall * 0.85
-			speed = clampf(sqrt(speed * speed + boost_sq), MIN_PUTT_SPEED_MPH * MPH_TO_MPS, MAX_PUTT_SPEED_MPH * MPH_TO_MPS)
+			next_speed = clampf(sqrt(speed * speed + boost_sq), MIN_PUTT_SPEED_MPH * MPH_TO_MPS, MAX_PUTT_SPEED_MPH * MPH_TO_MPS)
 		else:
 			var spd_diff := spd_hole - target_arrival_speed
-			if absf(spd_diff) > 0.08:
+			if absf(spd_diff) > 0.06:
 				var delta_v2 := (target_arrival_speed * target_arrival_speed - spd_hole * spd_hole) * 0.65
 				var new_v2 := maxf(pow(MIN_PUTT_SPEED_MPH * MPH_TO_MPS, 2.0), speed * speed + delta_v2)
-				speed = clampf(sqrt(new_v2), MIN_PUTT_SPEED_MPH * MPH_TO_MPS, MAX_PUTT_SPEED_MPH * MPH_TO_MPS)
+				next_speed = clampf(sqrt(new_v2), MIN_PUTT_SPEED_MPH * MPH_TO_MPS, MAX_PUTT_SPEED_MPH * MPH_TO_MPS)
 
-		# Adjust aim angle to cancel lateral break
+		# Adjust aim angle to cancel lateral break; avoid secant step when speed jumped significantly
+		var speed_stable := absf(speed - prev_speed) < 0.08
 		var d_angle := 0.0
-		if has_prev_err and absf(lat_err - prev_err) > 0.002 and absf(angle - prev_angle) > 0.0002:
+		if has_prev_err and speed_stable and absf(lat_err - prev_err) > 0.001 and absf(angle - prev_angle) > 0.00015:
 			# Secant step for fast convergence on strong breaks
 			var slope_err := (lat_err - prev_err) / (angle - prev_angle)
 			if absf(slope_err) > 0.1:
-				d_angle = clampf(-lat_err / slope_err, -deg_to_rad(14.0), deg_to_rad(14.0)) * 0.82
+				d_angle = clampf(-lat_err / slope_err, -deg_to_rad(14.0), deg_to_rad(14.0)) * 0.85
 			else:
-				d_angle = -atan2(lat_err, maxf(dist_m, 0.5)) * 0.78
+				d_angle = -atan2(lat_err, maxf(dist_m, 0.5)) * 0.80
 		else:
 			d_angle = -atan2(lat_err, maxf(dist_m, 0.5)) * 0.85
 
 		prev_err = lat_err
 		prev_angle = angle
+		prev_speed = speed
 		has_prev_err = true
+		speed = next_speed
 		angle = clampf(angle + d_angle, base_angle - max_angle_offset, base_angle + max_angle_offset)
 
 	# Place aim_target_pos slightly past the hole along the break-compensated aim line

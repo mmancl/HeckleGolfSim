@@ -133,18 +133,19 @@ static func apply_boost(data: Dictionary, fallback_club: String = "") -> void:
 			if data.has("BallSpeed"):
 				data["BallSpeed"] = boosted_speed
 			
-			# Update SmashFactor safely if present
-			var raw_club_speed: float = float(data.get("ClubSpeed", 0.0))
-			if raw_club_speed > 0.1 and not is_nan(raw_club_speed) and not is_inf(raw_club_speed):
-				var smash: float = boosted_speed / raw_club_speed
-				if not is_nan(smash) and not is_inf(smash):
-					data["SmashFactor"] = smash
-			elif data.has("SmashFactor"):
-				var raw_smash: float = float(data["SmashFactor"])
-				if raw_smash > 0.0 and not is_nan(raw_smash) and not is_inf(raw_smash):
-					var smash: float = raw_smash * multiplier
+			# Update SmashFactor safely only if directly present
+			if data.has("SmashFactor"):
+				var raw_club_speed: float = float(data.get("ClubSpeed", 0.0))
+				if raw_club_speed > 0.1 and not is_nan(raw_club_speed) and not is_inf(raw_club_speed):
+					var smash: float = boosted_speed / raw_club_speed
 					if not is_nan(smash) and not is_inf(smash):
 						data["SmashFactor"] = smash
+				else:
+					var raw_smash: float = float(data["SmashFactor"])
+					if raw_smash > 0.0 and not is_nan(raw_smash) and not is_inf(raw_smash):
+						var smash: float = raw_smash * multiplier
+						if not is_nan(smash) and not is_inf(smash):
+							data["SmashFactor"] = smash
 			
 			print("[FoamBallBoost] Applied +%.1f%% boost to %s shot. Speed: %.1f -> %.1f mph" % [
 				effective_pct, club, raw_speed, boosted_speed

@@ -17,6 +17,10 @@
         "destination": "/portal.html"
       },
       {
+        "source": "/privacy",
+        "destination": "/privacy.html"
+      },
+      {
         "source": "**",
         "destination": "/index.html"
       }

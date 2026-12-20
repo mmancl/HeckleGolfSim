@@ -1284,6 +1284,11 @@ func _apply_lighting_time(ratio: float) -> void:
 	# 6. Night Golf Visual Features: Glow Ball, Glowing Cup, Blue Fairway/Green Edge Lights
 	_apply_night_golf_visuals(ratio)
 
+	if ResourceLoader.exists("res://HighFidelity/Lighting/high_fidelity_lighting.gd"):
+		var hfl = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		if hfl != null and hfl.has_method("sync_ultra_sky_for_weather"):
+			hfl.call("sync_ultra_sky_for_weather", _course_root, _current_time_ratio, _is_rain)
+
 
 func _apply_backdrop_lighting(ratio: float) -> void:
 	if _course_root == null:
@@ -1414,6 +1419,11 @@ func _apply_weather_state(rain_active: bool) -> void:
 				env.fog_density = _cached_env_settings["fog_density"]
 			if _cached_env_settings.has("fog_sky_affect"):
 				env.fog_sky_affect = _cached_env_settings["fog_sky_affect"]
+
+	if ResourceLoader.exists("res://HighFidelity/Lighting/high_fidelity_lighting.gd"):
+		var hfl = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		if hfl != null and hfl.has_method("sync_ultra_sky_for_weather"):
+			hfl.call("sync_ultra_sky_for_weather", _course_root, _current_time_ratio, _is_rain)
 
 
 func _find_first_directional_light(node: Node) -> DirectionalLight3D:

@@ -1,8 +1,8 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_never, cull_disabled, unshaded, fog_disabled;
 
-uniform vec3 mist_bot_col : source_color = vec3(0.84, 0.89, 0.96);
-uniform vec3 mist_top_col : source_color = vec3(0.97, 0.98, 1.00);
+uniform vec3 mist_bot_col : source_color = vec3(0.66, 0.76, 0.88);
+uniform vec3 mist_top_col : source_color = vec3(0.80, 0.87, 0.94);
 
 varying vec2 v_uv;
 
@@ -31,7 +31,7 @@ void fragment() {
 	float c1 = gnoise(drift) * 0.5 + 0.5;
 	float c2 = gnoise(drift * 2.5 + vec2(3.7, 1.9)) * 0.5 + 0.5;
 	float wisp = smoothstep(0.40, 0.80, c1 * 0.65 + c2 * 0.35);
-	float alpha = v_edge * wisp * 0.50;
+	float alpha = v_edge * wisp * 0.26;
 	if (alpha < 0.01) {
 		discard;
 	}

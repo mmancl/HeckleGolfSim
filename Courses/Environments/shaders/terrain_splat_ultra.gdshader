@@ -21,6 +21,8 @@ uniform bool has_deep_rough_map = false;
 
 uniform sampler2D ultra_rough_map : hint_default_black, filter_linear, repeat_disable;
 uniform bool has_ultra_rough_map = false;
+uniform sampler2D ultra_shoreline_map : hint_default_black, filter_linear, repeat_disable;
+uniform bool has_ultra_shoreline_map = false;
 uniform bool enable_ultra_fescue_wildflowers = true;
 
 uniform sampler2D tex_rough   : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -70,26 +72,29 @@ uniform float roughness_mulch   : hint_range(0.0, 1.0) = 0.95;
 
 uniform float normal_depth : hint_range(0.0, 2.0) = 0.96;
 uniform vec3 sun_direction = vec3(-0.45, -0.75, -0.45);
-uniform float slope_shading_strength : hint_range(0.0, 1.0) = 0.34;
+uniform float slope_shading_strength : hint_range(0.0, 1.0) = 0.42;
 uniform float height_blend_contrast : hint_range(0.0, 1.0) = 0.20;
 uniform vec2 hole_mow_direction = vec2(0.707, 0.707);
 uniform vec3 active_tee_pos = vec3(0.0, -9999.0, 0.0);
 uniform vec3 active_hole_pos = vec3(0.0, -9999.0, 0.0);
 uniform float active_hole_radius = 0.054;
-uniform float cloud_shadow_strength : hint_range(0.0, 0.4) = 0.14;
+uniform float cloud_shadow_strength : hint_range(0.0, 0.4) = 0.11;
 
-// Linear-calibrated sRGB reference colors (sunlit championship turf, velvety emerald greens, warm wheat fescue, pine-straw forest floor)
-uniform vec3 green_turf_col        : source_color = vec3(0.24, 0.39, 0.12);
-uniform vec3 fairway_light_col     : source_color = vec3(0.29, 0.40, 0.11);
-uniform vec3 fairway_dark_col      : source_color = vec3(0.21, 0.31, 0.08);
-uniform vec3 collar_turf_col       : source_color = vec3(0.22, 0.33, 0.09);
-uniform vec3 reg_rough_dark_col    : source_color = vec3(0.19, 0.27, 0.09);
-uniform vec3 reg_rough_light_col   : source_color = vec3(0.27, 0.35, 0.12);
-uniform vec3 med_rough_olive_col   : source_color = vec3(0.26, 0.33, 0.14);
-uniform vec3 med_rough_warm_col    : source_color = vec3(0.38, 0.38, 0.18);
-uniform vec3 fescue_olive_col      : source_color = vec3(0.31, 0.35, 0.15);
-uniform vec3 fescue_straw_col      : source_color = vec3(0.54, 0.46, 0.24);
-uniform vec3 fescue_tip_col        : source_color = vec3(0.66, 0.56, 0.31);
+// Linear-calibrated sRGB reference colors (natural photographic sunlit golf greens & fairways vs deep bluegrass rough & golden fescue)
+uniform vec3 green_turf_col        : source_color = vec3(0.22, 0.39, 0.125);
+uniform vec3 fairway_light_col     : source_color = vec3(0.26, 0.41, 0.135);
+uniform vec3 fairway_dark_col      : source_color = vec3(0.19, 0.33, 0.105);
+uniform vec3 collar_turf_col       : source_color = vec3(0.165, 0.305, 0.095);
+uniform vec3 reg_rough_dark_col    : source_color = vec3(0.135, 0.265, 0.09);
+uniform vec3 reg_rough_light_col   : source_color = vec3(0.195, 0.335, 0.115);
+uniform vec3 shore_damp_earth_col  : source_color = vec3(0.16, 0.12, 0.08);
+uniform vec3 shore_sedge_col       : source_color = vec3(0.17, 0.28, 0.10);
+uniform vec3 shore_golden_bank_col : source_color = vec3(0.38, 0.33, 0.16);
+uniform vec3 med_rough_olive_col   : source_color = vec3(0.19, 0.31, 0.11);
+uniform vec3 med_rough_warm_col    : source_color = vec3(0.31, 0.35, 0.14);
+uniform vec3 fescue_olive_col      : source_color = vec3(0.21, 0.30, 0.115);
+uniform vec3 fescue_straw_col      : source_color = vec3(0.42, 0.38, 0.19);
+uniform vec3 fescue_tip_col        : source_color = vec3(0.54, 0.48, 0.24);
 uniform vec3 wildflower_yellow_col : source_color = vec3(0.78, 0.66, 0.24);
 uniform vec3 wildflower_white_col  : source_color = vec3(0.84, 0.85, 0.78);
 uniform vec3 pine_duff_dark_col    : source_color = vec3(0.21, 0.15, 0.09);
@@ -171,8 +176,8 @@ void fragment() {
 	float splat_fairway_raw = aa_splat.g;
 
 	vec4 splat = vec4(
-		smoothstep(0.44, 0.62, aa_splat.r),
-		smoothstep(0.56, 0.86, aa_splat.g),
+		smoothstep(0.46, 0.60, aa_splat.r),
+		smoothstep(0.58, 0.78, aa_splat.g),
 		smoothstep(0.42, 0.58, direct_splat.b),
 		smoothstep(0.30, 0.70, aa_splat.a)
 	);
@@ -204,8 +209,14 @@ void fragment() {
 		mulch_w   /= total_w;
 	}
 
-	float macro_mottle = gnoise(v_world_pos.xz * 0.028) * 0.5 + 0.5;
-	vec3 macro_turf_tint = mix(vec3(0.93, 0.95, 0.90), vec3(1.05, 1.05, 1.00), macro_mottle);
+	float terrain_ao_val = texture(terrain_ao_map, UV2).r;
+	float macro_80m = gnoise(v_world_pos.xz * 0.013 + vec2(3.7, 11.2)) * 0.5 + 0.5;
+	float macro_32m = gnoise(v_world_pos.xz * 0.031 + vec2(17.4, 5.1)) * 0.5 + 0.5;
+	float macro_15m = gnoise(v_world_pos.xz * 0.068 + vec2(29.8, 19.3)) * 0.5 + 0.5;
+	float macro_mottle = macro_80m * 0.46 + macro_32m * 0.34 + macro_15m * 0.20;
+	vec3 macro_turf_tint = mix(vec3(0.90, 0.95, 0.91), vec3(1.06, 1.05, 0.97), macro_mottle);
+	float swale_moisture = smoothstep(0.06, 0.65, 1.0 - terrain_ao_val);
+	macro_turf_tint *= mix(vec3(1.0), vec3(0.84, 0.90, 0.86), swale_moisture * 0.55);
 
 	vec3 wn = normalize(v_world_normal);
 	float slope_grade = length(wn.xz);
@@ -227,6 +238,14 @@ void fragment() {
 	vec2 mow_dir = length(hole_mow_direction) > 0.01 ? normalize(hole_mow_direction) : normalize(vec2(0.707, 0.707));
 	vec2 mow_perp = vec2(-mow_dir.y, mow_dir.x);
 	vec3 view_dir = normalize(v_world_pos - v_cam_pos);
+	vec3 light_dir = normalize(-sun_direction);
+	vec3 v_dir = normalize(v_cam_pos - v_world_pos);
+	vec2 view_xz = length(view_dir.xz) > 0.001 ? normalize(view_dir.xz) : vec2(0.0, 1.0);
+	vec2 sun_xz = length(light_dir.xz) > 0.001 ? normalize(light_dir.xz) : vec2(0.0, 1.0);
+	float NdotV = clamp(dot(wn, v_dir), 0.0, 1.0);
+	float graze_angle = pow(1.0 - NdotV, 1.8);
+	float sun_forward = clamp(dot(view_xz, sun_xz) * 0.5 + 0.5, 0.0, 1.0);
+	float blended_specular = 0.0;
 
 	// -----------------------------------------------------------------------
 	// 3A. ROUGH HIERARCHY (Luminance-preserving `: source_color` PBR calibration)
@@ -240,20 +259,15 @@ void fragment() {
 		}
 		float luma_r = dot(r_base, vec3(0.2126, 0.7152, 0.0722));
 		float luma_r_avg = max(dot(textureLod(tex_rough, uv_rough, 4.5).rgb, vec3(0.2126, 0.7152, 0.0722)), 0.02);
-		float r_detail = mix(1.0, clamp(luma_r / luma_r_avg, 0.60, 1.45), 0.55);
+		float r_detail = mix(1.0, clamp(luma_r / luma_r_avg, 0.48, 1.56), 0.78);
 
-		// Tier 1 (Regular Rough): Natural olive-emerald rough blending cleanly from collar
+		// Tier 1 (Regular Rough): Deeper, slightly cooler forest-emerald rough
 		float reg_clump = gnoise(v_world_pos.xz * 0.34) * 0.5 + 0.5;
 		vec3 reg_palette = mix(reg_rough_dark_col, reg_rough_light_col, reg_clump);
-		vec3 col_rough = mix(r_base * vec3(0.58, 0.74, 0.44), reg_palette * r_detail, 0.86) * macro_turf_tint;
-
-		// Gentle first-cut transition right outside fairway/tee (no dark moat ring!)
-		float collar_band = smoothstep(0.22, 0.62, splat_fairway_raw) * (1.0 - fairway_w);
-		vec3 col_collar = mix(r_base * vec3(0.70, 0.84, 0.52), collar_turf_col * r_detail, 0.84) * macro_turf_tint;
-		col_rough = mix(col_rough, col_collar, collar_band * 0.62);
+		vec3 col_rough = mix(r_base * vec3(0.48, 0.64, 0.38), reg_palette * r_detail, 0.78) * macro_turf_tint;
 
 		float clump_dark = smoothstep(0.20, 0.70, gnoise(v_world_pos.xz * 1.6));
-		col_rough *= mix(1.0, 0.89, clump_dark * 0.34);
+		col_rough *= mix(1.0, 0.88, clump_dark * 0.36);
 		float lean_ang = 0.9 + gnoise(v_world_pos.xz * 0.07) * 1.3;
 		vec2 lean_dir = vec2(cos(lean_ang), sin(lean_ang));
 		vec2 lean_perp = vec2(-lean_dir.y, lean_dir.x);
@@ -261,17 +275,27 @@ void fragment() {
 		col_rough *= mix(0.88, 1.08, clump_streak);
 		float graze = 1.0 - abs(view_dir.y);
 		float lean_view = 0.5 + 0.5 * dot(normalize(view_dir.xz + vec2(0.0001)), lean_dir);
-		vec3 sheen_col = col_rough * vec3(1.12, 1.09, 0.95) + vec3(0.014, 0.018, 0.008);
-		col_rough = mix(col_rough, sheen_col, smoothstep(0.50, 0.95, graze) * (0.22 + 0.18 * lean_view));
-		float green_collar = smoothstep(0.06, 0.40, splat_green_raw) * (1.0 - green_w);
-		vec3 col_green_collar = mix(r_base * vec3(0.74, 0.88, 0.54), collar_turf_col * mix(1.0, r_detail, 0.5) * 1.06, 0.86) * macro_turf_tint;
-		col_rough = mix(col_rough, col_green_collar, green_collar * 0.70);
-		collar_band = max(collar_band, green_collar);
-		col_rough *= 1.0 + turf_grain(v_world_pos.xz) * close_blade_fade * 0.10;
+		vec3 sheen_col = col_rough * vec3(1.10, 1.08, 0.96) + vec3(0.010, 0.014, 0.007);
+		col_rough = mix(col_rough, sheen_col, smoothstep(0.52, 0.95, graze) * (0.18 + 0.16 * lean_view));
+
+		// Crisp first-cut championship collar ribbon along fairway, tee, and green borders
+		float collar_band = smoothstep(0.28, 0.54, splat_fairway_raw) * (1.0 - fairway_w);
+		float green_collar = smoothstep(0.14, 0.36, splat_green_raw) * (1.0 - green_w);
+		float any_collar = max(collar_band, green_collar);
+		if (any_collar > 0.005) {
+			vec3 col_collar = mix(r_base * vec3(0.68, 0.84, 0.50), collar_turf_col * mix(1.0, r_detail, 0.55), 0.90) * macro_turf_tint;
+			col_rough = mix(col_rough, col_collar, any_collar * 0.92);
+		}
+		collar_band = any_collar;
+		col_rough *= 1.0 + turf_grain(v_world_pos.xz) * close_blade_fade * mix(0.10, 0.06, any_collar);
 
 		vec3 nr_rough = mix(vec3(0.0, 0.0, 1.0), texture(normal_rough, uv_rough).rgb * 2.0 - 1.0, 0.42);
+		nr_rough = normalize(mix(nr_rough, vec3(0.0, 0.0, 1.0), any_collar * 0.25));
 		float ao_r = clamp(0.72 + r_detail * 0.22, 0.68, 1.0);
+		ao_r = mix(ao_r, 0.92, any_collar * 0.55);
 		float rough_r = clamp(roughness_rough - reg_clump * 0.04, 0.82, 0.98);
+		rough_r = mix(rough_r, 0.86, any_collar * 0.65);
+		float rough_spec = mix(0.020, 0.030, any_collar);
 
 		if (enable_ultra_fescue_wildflowers && (ultra_zones.r > 0.01 || ultra_zones.g > 0.01)) {
 			float border_noise = gnoise(v_world_pos.xz * 0.42) * 0.55
@@ -280,12 +304,12 @@ void fragment() {
 
 			float slope_boost = smoothstep(0.16, 0.34, slope_grade) * 0.26 * smoothstep(0.04, 0.32, ultra_zones.r);
 
-			float med_w = smoothstep(0.16, 0.66, ultra_zones.r + border_noise * 0.26 * ultra_zones.r * (1.0 - ultra_zones.r) + slope_boost * 0.55);
+			float med_w = smoothstep(0.24, 0.72, ultra_zones.r + border_noise * 0.26 * ultra_zones.r * (1.0 - ultra_zones.r) + slope_boost * 0.55);
 			med_w *= smoothstep(0.05, 0.32, rough_w) * (1.0 - collar_band * 0.85);
 
 			float sun_openness = 1.0 - canopy_floor_ao * 0.56;
 			float deep_raw = (ultra_zones.g + slope_boost) * sun_openness;
-			float deep_w = smoothstep(0.20, 0.72, deep_raw + border_noise * 0.26 * clamp(deep_raw, 0.0, 1.0) * (1.0 - clamp(deep_raw, 0.0, 1.0)));
+			float deep_w = smoothstep(0.32, 0.78, deep_raw + border_noise * 0.26 * clamp(deep_raw, 0.0, 1.0) * (1.0 - clamp(deep_raw, 0.0, 1.0)));
 			deep_w *= smoothstep(0.10, 0.42, rough_w);
 
 			// --- Tier 2: Medium-Height Grass / Heavy Rough (Lush Warm Olive-Sage Belt, 13:50 & 13:52) ---
@@ -359,8 +383,8 @@ void fragment() {
 				float waste_mask = smoothstep(0.22, 0.58, waste_n) * deep_w * (1.0 - sunlit_tips * 0.72) * (1.0 - collar_band);
 				if (waste_mask > 0.01) {
 					float w_grain = gnoise(v_world_pos.xz * 16.0) * 0.12 + 1.0;
-					col_rough = mix(col_rough, native_sand_waste_col * w_grain, waste_mask * 0.58);
-					rough_r = mix(rough_r, 0.95, waste_mask * 0.55);
+					col_rough = mix(col_rough, native_sand_waste_col * w_grain, waste_mask * 0.36);
+					rough_r = mix(rough_r, 0.95, waste_mask * 0.45);
 				}
 			}
 
@@ -382,19 +406,19 @@ void fragment() {
 			}
 		}
 
-		// --- Warm Reddish-Brown Pine-Straw Forest Duff beneath Tree Stands ---
-		if (canopy_floor_ao > 0.06) {
+		// --- Warm Reddish-Brown Pine-Straw & Leaf-Litter Forest Duff + Contact AO beneath Tree Bases ---
+		if (canopy_floor_ao > 0.05) {
 			float duff_noise = gnoise(v_world_pos.xz * 2.2) * 0.6 + gnoise(v_world_pos.xz * 9.5) * 0.4;
 			float duff_t = clamp(duff_noise * 0.5 + 0.5, 0.0, 1.0);
 			float needle_grain = gnoise(vec2(v_world_pos.x * 26.0 + v_world_pos.z * 14.0, v_world_pos.z * 26.0 - v_world_pos.x * 14.0)) * 0.14;
 			vec3 pine_duff_col = mix(pine_duff_dark_col, pine_duff_warm_col, duff_t) * (1.0 + needle_grain);
-			float duff_blend = smoothstep(0.14, 0.72, canopy_floor_ao) * 0.76;
+			float duff_blend = smoothstep(0.10, 0.68, canopy_floor_ao) * 0.84;
 			col_rough = mix(col_rough, pine_duff_col, duff_blend);
-			col_rough *= mix(1.0, 0.78, smoothstep(0.35, 0.95, canopy_floor_ao) * 0.50);
+			col_rough *= mix(1.0, 0.64, smoothstep(0.22, 0.90, canopy_floor_ao) * 0.62);
 			float pd_dx = gnoise((v_world_pos.xz + vec2(0.05, 0.0)) * 22.0) - gnoise((v_world_pos.xz - vec2(0.05, 0.0)) * 22.0);
 			float pd_dz = gnoise((v_world_pos.xz + vec2(0.0, 0.05)) * 22.0) - gnoise((v_world_pos.xz - vec2(0.0, 0.05)) * 22.0);
 			nr_rough = normalize(mix(nr_rough, normalize(vec3(pd_dx * 0.35, pd_dz * 0.35, 0.92)), duff_blend));
-			ao_r *= mix(1.0, 0.68, canopy_floor_ao);
+			ao_r *= mix(1.0, 0.48, canopy_floor_ao);
 			rough_r = mix(rough_r, 0.96, duff_blend);
 		}
 
@@ -416,10 +440,46 @@ void fragment() {
 			rough_r = mix(rough_r, 0.92, rock_slope);
 		}
 
+		// --- Ultra-only Water Shoreline Transition Belt (1-4m damp dark earth / marsh sedge / golden bank) ---
+		if (has_ultra_shoreline_map) {
+			vec4 shore_sample = texture(ultra_shoreline_map, UV2);
+			float shore_raw = max(shore_sample.r, shore_sample.g);
+			if (shore_raw > 0.01) {
+				float shore_noise = gnoise(v_world_pos.xz * 0.65) * 0.14 + gnoise(v_world_pos.xz * 2.4) * 0.08;
+				float shore_mask = clamp(shore_raw + shore_noise * smoothstep(0.05, 0.45, shore_raw), 0.0, 1.0);
+				float playable_suppress = 1.0 - smoothstep(0.08, 0.30, max(raw_green, max(raw_fairway, raw_bunker)));
+				shore_mask *= smoothstep(0.15, 0.55, rough_w) * (1.0 - collar_band * 0.85) * playable_suppress * (1.0 - rock_slope * 0.65);
+
+				if (shore_mask > 0.01) {
+					float damp_earth_w = smoothstep(0.55, 0.92, shore_mask);
+					float sedge_w = smoothstep(0.08, 0.48, shore_mask) * (1.0 - damp_earth_w * 0.65);
+					float bank_var = gnoise(v_world_pos.xz * 1.15 + vec2(5.4, 13.7)) * 0.5 + 0.5;
+					float bank_tuft = gnoise(v_world_pos.xz * 8.5) * 0.5 + 0.5;
+
+					vec3 damp_col = shore_damp_earth_col * (0.82 + 0.36 * bank_tuft);
+					vec3 sedge_bank_col = mix(shore_sedge_col, shore_golden_bank_col, smoothstep(0.30, 0.78, bank_var)) * (0.86 + 0.28 * bank_tuft);
+
+					vec3 shore_col = mix(col_rough, sedge_bank_col * macro_turf_tint, sedge_w * 0.86);
+					shore_col = mix(shore_col, damp_col, damp_earth_w * 0.88);
+					col_rough = mix(col_rough, shore_col, smoothstep(0.04, 0.35, shore_mask));
+
+					float shore_rough = mix(0.92, 0.54, damp_earth_w);
+					rough_r = mix(rough_r, shore_rough, shore_mask * 0.76);
+					ao_r = mix(ao_r, 0.72, damp_earth_w * 0.60);
+					rough_spec = mix(rough_spec, 0.12, damp_earth_w * shore_mask);
+
+					float sh_dx = gnoise((v_world_pos.xz + vec2(0.05, 0.0)) * 10.0) - gnoise((v_world_pos.xz - vec2(0.05, 0.0)) * 10.0);
+					float sh_dz = gnoise((v_world_pos.xz + vec2(0.0, 0.05)) * 10.0) - gnoise((v_world_pos.xz - vec2(0.0, 0.05)) * 10.0);
+					nr_rough = normalize(mix(nr_rough, normalize(vec3(sh_dx * 0.32, sh_dz * 0.32, 0.92)), shore_mask * 0.60));
+				}
+			}
+		}
+
 		blended_albedo += col_rough * rough_w;
 		blended_normal += nr_rough * rough_w;
 		blended_roughness += rough_r * rough_w;
 		blended_ao += ao_r * rough_w;
+		blended_specular += rough_spec * rough_w;
 	}
 
 	// -----------------------------------------------------------------------
@@ -434,33 +494,53 @@ void fragment() {
 		}
 		float luma_f = dot(col_f, vec3(0.2126, 0.7152, 0.0722));
 		float luma_f_avg = max(dot(textureLod(tex_fairway, uv_fairway, 4.5).rgb, vec3(0.2126, 0.7152, 0.0722)), 0.02);
-		float f_detail = clamp(luma_f / luma_f_avg, 0.58, 1.50);
+		float f_detail = clamp(luma_f / luma_f_avg, 0.50, 1.58);
 
-		float contour_warp = gnoise(v_world_pos.xz * 0.025) * 1.4;
-		float stripe_along = dot(v_world_pos.xz, mow_perp) * 0.56 + contour_warp;
-		float stripe_val = smoothstep(0.32, 0.68, sin(stripe_along) * 0.5 + 0.5);
+		float contour_warp = gnoise(v_world_pos.xz * 0.025) * 1.1;
+		float stripe_along = dot(v_world_pos.xz, mow_perp) * 1.18 + contour_warp;
+		float stripe_val = smoothstep(0.20, 0.80, sin(stripe_along) * 0.5 + 0.5);
+		float roller_seam = pow(1.0 - abs(stripe_val * 2.0 - 1.0), 3.0) * 0.035;
 
 		vec3 fw_palette = mix(fairway_dark_col, fairway_light_col, stripe_val);
-		vec3 col_fairway = mix(col_f * vec3(0.84, 0.96, 0.56), fw_palette * f_detail, 0.85) * macro_turf_tint;
+		vec3 col_fairway = mix(col_f * vec3(0.76, 0.90, 0.54), fw_palette * f_detail, 0.80) * macro_turf_tint;
+		col_fairway *= 1.0 - roller_seam;
 
 		float grain_f = turf_grain(v_world_pos.xz) * close_blade_fade;
-		col_fairway *= 1.0 + grain_f * 0.07;
+		col_fairway *= 1.0 + grain_f * 0.095;
 
-		float view_grain = dot(view_dir.xz, mow_dir);
-		col_fairway *= (1.0 + (stripe_val - 0.5) * 0.18 * (0.5 + 0.5 * view_grain));
+		// Anisotropic mowing & grazing velvet sheen tied to mow_dir and view/sun angle
+		float mow_sign = stripe_val * 2.0 - 1.0;
+		float aniso_view = dot(view_xz, mow_dir) * mow_sign;
+		float aniso_sun = dot(sun_xz, mow_dir) * mow_sign;
+		float fw_sheen = clamp(0.5 + 0.5 * (aniso_view * 0.72 + aniso_sun * 0.28), 0.0, 1.0);
+		float fw_velvet_amt = (0.45 + 0.55 * graze_angle) * (0.74 + 0.26 * sun_forward);
+		vec3 fw_deep = col_fairway * vec3(0.91, 0.95, 0.89);
+		vec3 fw_silver = col_fairway * vec3(1.13, 1.15, 1.10) + vec3(0.014, 0.018, 0.011) * graze_angle;
+		col_fairway = mix(col_fairway, mix(fw_deep, fw_silver, fw_sheen), fw_velvet_amt * 0.78);
 
-		float first_cut_w = smoothstep(0.01, 0.24, fairway_w) * (1.0 - smoothstep(0.32, 0.76, fairway_w));
-		vec3 col_first_cut = col_fairway * vec3(0.92, 0.94, 0.88);
-		col_fairway = mix(col_fairway, col_first_cut, first_cut_w * 0.45);
+		float first_cut_w = smoothstep(0.01, 0.16, fairway_w) * (1.0 - smoothstep(0.22, 0.52, fairway_w));
+		vec3 col_first_cut = mix(col_fairway, collar_turf_col * f_detail * macro_turf_tint, 0.42);
+		col_fairway = mix(col_fairway, col_first_cut, first_cut_w * 0.55);
+
+		float green_apron = smoothstep(0.16, 0.40, splat_green_raw) * (1.0 - green_w);
+		col_fairway = mix(col_fairway, collar_turf_col * f_detail * macro_turf_tint, green_apron * 0.72);
 
 		vec3 nr_fairway = mix(vec3(0.0, 0.0, 1.0), texture(normal_fairway, uv_fairway).rgb * 2.0 - 1.0, 0.32);
-		nr_fairway = normalize(nr_fairway + vec3(mow_dir.x, mow_dir.y, 0.0) * (stripe_val - 0.5) * 0.14);
+		nr_fairway = normalize(nr_fairway + vec3(mow_dir.x, mow_dir.y, 0.0) * (stripe_val - 0.5) * 0.08);
 		float rt_f = roughness_fairway + (stripe_val - 0.5) * 0.04;
 		float ao_f = 0.95;
+		float fw_spec = mix(0.025, 0.14, fw_sheen) * (0.35 + 0.65 * graze_angle) * (0.70 + 0.30 * sun_forward);
+		fw_spec = mix(fw_spec, 0.030, max(first_cut_w * 0.55, green_apron * 0.72));
 
 		if (active_tee_pos.y > -1000.0) {
 			vec2 tee_delta = v_world_pos.xz - active_tee_pos.xz;
 			vec2 tee_local = vec2(dot(tee_delta, mow_dir), dot(tee_delta, mow_perp));
+			float tee_mow_box = (1.0 - smoothstep(2.4, 5.2, abs(tee_local.x)))
+			                  * (1.0 - smoothstep(3.2, 6.2, abs(tee_local.y)));
+			if (tee_mow_box > 0.01) {
+				float tee_stripe = smoothstep(0.24, 0.76, sin(tee_local.y * 2.15) * 0.5 + 0.5);
+				col_fairway *= mix(1.0, mix(0.94, 1.06, tee_stripe), tee_mow_box * 0.85);
+			}
 			float tee_zone = (1.0 - smoothstep(1.2, 3.0, abs(tee_local.x)))
 			               * (1.0 - smoothstep(1.8, 3.8, abs(tee_local.y)))
 			               * (1.0 - smoothstep(0.22, 0.50, length(tee_delta)));
@@ -473,6 +553,7 @@ void fragment() {
 				nr_fairway = normalize(mix(nr_fairway, vec3(0.0, -0.30, 0.95), divot_mask));
 				rt_f = mix(rt_f, 0.96, divot_mask);
 				ao_f = mix(ao_f, 0.76, divot_mask);
+				fw_spec = mix(fw_spec, 0.02, divot_mask);
 			}
 		}
 
@@ -480,6 +561,7 @@ void fragment() {
 		blended_normal += nr_fairway * fairway_w;
 		blended_roughness += rt_f * fairway_w;
 		blended_ao += ao_f * fairway_w;
+		blended_specular += fw_spec * fairway_w;
 	}
 
 	// -----------------------------------------------------------------------
@@ -500,20 +582,29 @@ void fragment() {
 		float g_patch = gnoise(v_world_pos.xz * 0.35) * 0.5 + 0.5;
 		col_green *= mix(0.96, 1.04, g_patch) * (1.0 + turf_grain(v_world_pos.xz) * close_blade_fade * 0.04);
 
-		float view_sheen = abs(dot(view_dir.xz, mow_dir));
-		col_green *= (1.0 + (view_sheen - 0.5) * 0.08);
+		// Anisotropic cross-cut mowing & grazing velvet sheen on bentgrass green
+		float g_aniso_view = dot(view_xz, mow_dir) * (cut_a * 2.0 - 1.0) * 0.6 + dot(view_xz, mow_perp) * (cut_b * 2.0 - 1.0) * 0.4;
+		float g_aniso_sun = dot(sun_xz, mow_dir) * (cut_a * 2.0 - 1.0) * 0.6 + dot(sun_xz, mow_perp) * (cut_b * 2.0 - 1.0) * 0.4;
+		float green_sheen = clamp(0.5 + 0.5 * (g_aniso_view * 0.70 + g_aniso_sun * 0.30), 0.0, 1.0);
+		float g_velvet_amt = (0.40 + 0.60 * graze_angle) * (0.72 + 0.28 * sun_forward);
+		vec3 g_deep = col_green * vec3(0.93, 0.97, 0.91);
+		vec3 g_silver = col_green * vec3(1.09, 1.11, 1.07) + vec3(0.012, 0.016, 0.010) * graze_angle;
+		col_green = mix(col_green, mix(g_deep, g_silver, green_sheen), g_velvet_amt * 0.72);
 
-		float fringe_w = smoothstep(0.985, 0.88, splat_green_raw) * green_w;
-		vec3 col_fringe = mix(col_green * 0.86, collar_turf_col * g_detail, 0.48);
-		vec3 green_output = mix(col_green, col_fringe, fringe_w * 0.65);
+		float fringe_w = (1.0 - smoothstep(0.68, 0.90, splat_green_raw)) * green_w;
+		vec3 col_fringe = mix(col_green * 0.86, collar_turf_col * g_detail * macro_turf_tint, 0.65);
+		vec3 green_output = mix(col_green, col_fringe, fringe_w * 0.72);
 
 		vec3 nr_green = mix(vec3(0.0, 0.0, 1.0), texture(normal_green, uv_green).rgb * 2.0 - 1.0, 0.14);
 		nr_green = normalize(nr_green + vec3(mow_dir.x, mow_dir.y, 0.0) * (green_checker - 0.5) * 0.07);
+		float g_spec = mix(0.030, 0.17, green_sheen) * (0.35 + 0.65 * graze_angle) * (0.70 + 0.30 * sun_forward);
+		g_spec = mix(g_spec, 0.030, fringe_w * 0.72);
 		blended_albedo += clamp(green_output, 0.0, 1.0) * green_w;
 		blended_normal += nr_green * green_w;
 		// Velvety matte bentgrass roughness (0.74-0.86 prevents blinding white sky glare)
 		blended_roughness += clamp(roughness_green - 0.04, 0.74, 0.86) * green_w;
 		blended_ao += 0.96 * green_w;
+		blended_specular += g_spec * green_w;
 	}
 
 	// -----------------------------------------------------------------------
@@ -525,29 +616,30 @@ void fragment() {
 		float s_avg = max(dot(textureLod(tex_bunker, uv_bunker, 4.5).rgb, vec3(0.2126, 0.7152, 0.0722)), 0.05);
 		float s_det = clamp(s_luma / s_avg, 0.86, 1.14);
 		float dune_n = gnoise(v_world_pos.xz * 0.28) * 0.5 + 0.5;
-		vec3 sand_cream = vec3(0.67, 0.58, 0.47); // Linear equivalent of warm ivory-champagne silica sand (sRGB 0.84, 0.78, 0.70)
-		vec3 col_bunker = mix(sand_cream * 0.92, sand_cream * 1.04, dune_n) * s_det;
+		vec3 sand_cream = vec3(0.54, 0.45, 0.32); // Linear equivalent of warm natural champagne-buff sand (sRGB 0.76, 0.70, 0.58)
+		vec3 col_bunker = mix(sand_cream * 0.90, sand_cream * 1.04, dune_n) * s_det;
 
-		float rake_angle = dot(v_world_pos.xz, vec2(0.707, -0.707)) * 34.0 + gnoise(v_world_pos.xz * 0.32) * 3.8;
+		float rake_angle = dot(v_world_pos.xz, vec2(0.707, -0.707)) * 32.0 + gnoise(v_world_pos.xz * 0.32) * 3.8;
 		float rake_wave = sin(rake_angle) * 0.5 + 0.5;
-		float rake_dist_fade = 1.0 - smoothstep(10.0, 40.0, cam_dist);
-		col_bunker = clamp(col_bunker * mix(0.985, 1.015, rake_wave * rake_dist_fade + 0.5 * (1.0 - rake_dist_fade)), 0.0, 1.0);
+		float rake_dist_fade = 1.0 - smoothstep(10.0, 52.0, cam_dist);
+		col_bunker = clamp(col_bunker * mix(0.965, 1.035, rake_wave * rake_dist_fade + 0.5 * (1.0 - rake_dist_fade)), 0.0, 1.0);
 
 		float green_contact = smoothstep(0.02, 0.45, raw_green);
 		float bunker_lip = smoothstep(0.015, 0.36, bunker_w) * (1.0 - smoothstep(0.28, 0.78, bunker_w));
 		bunker_lip = max(bunker_lip, smoothstep(0.01, 0.30, bunker_w) * green_contact * (1.0 - smoothstep(0.35, 0.82, bunker_w)));
 		float lip_noise = gnoise(v_world_pos.xz * 2.4) * 0.5 + 0.5;
-		vec3 sod_lip_col = vec3(0.13, 0.09, 0.05) * (0.82 + 0.32 * lip_noise);
-		col_bunker = mix(col_bunker, sod_lip_col, bunker_lip * 0.42);
+		vec3 sod_lip_col = vec3(0.18, 0.14, 0.09) * (0.86 + 0.26 * lip_noise);
+		col_bunker = mix(col_bunker, sod_lip_col, bunker_lip * 0.38);
 
 		vec3 nr_bunker = texture(normal_bunker, uv_bunker).rgb * 2.0 - 1.0;
-		vec2 rake_tangent = vec2(cos(rake_angle), sin(rake_angle)) * 0.07 * rake_dist_fade;
-		nr_bunker = normalize(vec3(nr_bunker.xy * 0.55 + rake_tangent, max(nr_bunker.z, 0.86)));
+		vec2 rake_tangent = vec2(cos(rake_angle), sin(rake_angle)) * 0.11 * rake_dist_fade;
+		nr_bunker = normalize(vec3(nr_bunker.xy * 0.55 + rake_tangent, max(nr_bunker.z, 0.84)));
 
 		blended_albedo += col_bunker * bunker_w;
 		blended_normal += nr_bunker * bunker_w;
 		blended_roughness += 0.85 * bunker_w;
-		blended_ao += mix(0.98, 0.68, bunker_lip) * bunker_w;
+		blended_ao += mix(0.98, 0.54, bunker_lip) * bunker_w;
+		blended_specular += 0.035 * bunker_w;
 	}
 
 	// -----------------------------------------------------------------------
@@ -560,6 +652,7 @@ void fragment() {
 		blended_normal += nr_mulch * mulch_w;
 		blended_roughness += roughness_mulch * mulch_w;
 		blended_ao += 0.82 * mulch_w;
+		blended_specular += 0.025 * mulch_w;
 	}
 
 	if (close_blade_fade > 0.01 && (rough_w + fairway_w) > 0.1) {
@@ -579,19 +672,18 @@ void fragment() {
 	}
 
 	float slope_intensity = clamp(slope_grade * 5.5, 0.0, 1.0);
-	vec3 light_dir = normalize(-sun_direction);
 	float NdotL = dot(wn, light_dir);
 	float relief_diff = (NdotL - light_dir.y) * 2.0;
 	float relief_factor = 1.0 + (relief_diff * slope_shading_strength);
 	float bank_darkening = 1.0 - (slope_intensity * 0.22 * slope_shading_strength);
 
-	vec2 cloud_uv = v_world_pos.xz * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
+	vec2 cloud_uv = v_world_pos.xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
 	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	float cloud_shade = mix(1.0, 1.0 - cloud_shadow_strength, smoothstep(0.08, 0.58, cloud_n));
+	float cloud_strength = clamp(cloud_shadow_strength, 0.0, 0.4);
+	float cloud_shade = mix(1.0, 1.0 - cloud_strength, smoothstep(0.18, 0.62, cloud_n));
 
 	blended_albedo *= clamp(relief_factor * bank_darkening, 0.48, 1.14) * cloud_shade;
 
-	vec3 v_dir = normalize(v_cam_pos - v_world_pos);
 	float backlight_dot = clamp(dot(-v_dir, light_dir), 0.0, 1.0);
 	float grass_translucency = pow(backlight_dot, 2.8) * 0.12 * (rough_w * 0.75 + fairway_w * 0.35);
 	blended_albedo += vec3(0.08, 0.14, 0.03) * grass_translucency;
@@ -601,10 +693,10 @@ void fragment() {
 	NORMAL_MAP = normalize(max(length(blended_normal), 0.001) > 0.002 ? blended_normal : vec3(0.0, 0.0, 1.0)) * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = normal_depth;
 
-	float macro_terrain_ao = mix(1.0, texture(terrain_ao_map, UV2).r, 0.52);
+	float macro_terrain_ao = mix(1.0, terrain_ao_val, 0.42);
 	AO = clamp(blended_ao * macro_terrain_ao, 0.0, 1.0);
-	AO_LIGHT_AFFECT = 0.28;
+	AO_LIGHT_AFFECT = 0.16;
 
 	BACKLIGHT = vec3(0.06, 0.10, 0.02) * (rough_w * 0.60 + fairway_w * 0.35);
-	SPECULAR = 0.025;
+	SPECULAR = clamp(blended_specular, 0.015, 0.22);
 }

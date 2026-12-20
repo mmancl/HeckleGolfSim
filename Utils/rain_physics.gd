@@ -95,12 +95,13 @@ static func apply_rain_shot_reduction(data: Dictionary) -> void:
 			data["_original_rain_" + dist_key] = float(data[dist_key])
 			data[dist_key] = float(data[dist_key]) * RAIN_SHOT_MULTIPLIER
 
-	# Smash factor adjustment if club speed present
-	var club_speed: float = float(data.get("ClubSpeed", 0.0))
-	if club_speed > 0.1 and data.has("Speed"):
-		data["SmashFactor"] = float(data["Speed"]) / club_speed
-	elif data.has("SmashFactor"):
-		data["SmashFactor"] = float(data["SmashFactor"]) * RAIN_SHOT_MULTIPLIER
+	# Smash factor adjustment only if SmashFactor was directly present
+	if data.has("SmashFactor"):
+		var club_speed: float = float(data.get("ClubSpeed", 0.0))
+		if club_speed > 0.1 and data.has("Speed"):
+			data["SmashFactor"] = float(data["Speed"]) / club_speed
+		else:
+			data["SmashFactor"] = float(data["SmashFactor"]) * RAIN_SHOT_MULTIPLIER
 
 	print("[RainPhysics] Rain active: reduced launch distance/speed and spin numbers by 10%% (Speed: %.1f -> %.1f mph)" % [
 		raw_speed, float(data.get("Speed", raw_speed))

@@ -1,0 +1,166 @@
+{
+  "promo_total": 30.0,
+  "promo_master": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo_master.wav",
+  "promo_segments": [
+    {
+      "id": "p01_intro",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p01_intro.wav",
+      "start": 0.35,
+      "duration": 5.35
+    },
+    {
+      "id": "p02_range",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p02_range.wav",
+      "start": 5.95,
+      "duration": 3.12
+    },
+    {
+      "id": "p03_courses",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p03_courses.wav",
+      "start": 9.32,
+      "duration": 3.55
+    },
+    {
+      "id": "p04_career",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p04_career.wav",
+      "start": 13.12,
+      "duration": 2.23
+    },
+    {
+      "id": "p05_multi",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p05_multi.wav",
+      "start": 15.6,
+      "duration": 3.14
+    },
+    {
+      "id": "p06_mini",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p06_mini.wav",
+      "start": 18.99,
+      "duration": 3.12
+    },
+    {
+      "id": "p07_stats",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p07_stats.wav",
+      "start": 22.36,
+      "duration": 2.76
+    },
+    {
+      "id": "p08_outro",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\promo\\p08_outro.wav",
+      "start": 25.37,
+      "duration": 2.9
+    }
+  ],
+  "walk_total": 219.98,
+  "walk_master": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough_master.wav",
+  "walk_segments": [
+    {
+      "id": "w00_intro",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w00_intro.wav",
+      "start": 0.6,
+      "duration": 16.08
+    },
+    {
+      "id": "w01_career_hub",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w01_career_hub.wav",
+      "start": 17.68,
+      "duration": 11.86
+    },
+    {
+      "id": "w02_career_rivals",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w02_career_rivals.wav",
+      "start": 30.19,
+      "duration": 8.3
+    },
+    {
+      "id": "w03_career_vault",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w03_career_vault.wav",
+      "start": 39.14,
+      "duration": 7.58
+    },
+    {
+      "id": "w04_courses_select",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w04_courses_select.wav",
+      "start": 47.82,
+      "duration": 11.93
+    },
+    {
+      "id": "w05_courses_osm",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w05_courses_osm.wav",
+      "start": 60.4,
+      "duration": 17.3
+    },
+    {
+      "id": "w06_courses_play",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w06_courses_play.wav",
+      "start": 78.35,
+      "duration": 8.74
+    },
+    {
+      "id": "w07_multi_host",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w07_multi_host.wav",
+      "start": 88.19,
+      "duration": 11.5
+    },
+    {
+      "id": "w08_multi_join",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w08_multi_join.wav",
+      "start": 100.34,
+      "duration": 7.42
+    },
+    {
+      "id": "w09_profile_overview",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w09_profile_overview.wav",
+      "start": 108.86,
+      "duration": 13.54
+    },
+    {
+      "id": "w10_profile_clubs",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w10_profile_clubs.wav",
+      "start": 123.05,
+      "duration": 9.6
+    },
+    {
+      "id": "w11_history",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w11_history.wav",
+      "start": 133.3,
+      "duration": 8.04
+    },
+    {
+      "id": "w12_web_portal",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w12_web_portal.wav",
+      "start": 141.99,
+      "duration": 14.06
+    },
+    {
+      "id": "w13_achievements",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w13_achievements.wav",
+      "start": 157.15,
+      "duration": 10.68
+    },
+    {
+      "id": "w14_leaderboards",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w14_leaderboards.wav",
+      "start": 168.48,
+      "duration": 13.15
+    },
+    {
+      "id": "w15_minigames_hub",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w15_minigames_hub.wav",
+      "start": 182.73,
+      "duration": 8.59
+    },
+    {
+      "id": "w16_minigames_action",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w16_minigames_action.wav",
+      "start": 191.97,
+      "duration": 13.18
+    },
+    {
+      "id": "w17_outro",
+      "wav": "C:\\Users\\micha\\Repositories\\HeckleGolfSim\\output\\promo_walkthrough_assets\\audio\\walkthrough\\w17_outro.wav",
+      "start": 206.15,
+      "duration": 11.38
+    }
+  ]
+}

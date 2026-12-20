@@ -261,18 +261,18 @@ static func create_divot_bucket(is_low: Variant = null) -> Node3D:
 	# Medium / High: Rich recycled-plastic composite green with subtle sheen
 	# Low Graphics: Grounded, muted matte green with higher roughness and zero metallic to avoid glow
 	var post_mat := StandardMaterial3D.new()
-	post_mat.albedo_color = Color(0.13, 0.21, 0.15) if use_low else (Color(0.09, 0.16, 0.10) if use_ultra else Color(0.11, 0.26, 0.14))
-	post_mat.roughness = 0.75 if use_low else (0.72 if use_ultra else 0.62)
+	post_mat.albedo_color = Color(0.13, 0.21, 0.15) if use_low else (Color(0.14, 0.27, 0.15) if use_ultra else Color(0.11, 0.26, 0.14))
+	post_mat.roughness = 0.75 if use_low else (0.64 if use_ultra else 0.62)
 	post_mat.metallic = 0.0
 	
 	var box_mat := StandardMaterial3D.new()
-	box_mat.albedo_color = Color(0.14, 0.23, 0.16) if use_low else (Color(0.09, 0.17, 0.10) if use_ultra else Color(0.12, 0.28, 0.15))
-	box_mat.roughness = 0.75 if use_low else (0.72 if use_ultra else 0.60)
+	box_mat.albedo_color = Color(0.14, 0.23, 0.16) if use_low else (Color(0.15, 0.29, 0.16) if use_ultra else Color(0.12, 0.28, 0.15))
+	box_mat.roughness = 0.75 if use_low else (0.62 if use_ultra else 0.60)
 	box_mat.metallic = 0.0
 	
 	var lid_mat := StandardMaterial3D.new()
-	lid_mat.albedo_color = Color(0.15, 0.24, 0.17) if use_low else (Color(0.10, 0.19, 0.12) if use_ultra else Color(0.14, 0.30, 0.17))
-	lid_mat.roughness = 0.75 if use_low else (0.70 if use_ultra else 0.58)
+	lid_mat.albedo_color = Color(0.15, 0.24, 0.17) if use_low else (Color(0.17, 0.31, 0.18) if use_ultra else Color(0.14, 0.30, 0.17))
+	lid_mat.roughness = 0.75 if use_low else (0.60 if use_ultra else 0.58)
 	lid_mat.metallic = 0.0
 	
 	var groove_mat := StandardMaterial3D.new()
@@ -741,14 +741,14 @@ static func apply_graphics_quality_to_markers(scene_root: Node, is_low: bool, qu
 				if item.has_meta("box_materials"):
 					var mats: Dictionary = item.get_meta("box_materials")
 					if mats.has("post") and mats["post"] is StandardMaterial3D:
-						mats["post"].albedo_color = Color(0.13, 0.21, 0.15) if is_low else (Color(0.09, 0.16, 0.10) if use_ultra else Color(0.11, 0.26, 0.14))
-						mats["post"].roughness = 0.75 if is_low else (0.72 if use_ultra else 0.62)
+						mats["post"].albedo_color = Color(0.13, 0.21, 0.15) if is_low else (Color(0.14, 0.27, 0.15) if use_ultra else Color(0.11, 0.26, 0.14))
+						mats["post"].roughness = 0.75 if is_low else (0.64 if use_ultra else 0.62)
 					if mats.has("box") and mats["box"] is StandardMaterial3D:
-						mats["box"].albedo_color = Color(0.14, 0.23, 0.16) if is_low else (Color(0.09, 0.17, 0.10) if use_ultra else Color(0.12, 0.28, 0.15))
-						mats["box"].roughness = 0.75 if is_low else (0.72 if use_ultra else 0.60)
+						mats["box"].albedo_color = Color(0.14, 0.23, 0.16) if is_low else (Color(0.15, 0.29, 0.16) if use_ultra else Color(0.12, 0.28, 0.15))
+						mats["box"].roughness = 0.75 if is_low else (0.62 if use_ultra else 0.60)
 					if mats.has("lid") and mats["lid"] is StandardMaterial3D:
-						mats["lid"].albedo_color = Color(0.15, 0.24, 0.17) if is_low else (Color(0.10, 0.19, 0.12) if use_ultra else Color(0.14, 0.30, 0.17))
-						mats["lid"].roughness = 0.75 if is_low else (0.70 if use_ultra else 0.58)
+						mats["lid"].albedo_color = Color(0.15, 0.24, 0.17) if is_low else (Color(0.17, 0.31, 0.18) if use_ultra else Color(0.14, 0.30, 0.17))
+						mats["lid"].roughness = 0.75 if is_low else (0.60 if use_ultra else 0.58)
 					if mats.has("groove") and mats["groove"] is StandardMaterial3D:
 						mats["groove"].albedo_color = Color(0.07, 0.12, 0.08) if is_low else Color(0.05, 0.11, 0.06)
 						mats["groove"].roughness = 0.85 if is_low else 0.70

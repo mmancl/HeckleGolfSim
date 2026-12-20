@@ -1441,7 +1441,7 @@ func _setup_hud() -> void:
 	right_panel.anchor_right = 1.0
 	right_panel.anchor_top = 0.0
 	right_panel.anchor_bottom = 1.0
-	right_panel.offset_left = -280
+	right_panel.offset_left = -296
 	right_panel.offset_top = 144
 	right_panel.offset_right = -24
 	right_panel.offset_bottom = -96
@@ -1453,6 +1453,7 @@ func _setup_hud() -> void:
 	toggles_scroll = ScrollContainer.new()
 	toggles_scroll.name = "TogglesScroll"
 	toggles_scroll.visible = false
+	toggles_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	toggles_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	toggles_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	toggles_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
@@ -1462,8 +1463,8 @@ func _setup_hud() -> void:
 	toggles_container = VBoxContainer.new()
 	toggles_container.name = "TogglesContainer"
 	toggles_container.add_theme_constant_override("separation", 12)
-	toggles_container.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
-	toggles_container.custom_minimum_size = Vector2(256, 0)
+	toggles_container.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toggles_container.custom_minimum_size = Vector2(220, 0)
 	
 	hide_helpers_btn.pressed.connect(func():
 		var new_vis = not toggles_scroll.visible
@@ -1471,6 +1472,7 @@ func _setup_hud() -> void:
 	)
 	
 	toggles_scroll.add_child(toggles_container)
+	ThemeManager.pad_scroll_content(toggles_scroll, 36)
 	right_panel.add_child(toggles_scroll)
 
 	var v_bar = toggles_scroll.get_v_scroll_bar()
@@ -1529,10 +1531,11 @@ func _setup_hud() -> void:
 	# --- Immersion Menu Submenu ---
 	imm_menu_btn = Button.new()
 	imm_menu_btn.name = "ImmersionMenuButton"
-	imm_menu_btn.text = "🎭 Immersion Menu"
+	imm_menu_btn.text = "Immersion Menu"
 	imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Putting Cam, Screen Offset)"
 	imm_menu_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(imm_menu_btn, Color(0.35, 0.45, 0.6, 0.85))
+	_UIIcons.apply_button_icon(imm_menu_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
 
 	imm_menu_container = VBoxContainer.new()
 	imm_menu_container.name = "ImmersionMenuContainer"
@@ -1542,10 +1545,10 @@ func _setup_hud() -> void:
 	imm_menu_btn.pressed.connect(func():
 		imm_menu_container.visible = not imm_menu_container.visible
 		if imm_menu_container.visible:
-			imm_menu_btn.text = "🎭 Immersion Menu: OPEN"
+			imm_menu_btn.text = "Immersion Menu: OPEN"
 			apply_material_button_style(imm_menu_btn, Color(0.45, 0.55, 0.75, 0.9))
 		else:
-			imm_menu_btn.text = "🎭 Immersion Menu"
+			imm_menu_btn.text = "Immersion Menu"
 			apply_material_button_style(imm_menu_btn, Color(0.35, 0.45, 0.6, 0.85))
 		_update_helpers_scroll_layout.call_deferred()
 		call_deferred("_update_hud_focus_neighbors")
@@ -1557,11 +1560,12 @@ func _setup_hud() -> void:
 	tension_btn = Button.new()
 	tension_btn.name = "SuspenseToggleButton"
 	var is_tension_on = GlobalSettings.range_settings.tension_effects_enabled.value if has_node("/root/GlobalSettings") else true
-	tension_btn.text = "💓 Suspense: ON" if is_tension_on else "💓 Suspense: OFF"
+	tension_btn.text = "Suspense: ON" if is_tension_on else "Suspense: OFF"
 	tension_btn.tooltip_text = "Toggle Suspense Heartbeat & Tunnel Vision in Course Play"
 	tension_btn.custom_minimum_size = Vector2(180, 56)
 	var initial_tension_color = Color(0.75, 0.2, 0.3, 0.85) if is_tension_on else Color(0.5, 0.5, 0.5, 0.85)
 	apply_material_button_style(tension_btn, initial_tension_color)
+	_UIIcons.apply_button_icon(tension_btn, "eye", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	tension_btn.pressed.connect(func():
 		if has_node("/root/GlobalSettings"):
 			var new_val = not GlobalSettings.range_settings.tension_effects_enabled.value
@@ -1570,10 +1574,10 @@ func _setup_hud() -> void:
 			if not new_val and has_node("/root/TensionManager"):
 				TensionManager.stop_tension(true, true)
 			if new_val:
-				tension_btn.text = "💓 Suspense: ON"
+				tension_btn.text = "Suspense: ON"
 				apply_material_button_style(tension_btn, Color(0.75, 0.2, 0.3, 0.85))
 			else:
-				tension_btn.text = "💓 Suspense: OFF"
+				tension_btn.text = "Suspense: OFF"
 				apply_material_button_style(tension_btn, Color(0.5, 0.5, 0.5, 0.85))
 	)
 	imm_menu_container.add_child(tension_btn)
@@ -1583,11 +1587,12 @@ func _setup_hud() -> void:
 	announcer_btn.name = "AnnouncerToggleButton"
 	var announcer_node = get_node_or_null("/root/AnnouncerEngine")
 	var is_announcer_on = announcer_node.get("AnnouncerCoursePlay") if announcer_node != null else true
-	announcer_btn.text = "🎙 Announcer: ON" if is_announcer_on else "🎙 Announcer: MUTED"
+	announcer_btn.text = "Announcer: ON" if is_announcer_on else "Announcer: MUTED"
 	announcer_btn.tooltip_text = "Toggle Announcer Commentary"
 	announcer_btn.custom_minimum_size = Vector2(180, 56)
 	var initial_ann_color = Color(0.2, 0.6, 0.3, 0.85) if is_announcer_on else Color(0.5, 0.5, 0.5, 0.85)
 	apply_material_button_style(announcer_btn, initial_ann_color)
+	_UIIcons.apply_button_icon(announcer_btn, "volume_on", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	announcer_btn.pressed.connect(func():
 		var a = get_node_or_null("/root/AnnouncerEngine")
 		if a != null:
@@ -1596,23 +1601,30 @@ func _setup_hud() -> void:
 			a.set("AnnouncerCoursePlay", new_val)
 			GlobalSettings.save_settings()
 			if new_val:
-				announcer_btn.text = "🎙 Announcer: ON"
+				announcer_btn.text = "Announcer: ON"
 				apply_material_button_style(announcer_btn, Color(0.2, 0.6, 0.3, 0.85))
 				a.call("SpeakHecklesEnabled")
 			else:
-				announcer_btn.text = "🎙 Announcer: MUTED"
+				announcer_btn.text = "Announcer: MUTED"
 				apply_material_button_style(announcer_btn, Color(0.5, 0.5, 0.5, 0.85))
 				a.call("SpeakHecklesDisabled")
 	)
 	imm_menu_container.add_child(announcer_btn)
 
-	# Putting Cam Toggle Button
+	# Putting Cam Toggle Row (with explicit Setup gear button)
+	var putting_cam_row := HBoxContainer.new()
+	putting_cam_row.name = "PuttingCamRow"
+	putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	putting_cam_row.add_theme_constant_override("separation", 6)
+
 	putting_cam_btn = Button.new()
 	putting_cam_btn.name = "PuttingCamButton"
 	putting_cam_btn.text = "Putting Cam: OFF"
 	_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	putting_cam_btn.tooltip_text = "Toggle Putting Camera (Right-click for Setup)"
-	putting_cam_btn.custom_minimum_size = Vector2(180, 56)
+	putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
+	putting_cam_btn.custom_minimum_size = Vector2(0, 56)
+	putting_cam_btn.clip_text = true
+	putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
 	putting_cam_btn.pressed.connect(func():
 		if range_ui != null and range_ui.has_method("is_putting_camera_enabled"):
@@ -1635,8 +1647,73 @@ func _setup_hud() -> void:
 				range_ui.call("open_camera_setup", true)
 				get_viewport().set_input_as_handled()
 	)
-	imm_menu_container.add_child(putting_cam_btn)
+	putting_cam_row.add_child(putting_cam_btn)
+
+	var putting_setup_btn := Button.new()
+	putting_setup_btn.name = "PuttingCamSetupButton"
+	putting_setup_btn.text = ""
+	putting_setup_btn.tooltip_text = "Putting Camera Setup"
+	putting_setup_btn.custom_minimum_size = Vector2(42, 56)
+	putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	apply_material_button_style(putting_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
+	_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	putting_setup_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("open_camera_setup"):
+			range_ui.call("open_camera_setup", true)
+	)
+	putting_cam_row.add_child(putting_setup_btn)
+
+	imm_menu_container.add_child(putting_cam_row)
 	_update_course_putting_cam_btn_state()
+
+	# Ball Impact Cam Toggle Row (with explicit Setup gear button)
+	var ball_cam_row := HBoxContainer.new()
+	ball_cam_row.name = "BallCamRow"
+	ball_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ball_cam_row.add_theme_constant_override("separation", 6)
+
+	var ball_cam_btn := Button.new()
+	ball_cam_btn.name = "BallCamButton"
+	ball_cam_btn.text = "Ball Cam: OFF"
+	_UIIcons.apply_button_icon(ball_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	ball_cam_btn.tooltip_text = "Toggle Ball / Clubface Impact Camera (Click gear icon for Setup)"
+	ball_cam_btn.custom_minimum_size = Vector2(0, 56)
+	ball_cam_btn.clip_text = true
+	ball_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply_material_button_style(ball_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+	ball_cam_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("is_ball_camera_enabled"):
+			var enabled: bool = bool(range_ui.call("is_ball_camera_enabled"))
+			var minimized: bool = range_ui.has_method("is_ball_camera_minimized") and bool(range_ui.call("is_ball_camera_minimized"))
+			if not enabled:
+				range_ui.call("set_ball_camera_visible", true)
+			elif minimized and range_ui.has_method("restore_ball_camera"):
+				range_ui.call("restore_ball_camera")
+			else:
+				range_ui.call("set_ball_camera_visible", false)
+	)
+	if range_ui != null and range_ui.has_signal("ball_cam_enabled_changed"):
+		range_ui.ball_cam_enabled_changed.connect(func(is_on: bool):
+			ball_cam_btn.text = "Ball Cam: ON" if is_on else "Ball Cam: OFF"
+			apply_material_button_style(ball_cam_btn, Color(0.2, 0.6, 0.3, 0.85) if is_on else Color(0.35, 0.35, 0.35, 0.85))
+		)
+	ball_cam_row.add_child(ball_cam_btn)
+
+	var ball_setup_btn := Button.new()
+	ball_setup_btn.name = "BallCamSetupButton"
+	ball_setup_btn.text = ""
+	ball_setup_btn.tooltip_text = "Ball Impact Camera Setup"
+	ball_setup_btn.custom_minimum_size = Vector2(42, 56)
+	ball_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	apply_material_button_style(ball_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
+	_UIIcons.apply_button_icon(ball_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	ball_setup_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("open_ball_camera_setup"):
+			range_ui.call("open_ball_camera_setup")
+	)
+	ball_cam_row.add_child(ball_setup_btn)
+
+	imm_menu_container.add_child(ball_cam_row)
 
 	# Tee-shot flight view toggle
 	var tee_shot_view_btn := Button.new()
@@ -1707,13 +1784,21 @@ func _setup_hud() -> void:
 	toggles_container.add_child(train_menu_btn)
 	toggles_container.add_child(train_menu_container)
 
-	# Golfer Cam Toggle Button
+	# Golfer Cam Toggle Row (with explicit Setup gear button)
+	var golfer_cam_row := HBoxContainer.new()
+	golfer_cam_row.name = "GolferCamRow"
+	golfer_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	golfer_cam_row.add_theme_constant_override("separation", 6)
+
 	golfer_cam_btn = Button.new()
 	golfer_cam_btn.name = "GolferCamButton"
-	golfer_cam_btn.text = "📹 Golfer Cam: OFF"
-	golfer_cam_btn.tooltip_text = "Toggle Golfer Camera (Right-click for Setup)"
-	golfer_cam_btn.custom_minimum_size = Vector2(180, 56)
+	golfer_cam_btn.text = "Golfer Cam: OFF"
+	golfer_cam_btn.tooltip_text = "Toggle Golfer Camera (Click gear icon for Setup)"
+	golfer_cam_btn.custom_minimum_size = Vector2(0, 56)
+	golfer_cam_btn.clip_text = true
+	golfer_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	apply_material_button_style(golfer_cam_btn, Color(0.2, 0.45, 0.45, 0.85))
+	_UIIcons.apply_button_icon(golfer_cam_btn, "camera_eye", 16, ThemeManager.COLOR_TEXT_PRIMARY)
 	golfer_cam_btn.pressed.connect(func():
 		if range_ui != null:
 			var enabled = range_ui.call("is_golfer_camera_enabled") if range_ui.has_method("is_golfer_camera_enabled") else false
@@ -1735,7 +1820,23 @@ func _setup_hud() -> void:
 				range_ui.call("open_camera_setup", false)
 				get_viewport().set_input_as_handled()
 	)
-	train_menu_container.add_child(golfer_cam_btn)
+	golfer_cam_row.add_child(golfer_cam_btn)
+
+	var golfer_setup_btn := Button.new()
+	golfer_setup_btn.name = "GolferCamSetupButton"
+	golfer_setup_btn.text = ""
+	golfer_setup_btn.tooltip_text = "Golfer Camera Setup"
+	golfer_setup_btn.custom_minimum_size = Vector2(42, 56)
+	golfer_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	apply_material_button_style(golfer_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
+	_UIIcons.apply_button_icon(golfer_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	golfer_setup_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("open_camera_setup"):
+			range_ui.call("open_camera_setup", false)
+	)
+	golfer_cam_row.add_child(golfer_setup_btn)
+
+	train_menu_container.add_child(golfer_cam_row)
 	_update_course_golfer_cam_btn_state()
 
 	# Shot Analysis Toggle Button
@@ -4534,14 +4635,25 @@ func _update_hit_distance_button_state() -> void:
 		apply_material_button_style(dist_btn, Color(0.6, 0.2, 0.6, 0.85))
 
 
+func _is_hit_menu_enabled() -> bool:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs.range_settings != null:
+			if gs.range_settings.settings.has("debug_show_hit_distance") and bool(gs.range_settings.debug_show_hit_distance.value):
+				return true
+			if gs.range_settings.settings.has("demo_mode_enabled") and bool(gs.range_settings.demo_mode_enabled.value):
+				var lm := get_node_or_null("/root/LaunchMonitorManager")
+				if lm == null or not bool(lm.is_ready):
+					var st := str(lm.status).to_lower() if lm != null else ""
+					if not (st.contains("connected") and not st.contains("disconnected")) and st != "ready":
+						return true
+	return false
+
+
 func _update_hit_distance_button_visibility() -> void:
 	if dist_btn == null or not is_instance_valid(dist_btn):
 		return
-	var enabled := false
-	if has_node("/root/GlobalSettings"):
-		var gs = get_node("/root/GlobalSettings")
-		if gs.range_settings != null and gs.range_settings.settings.has("debug_show_hit_distance"):
-			enabled = bool(gs.range_settings.debug_show_hit_distance.value)
+	var enabled := _is_hit_menu_enabled()
 	dist_btn.visible = enabled
 	var menu = toggles_container.get_node_or_null("DistanceMenu") if toggles_container != null else null
 	if not enabled and menu != null and menu.visible:
@@ -4552,14 +4664,14 @@ func _update_hit_distance_button_visibility() -> void:
 
 
 func toggle_distance_menu() -> void:
-	var enabled := false
-	if has_node("/root/GlobalSettings"):
-		var gs = get_node("/root/GlobalSettings")
-		if gs.range_settings != null and gs.range_settings.settings.has("debug_show_hit_distance"):
-			enabled = bool(gs.range_settings.debug_show_hit_distance.value)
-	if not enabled:
+	if not _is_hit_menu_enabled():
 		return
 	if dist_btn != null and is_instance_valid(dist_btn):
+		var menu = toggles_container.get_node_or_null("DistanceMenu") if toggles_container != null else null
+		if toggles_scroll != null and is_instance_valid(toggles_scroll) and not toggles_scroll.visible:
+			_set_helpers_visible(true)
+			if menu != null and menu.visible:
+				return
 		dist_btn.emit_signal("pressed")
 
 
@@ -7731,7 +7843,7 @@ func _update_helpers_scroll_layout() -> void:
 		dist_shift = 220 if is_mob else 160
 
 	if not (has_node("/root/HudLayoutManager") and get_node("/root/HudLayoutManager").has_custom_layout("helpers_panel")):
-		right_panel.offset_left = -280 - shift - dist_shift
+		right_panel.offset_left = -296 - shift - dist_shift
 	_update_career_broadcast_hud_offset()
 
 
@@ -7786,9 +7898,9 @@ func update_practice_ui_visibility(is_aerial: bool) -> void:
 		if child is CanvasLayer:
 			var panel = child.get_node_or_null("RightPanel")
 			if panel != null:
-				var place_btn = panel.get_node_or_null("TogglesScroll/TogglesContainer/PlaceBallButton")
-				var prev_btn = panel.get_node_or_null("TogglesScroll/TogglesContainer/PrevHoleButton")
-				var next_btn = panel.get_node_or_null("TogglesScroll/TogglesContainer/NextHoleButton")
+				var place_btn = panel.find_child("PlaceBallButton", true, false)
+				var prev_btn = panel.find_child("PrevHoleButton", true, false)
+				var next_btn = panel.find_child("NextHoleButton", true, false)
 				if place_btn == null:
 					place_btn = panel.get_node_or_null("TogglesContainer/PlaceBallButton")
 					prev_btn = panel.get_node_or_null("TogglesContainer/PrevHoleButton")

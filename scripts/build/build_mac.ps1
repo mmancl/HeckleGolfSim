@@ -333,6 +333,41 @@ try {
     Write-Host "[WARNING] Could not check Info.plist inside zip: $_" -ForegroundColor Yellow
 }
 
+# Bundle square_camera_feed (Square Omni + Home Edition) into Heckle Golf Simulator.app/Contents/MacOS/square_camera_feed
+if ($IsMacOS) {
+    try {
+        $sqLocalBin = Join-Path $RepoRoot "addons/square_camera_feed/bin/macos/square_camera_feed"
+        $sqBuilder = Join-Path $RepoRoot "addons/square_camera_feed/build_square_camera_feed.py"
+        if (-not (Test-Path $sqLocalBin) -and (Test-Path $sqBuilder)) {
+            Write-Host "Building bundled square_camera_feed (Omni + Home Edition) for macOS..." -ForegroundColor Gray
+            & python3 $sqBuilder --install-deps
+            if ($LASTEXITCODE -ne 0) { throw "build_square_camera_feed.py exited with $LASTEXITCODE" }
+        }
+        if (Test-Path $sqLocalBin) {
+            $sqTmpDir = Join-Path ([System.IO.Path]::GetTempPath()) "sq_camera_feed_mac"
+            if (Test-Path $sqTmpDir) { Remove-Item -Path $sqTmpDir -Recurse -Force }
+            $appRel = (& unzip -Z1 $ZipOutput | Where-Object { $_ -like "*Contents/MacOS/*" } | Select-Object -First 1)
+            if ($appRel) {
+                $macOsRelDir = ($appRel -split "Contents/MacOS/")[0] + "Contents/MacOS"
+                $stageAppDir = Join-Path $sqTmpDir "stage"
+                $targetMacOsDir = Join-Path $stageAppDir $macOsRelDir
+                New-Item -ItemType Directory -Path $targetMacOsDir -Force | Out-Null
+                Copy-Item -Path $sqLocalBin -Destination (Join-Path $targetMacOsDir "square_camera_feed") -Force
+                & chmod +x (Join-Path $targetMacOsDir "square_camera_feed")
+                Push-Location $stageAppDir
+                & zip -u $ZipOutput (Join-Path $macOsRelDir "square_camera_feed") | Out-Null
+                Pop-Location
+                Write-Host "[OK] Bundled square_camera_feed (Omni + Home Edition) into macOS .app Contents/MacOS/." -ForegroundColor Green
+            }
+            Remove-Item -Path $sqTmpDir -Recurse -Force -ErrorAction SilentlyContinue
+        } else {
+            Write-Host "[WARNING] macOS square_camera_feed binary not found at $sqLocalBin" -ForegroundColor Yellow
+        }
+    } catch {
+        Write-Host "[WARNING] Could not bundle square_camera_feed for macOS: $_" -ForegroundColor Yellow
+    }
+}
+
 $fileItem = Get-Item $ZipOutput
 $sizeMB = [math]::Round($fileItem.Length / 1MB, 2)
 

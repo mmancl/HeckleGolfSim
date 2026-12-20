@@ -47,6 +47,12 @@ var _shot_active := false
 var _rearm_feedback_timer := 0.0
 var _last_rendered_ready := false
 var _last_rendered_visible := false
+var _last_rendered_connected := false
+var _demo_actions_hbox: HBoxContainer = null
+var _connect_lm_btn: Button = null
+var _hit_test_btn: Button = null
+var _controls_hint_layer: MarginContainer = null
+var _controls_hint_panel: PanelContainer = null
 
 var _sensor_pos_x := 0
 var _sensor_pos_y := 0
@@ -84,6 +90,7 @@ func _on_lm_hit_ball(_data: Dictionary) -> void:
 func notify_shot_started() -> void:
 	_shot_active = true
 	_ball_moving_prev = true
+	_dismiss_controls_hint()
 	if visible:
 		visible = false
 		_stop_pulse_animation()
@@ -359,7 +366,7 @@ func _setup_ui() -> void:
 
 	_status_label = Label.new()
 	_status_label.text = "BALL READY"
-	ThemeManager.apply_ui_font(_status_label, 12, "bold")
+	ThemeManager.apply_ui_font(_status_label, 13, "bold")
 	_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
 	text_vbox.add_child(_status_label)
 
@@ -369,8 +376,225 @@ func _setup_ui() -> void:
 	_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SUCCESS)
 	text_vbox.add_child(_sub_label)
 
+	# Disconnected / Demo Mode inline actions (Connect + Hit Test Shot)
+	_demo_actions_hbox = HBoxContainer.new()
+	_demo_actions_hbox.name = "DemoActionsHBox"
+	_demo_actions_hbox.add_theme_constant_override("separation", 6)
+	_demo_actions_hbox.visible = false
+	_hbox.add_child(_demo_actions_hbox)
+
+	_connect_lm_btn = Button.new()
+	_connect_lm_btn.name = "InlineConnectLMButton"
+	_connect_lm_btn.text = "Connect"
+	_connect_lm_btn.focus_mode = Control.FOCUS_NONE
+	ThemeManager.apply_secondary_button_style(_connect_lm_btn, 6)
+	_connect_lm_btn.custom_minimum_size = Vector2(84, 34)
+	ThemeManager.apply_ui_font(_connect_lm_btn, 12, "bold")
+	_connect_lm_btn.pressed.connect(_on_inline_connect_pressed)
+	_demo_actions_hbox.add_child(_connect_lm_btn)
+
+	_hit_test_btn = Button.new()
+	_hit_test_btn.name = "InlineHitTestShotButton"
+	_hit_test_btn.text = "Hit Test Shot"
+	_hit_test_btn.focus_mode = Control.FOCUS_NONE
+	ThemeManager.apply_primary_button_style(_hit_test_btn, 6)
+	_hit_test_btn.custom_minimum_size = Vector2(114, 34)
+	ThemeManager.apply_ui_font(_hit_test_btn, 12, "bold")
+	_hit_test_btn.pressed.connect(_on_inline_hit_test_shot_pressed)
+	_demo_actions_hbox.add_child(_hit_test_btn)
+
 	# Setup Visual Ball Placement Box UI directly under the ready badge
 	_setup_placement_box_ui()
+	_setup_controls_hint_ui()
+
+
+func _setup_controls_hint_ui() -> void:
+	_controls_hint_layer = MarginContainer.new()
+	_controls_hint_layer.name = "ControlsHintMargin"
+	_controls_hint_layer.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_controls_hint_layer.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	_controls_hint_layer.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controls_hint_layer.add_theme_constant_override("margin_bottom", 70)
+	_controls_hint_layer.visible = false
+	add_child(_controls_hint_layer)
+
+	var center := CenterContainer.new()
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_controls_hint_layer.add_child(center)
+
+	_controls_hint_panel = PanelContainer.new()
+	_controls_hint_panel.name = "ControlsHintPanel"
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.045, 0.075, 0.12, 0.90)
+	st.border_color = Color(ThemeManager.COLOR_ACCENT_CYAN.r, ThemeManager.COLOR_ACCENT_CYAN.g, ThemeManager.COLOR_ACCENT_CYAN.b, 0.45)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(999)
+	st.content_margin_left = 16
+	st.content_margin_right = 10
+	st.content_margin_top = 6
+	st.content_margin_bottom = 6
+	_controls_hint_panel.add_theme_stylebox_override("panel", st)
+	center.add_child(_controls_hint_panel)
+
+	var hb := HBoxContainer.new()
+	hb.add_theme_constant_override("separation", 12)
+	_controls_hint_panel.add_child(hb)
+
+	var lbl := Label.new()
+	lbl.text = "← → Aim   •   ↑ ↓ Change Club   •   Tab Flyover   •   Esc Menu"
+	ThemeManager.apply_ui_font(lbl, 12, "semibold")
+	lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	hb.add_child(lbl)
+
+	var dismiss_btn := Button.new()
+	dismiss_btn.name = "DismissControlsHintButton"
+	dismiss_btn.text = "Got it"
+	dismiss_btn.custom_minimum_size = Vector2(56, 24)
+	dismiss_btn.focus_mode = Control.FOCUS_NONE
+	ThemeManager.apply_secondary_button_style(dismiss_btn, 999)
+	ThemeManager.apply_ui_font(dismiss_btn, 11, "bold")
+	dismiss_btn.pressed.connect(_dismiss_controls_hint)
+	hb.add_child(dismiss_btn)
+
+
+func _dismiss_controls_hint() -> void:
+	if _controls_hint_layer != null:
+		_controls_hint_layer.visible = false
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "has_seen_controls_hint" in gs.range_settings:
+			if not bool(gs.range_settings.has_seen_controls_hint.value):
+				gs.range_settings.has_seen_controls_hint.value = true
+				gs.save_settings()
+
+
+func _should_show_controls_hint() -> bool:
+	if _current_layout != ScreenLayout.TOP_CENTER_UNDER_AIM:
+		return false
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "has_seen_controls_hint" in gs.range_settings:
+			return not bool(gs.range_settings.has_seen_controls_hint.value)
+	return false
+
+
+func _is_demo_mode_enabled() -> bool:
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "demo_mode_enabled" in gs.range_settings:
+			return bool(gs.range_settings.demo_mode_enabled.value)
+	return false
+
+
+func _on_inline_connect_pressed() -> void:
+	var scene := _get_active_scene()
+	if scene == null:
+		return
+	if scene.get_node_or_null("InGameLaunchMonitorModal") != null:
+		return
+	var modal_scene = load("res://UI/LaunchMonitorConnectModal/launch_monitor_connect_modal.tscn")
+	if modal_scene != null:
+		var modal = modal_scene.instantiate()
+		modal.name = "InGameLaunchMonitorModal"
+		var cl := CanvasLayer.new()
+		cl.name = "InGameLaunchMonitorModalLayer"
+		cl.layer = 120
+		cl.add_child(modal)
+		scene.add_child(cl)
+		if modal.has_signal("closed"):
+			modal.closed.connect(func():
+				if is_instance_valid(cl):
+					cl.queue_free()
+				_refresh_layout_and_display(true)
+			)
+
+
+func _resolve_distance_menu(scene: Node) -> Node:
+	if scene == null:
+		return null
+
+	# 1. CoursePlay directly as scene root OR as child MultiplayerController (standard course play)
+	var cp: Node = null
+	if "toggles_container" in scene and scene.get("toggles_container") != null:
+		cp = scene
+	else:
+		var mp = scene.find_child("MultiplayerController", true, false)
+		if mp != null and "toggles_container" in mp and mp.get("toggles_container") != null:
+			cp = mp
+
+	if cp != null:
+		var cp_menu: Node = cp.get("toggles_container").get_node_or_null("DistanceMenu")
+		if cp_menu != null:
+			var ci = cp.get("course_instance")
+			var ball = cp.get("active_ball")
+			if ball == null and ci != null and ci.has_node("Player"):
+				ball = ci.get_node("Player").get("ball")
+			cp_menu.set("course_node", ci)
+			cp_menu.set("current_ball_node", ball)
+			if ci != null and "aim_target_pos" in ci:
+				cp_menu.set("aim_target_node", ci.get("aim_target_pos"))
+			return cp_menu
+
+	# 2. Driving Range (RangeUI -> DistanceMenu)
+	var rui = scene.find_child("RangeUI", true, false)
+	if rui != null:
+		var rui_menu: Node = rui.find_child("DistanceMenu", true, false)
+		if rui_menu != null:
+			var p = rui.get_parent()
+			rui_menu.set("course_node", p)
+			if p != null and p.has_node("Player"):
+				rui_menu.set("current_ball_node", p.get_node("Player").get("ball"))
+			if p != null and "aim_target_pos" in p:
+				rui_menu.set("aim_target_node", p.get("aim_target_pos"))
+			return rui_menu
+
+	# 3. Last-resort lookup for any DistanceMenu in the active scene
+	return scene.find_child("DistanceMenu", true, false)
+
+
+func _on_inline_hit_test_shot_pressed() -> void:
+	if is_ball_in_flight():
+		return
+	if has_node("/root/GlobalSettings"):
+		var gs = get_node("/root/GlobalSettings")
+		if gs != null and gs.get("range_settings") != null and "demo_mode_enabled" in gs.range_settings:
+			if not bool(gs.range_settings.demo_mode_enabled.value):
+				gs.range_settings.demo_mode_enabled.value = true
+				gs.save_settings()
+
+	var scene := _get_active_scene()
+	if scene == null:
+		return
+
+	# Find DistanceMenu on CoursePlay (including child MultiplayerController) or RangeUI
+	# and immediately fire Hit Aim Distance with the selected club without opening the menu
+	var dist_menu: Node = _resolve_distance_menu(scene)
+	if dist_menu != null and dist_menu.has_method("_on_hit_aim_distance"):
+		dist_menu.call("_on_hit_aim_distance")
+		return
+
+	# Minigames with their own target-distance test shot handler
+	if scene.has_method("trigger_test_shot"):
+		scene.call("trigger_test_shot")
+		return
+	if scene.has_method("_trigger_test_shot"):
+		scene.call("_trigger_test_shot")
+		return
+
+	# Fallback for scenes without DistanceMenu or target-shot hook: inject a crisp mid-iron test shot
+	if has_node("/root/LaunchMonitorManager"):
+		var lm = get_node("/root/LaunchMonitorManager")
+		if lm != null and lm.has_signal("hit_ball"):
+			lm.emit_signal("hit_ball", {
+				"Speed": 115.0,
+				"BallSpeed": 115.0,
+				"VLA": 18.0,
+				"HLA": 0.0,
+				"TotalSpin": 5500.0,
+				"SpinAxis": 0.0,
+				"is_test_shot": true,
+				"src": "test",
+			})
 
 
 func _setup_placement_box_ui() -> void:
@@ -940,11 +1164,7 @@ func _should_indicator_be_visible(scene: Node) -> bool:
 	if _current_layout == ScreenLayout.HIDDEN or not _visible_mode:
 		return false
 
-	# 2. Hide when no launch monitor device is connected
-	if not _is_device_connected():
-		return false
-
-	# 3. Hide when the game is paused
+	# 2. Hide when the game is paused
 	var tree := get_tree()
 	if tree != null and tree.paused:
 		return false
@@ -1101,24 +1321,49 @@ func _update_display(instant: bool = false) -> void:
 			visible = false
 			_stop_pulse_animation()
 			_last_rendered_visible = false
+		if _controls_hint_layer != null:
+			_controls_hint_layer.visible = false
 		return
 
 	var visibility_just_enabled := not visible
 	visible = true
 	if _panel != null:
 		_panel.modulate.a = 1.0
-	if _placement_panel != null and is_instance_valid(_placement_panel):
-		_placement_panel.visible = _placement_guide_enabled
-		_placement_panel.modulate.a = 1.0
 
-	var ready_state_changed := (_is_ready != _last_rendered_ready) or visibility_just_enabled or not _last_rendered_visible
+	var is_conn := _is_device_connected()
+	if _placement_panel != null and is_instance_valid(_placement_panel):
+		_placement_panel.visible = is_conn and _placement_guide_enabled
+		_placement_panel.modulate.a = 1.0
+	if _demo_actions_hbox != null and is_instance_valid(_demo_actions_hbox):
+		_demo_actions_hbox.visible = not is_conn
+	if _controls_hint_layer != null and is_instance_valid(_controls_hint_layer):
+		_controls_hint_layer.visible = _should_show_controls_hint()
+
+	var ready_state_changed := (_is_ready != _last_rendered_ready) or (is_conn != _last_rendered_connected) or visibility_just_enabled or not _last_rendered_visible
 	_last_rendered_visible = true
+	_last_rendered_connected = is_conn
 
 	if ready_state_changed:
 		_last_rendered_ready = _is_ready
 		var dot_style = _dot_panel.get_theme_stylebox("panel") as StyleBoxFlat if _dot_panel != null else null
 
-		if _is_ready:
+		if not is_conn:
+			_stop_pulse_animation()
+			if _status_label != null:
+				_status_label.text = "DEMO MODE" if _is_demo_mode_enabled() else "NO LAUNCH MONITOR"
+				_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+			if _sub_label != null:
+				_sub_label.text = "HIT TEST SHOT OR CONNECT"
+				_sub_label.add_theme_color_override("font_color", ThemeManager.COLOR_ACCENT_CYAN_BRIGHT)
+			if _radar_icon != null:
+				_radar_icon.modulate = ThemeManager.COLOR_ACCENT_CYAN
+			if _glow_style != null:
+				_glow_style.bg_color = Color(0.045, 0.082, 0.130, 0.92)
+				_glow_style.border_color = Color(ThemeManager.COLOR_ACCENT_CYAN.r, ThemeManager.COLOR_ACCENT_CYAN.g, ThemeManager.COLOR_ACCENT_CYAN.b, 0.72)
+				_glow_style.shadow_color = Color(0, 0, 0, 0.35)
+			if dot_style:
+				dot_style.bg_color = ThemeManager.COLOR_ACCENT_CYAN
+		elif _is_ready:
 			_rearm_feedback_timer = 0.0
 			if _status_label != null:
 				_status_label.text = "BALL READY"
@@ -1175,7 +1420,10 @@ func _on_status_badge_gui_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			trigger_manual_rearm()
+			if not _is_device_connected():
+				_on_inline_connect_pressed()
+			else:
+				trigger_manual_rearm()
 
 
 func trigger_manual_rearm() -> void:

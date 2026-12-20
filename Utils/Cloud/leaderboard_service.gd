@@ -224,7 +224,8 @@ static func compute_period_stats(
 			longest_pt = m_pt
 
 		var is_finished: bool = bool(m.get("is_finished", true))
-		if is_finished:
+		var m_test_shots: int = int(m.get("test_shots_used", 0))
+		if is_finished and m_test_shots == 0:
 			matches_played += 1
 			if bool(m.get("is_winner", false)):
 				wins += 1
@@ -257,7 +258,11 @@ static func compute_period_stats(
 				var shot_t: int = int(s.get("t", 0))
 				if shot_t < period_start:
 					continue
-				var src: String = str(s.get("src", ""))
+				if bool(s.get("is_test_shot", false)) or bool(s.get("is_hit_distance_shot", false)) or bool(s.get("is_simulated", false)):
+					continue
+				var src: String = str(s.get("src", "")).strip_edges().to_lower()
+				if src in ["test", "hit_distance", "sim", "simulated"]:
+					continue
 				if src == "lm" or src.is_empty():
 					var shot_yds: float = float(s.get("TotalDistance", s.get("CarryDistance", 0.0))) * 1.09361
 					if shot_yds > longest_dr and shot_yds <= 450.0:
@@ -270,6 +275,10 @@ static func compute_period_stats(
 					continue
 				var shot_t: int = int(s.get("t", 0))
 				if shot_t < period_start:
+					continue
+				if bool(s.get("is_test_shot", false)) or bool(s.get("is_hit_distance_shot", false)) or bool(s.get("is_simulated", false)):
+					continue
+				if str(s.get("src", "")).strip_edges().to_lower() in ["test", "hit_distance", "sim", "simulated"]:
 					continue
 				var was_holed: bool = bool(s.get("holed", s.get("is_holed", false)))
 				if was_holed:

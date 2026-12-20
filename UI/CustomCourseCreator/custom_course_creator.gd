@@ -430,7 +430,7 @@ func _on_fallback_canvas_draw() -> void:
 	var hole_name_str = hole_entry["key"]
 
 	var center = size / 2.0
-	var font = ThemeDB.fallback_font
+	var font = ThemeManager.get_ui_font("semibold")
 
 	# Background dark green pad
 	var bg_rect = Rect2(Vector2.ZERO, size)

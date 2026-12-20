@@ -23,6 +23,9 @@ var _align_slider: HSlider = null
 enum PickerMode { NONE, PICK_BALL, PICK_BACKGROUND }
 
 const MJPEGStreamReaderClass = preload("res://UI/PuttingCamera/mjpeg_stream_reader.gd")
+const CameraPopoutWindowClass = preload("res://scripts/cameras/camera_window.gd")
+
+var _popout_window: Window = null
 
 var _picker_mode: PickerMode = PickerMode.NONE
 var _color_profile: PuttingColorProfile = null
@@ -169,6 +172,25 @@ func _notification(what: int) -> void:
 			var is_desk_active = bridge != null and bridge.has_method("is_desktop_camera_active") and bridge.is_desktop_camera_active()
 			if not is_desk_active:
 				_update_camera_feed(true)
+
+
+func _pop_out_window() -> void:
+	if _popout_window != null and is_instance_valid(_popout_window):
+		return
+	_popout_window = CameraPopoutWindowClass.new("putter", "Putting Camera")
+	_popout_window.dock_requested.connect(func(_id: String):
+		if _popout_window != null and is_instance_valid(_popout_window):
+			_popout_window.queue_free()
+		_popout_window = null
+		if _panel != null and _is_active and not _is_minimized:
+			_panel.visible = true
+	)
+	get_tree().root.add_child(_popout_window)
+	if _camera_feed_rect != null:
+		_popout_window.bind_texture(_camera_feed_rect.texture, _camera_feed_rect.material)
+	if _panel != null:
+		_panel.visible = false
+	_popout_window.popup()
 
 
 func _exit_tree() -> void:
@@ -330,6 +352,16 @@ func _build_ui() -> void:
 	_apply_btn_style(_camera_flip_btn, Color(0.2, 0.4, 0.6, 0.9))
 	_camera_flip_btn.pressed.connect(_on_flip_camera_pressed)
 	header.add_child(_camera_flip_btn)
+
+	# Pop-Out Button
+	var popout_btn := Button.new()
+	popout_btn.name = "PopoutButton"
+	popout_btn.text = "↗"
+	popout_btn.tooltip_text = "Pop out Putting Cam to separate monitor window"
+	popout_btn.custom_minimum_size = Vector2(44, 44) if is_mob else Vector2(32, 32)
+	_apply_btn_style(popout_btn, Color(0.18, 0.34, 0.52, 0.9))
+	popout_btn.pressed.connect(_pop_out_window)
+	header.add_child(popout_btn)
 
 	# Minimize Button
 	_camera_minimize_btn = Button.new()

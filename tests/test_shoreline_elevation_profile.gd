@@ -137,6 +137,98 @@ func _init() -> void:
 	print("  PASS: Shoreline reeds strictly excluded from cart paths and bridge crossings (all %d reeds >= 1.95m clearance)." % bridge_reeds_count)
 	bridge_scene.queue_free()
 
+	# 4. Test tee box & green exclusion when right up against water shoreline
+	var tee_scene := Node3D.new()
+	tee_scene.name = "TestTeeShorelineScene"
+	root.add_child(tee_scene)
+
+	var tee_water := StaticBody3D.new()
+	tee_water.name = "water_Static_tee_test"
+	tee_water.set_meta("is_water", true)
+	tee_water.set_meta("water_points", water_pts)
+	var tw_col := CollisionShape3D.new()
+	var tw_concave := ConcavePolygonShape3D.new()
+	tw_concave.set_faces(faces)
+	tw_col.shape = tw_concave
+	tee_water.add_child(tw_col)
+	tee_scene.add_child(tee_water)
+
+	# Place a tee box (ConcavePolygonShape3D, just like OSM courses) right up against the X=0 edge of the pond:
+	# X in [-8.0, 0.0], Z in [10.0, 30.0]
+	var tee_body := StaticBody3D.new()
+	tee_body.name = "tee_Static_explicit_hole2"
+	tee_body.set_meta("surface_type", 0)
+	var tee_col := CollisionShape3D.new()
+	var tee_concave := ConcavePolygonShape3D.new()
+	tee_concave.set_faces(PackedVector3Array([
+		Vector3(-8.0, 0.0, 10.0), Vector3(0.0, 0.0, 10.0), Vector3(0.0, 0.0, 30.0),
+		Vector3(-8.0, 0.0, 10.0), Vector3(0.0, 0.0, 30.0), Vector3(-8.0, 0.0, 30.0)
+	]))
+	tee_col.shape = tee_concave
+	tee_body.add_child(tee_col)
+	tee_scene.add_child(tee_body)
+
+	var tee_reeds_count := CourseDetailEnhancerScript._build_shoreline_reeds(tee_scene, height_info, false)
+	assert(tee_reeds_count > 0, "Shoreline reeds must still generate on unmowed banks away from tee box")
+	assert(tee_reeds_count < reed_count, "Reeds encroaching on tee box must be excluded (%d < %d)" % [tee_reeds_count, reed_count])
+
+	var tee_mmi := tee_scene.get_node("ShorelineReedsMultiMesh") as MultiMeshInstance3D
+	var t_mm := tee_mmi.multimesh
+	var t_has_buf := t_mm.buffer.size() >= t_mm.instance_count * 16
+	var tee_rect := Rect2(-8.0, 10.0, 8.0, 20.0)
+	for i in range(t_mm.instance_count):
+		var rx: float = t_mm.buffer[i * 16 + 3] if t_has_buf else t_mm.get_instance_transform(i).origin.x
+		var rz: float = t_mm.buffer[i * 16 + 11] if t_has_buf else t_mm.get_instance_transform(i).origin.z
+		var clamped_x := clampf(rx, tee_rect.position.x, tee_rect.end.x)
+		var clamped_z := clampf(rz, tee_rect.position.y, tee_rect.end.y)
+		var dist_to_tee := Vector2(rx, rz).distance_to(Vector2(clamped_x, clamped_z))
+		assert(dist_to_tee >= CourseDetailEnhancerScript.REED_TEE_CLEARANCE_M - 0.01, "Reed %d at (%.2f, %.2f) encroaches within %.2fm of tee box (must be >= %.2fm)" % [i, rx, rz, dist_to_tee, CourseDetailEnhancerScript.REED_TEE_CLEARANCE_M])
+	assert(int(tee_mmi.get_meta("reeds_version", 0)) == CourseDetailEnhancerScript.CURRENT_REEDS_VERSION, "Freshly built reeds must be tagged with CURRENT_REEDS_VERSION")
+	print("  PASS: Shoreline reeds strictly excluded from tee box adjacent to water (all %d reeds >= %.2fm clearance)." % [tee_reeds_count, CourseDetailEnhancerScript.REED_TEE_CLEARANCE_M])
+	tee_scene.queue_free()
+
+	# 5. Test in-place pruning of previously baked v3 reeds when a tee box is present
+	var prune_scene := Node3D.new()
+	prune_scene.name = "TestPruneBakedReedsScene"
+	root.add_child(prune_scene)
+	var prune_water := StaticBody3D.new()
+	prune_water.name = "water_Static_prune_test"
+	prune_water.set_meta("is_water", true)
+	prune_water.set_meta("water_points", water_pts)
+	var pw_col := CollisionShape3D.new()
+	var pw_concave := ConcavePolygonShape3D.new()
+	pw_concave.set_faces(faces)
+	pw_col.shape = pw_concave
+	prune_water.add_child(pw_col)
+	prune_scene.add_child(prune_water)
+
+	# Build reeds BEFORE adding tee box (simulates legacy v3 baked course)
+	var initial_baked_count := CourseDetailEnhancerScript._build_shoreline_reeds(prune_scene, height_info, false)
+	var baked_mmi := prune_scene.get_node("ShorelineReedsMultiMesh") as MultiMeshInstance3D
+	baked_mmi.set_meta("reeds_version", 3)
+
+	# Now add the tee box and run prune_shoreline_reeds_on_playable_surfaces
+	var prune_tee := StaticBody3D.new()
+	prune_tee.name = "tee_Static_explicit_baked"
+	prune_tee.set_meta("surface_type", 0)
+	var pt_col := CollisionShape3D.new()
+	var pt_concave := ConcavePolygonShape3D.new()
+	pt_concave.set_faces(PackedVector3Array([
+		Vector3(-8.0, 0.0, 10.0), Vector3(0.0, 0.0, 10.0), Vector3(0.0, 0.0, 30.0),
+		Vector3(-8.0, 0.0, 10.0), Vector3(0.0, 0.0, 30.0), Vector3(-8.0, 0.0, 30.0)
+	]))
+	pt_col.shape = pt_concave
+	prune_tee.add_child(pt_col)
+	prune_scene.add_child(prune_tee)
+
+	var pruned := CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(prune_scene)
+	assert(pruned > 0, "Pruning legacy v3 reeds must remove encroaching tee-box reeds (pruned=%d)" % pruned)
+	assert(baked_mmi.multimesh.instance_count == initial_baked_count - pruned, "MultiMesh instance_count must reflect pruned count")
+	assert(int(baked_mmi.get_meta("reeds_version", 0)) == CourseDetailEnhancerScript.CURRENT_REEDS_VERSION, "Pruned reeds must be upgraded to CURRENT_REEDS_VERSION")
+	assert(CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(prune_scene) == 0, "Subsequent prune call must be a no-op once upgraded")
+	print("  PASS: Legacy v3 baked reeds pruned cleanly on load (%d removed, %d remaining)." % [pruned, baked_mmi.multimesh.instance_count])
+	prune_scene.queue_free()
+
 	scene_root.queue_free()
 	print("=======================================================")
 	print("ALL SHORELINE PROFILE & WATER EXCLUSION TESTS PASSED! 🎉")

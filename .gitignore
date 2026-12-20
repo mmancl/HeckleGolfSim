@@ -98,6 +98,13 @@ dev_bypass_code.txt
 
 # Cloud & Firebase secrets (never commit to public repo)
 *service_account*.json
+
+# Local-only native GDExtension & square_camera_feed source/build scripts
+# (Bundled binaries in /addons/square_camera_feed/bin/ are tracked in git; runtime shot captures are ignored)
+/native_src/
+/addons/square_camera_feed/src/
+/addons/square_camera_feed/build_square_camera_feed.py
+/addons/square_camera_feed/bin/**/shots/
 *firebase_sa*.json
 *credentials*.json
 .env

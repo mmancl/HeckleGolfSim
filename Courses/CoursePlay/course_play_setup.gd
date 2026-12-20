@@ -49,7 +49,13 @@ var mode_scramble_btn: Button
 var mode_2v2_btn: Button
 var mode_skins_btn: Button
 var mode_closest_btn: Button
+var mode_practice_btn: Button
 var mode_desc_lbl: Label
+var _turn_order_panel: PanelContainer = null
+var _match_rules_btn: Button = null
+var _match_rules_drawer: VBoxContainer = null
+var _quick_round_btn: Button = null
+var _quick_practice_btn: Button = null
 var team_assignments: Dictionary = {}
 
 var selected_turn_order: String = "Stay Up"
@@ -147,9 +153,9 @@ func _ready() -> void:
 
 	create_custom_btn = Button.new()
 	create_custom_btn.name = "CreateCustomButton"
-	create_custom_btn.text = "CUSTOM COURSE CREATOR"
+	create_custom_btn.text = "Create Course"
 	create_custom_btn.focus_mode = Control.FOCUS_ALL
-	create_custom_btn.custom_minimum_size = Vector2(210, 42)
+	create_custom_btn.custom_minimum_size = Vector2(156, 42)
 	ThemeManager.apply_secondary_button_style(create_custom_btn, 999)
 	ThemeManager.apply_ui_font(create_custom_btn, 13, "bold")
 	_UIIcons.apply_button_icon(create_custom_btn, "plus", 16, ThemeManager.COLOR_ACCENT_EMERALD)
@@ -158,9 +164,9 @@ func _ready() -> void:
 
 	_download_btn = Button.new()
 	_download_btn.name = "DownloadCourseButton"
-	_download_btn.text = "OSM WORLD DOWNLOADER"
+	_download_btn.text = "Download Real-World Course"
 	_download_btn.focus_mode = Control.FOCUS_ALL
-	_download_btn.custom_minimum_size = Vector2(215, 42)
+	_download_btn.custom_minimum_size = Vector2(238, 42)
 	ThemeManager.apply_secondary_button_style(_download_btn, 999)
 	ThemeManager.apply_ui_font(_download_btn, 13, "bold")
 	_UIIcons.apply_button_icon(_download_btn, "globe", 16, ThemeManager.COLOR_ACCENT_CYAN)
@@ -213,7 +219,7 @@ func _ready() -> void:
 	_search_input.clear_button_enabled = true
 	_search_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_search_input.custom_minimum_size = Vector2(0, 44)
-	_search_input.right_icon = _UIIcons.get_icon("search", 18)
+	_search_input.right_icon = _UIIcons.get_icon_exact("search", 18)
 	ThemeManager.apply_input_style(_search_input, 8)
 	ThemeManager.apply_ui_font(_search_input, 14, "regular")
 	_search_input.text_changed.connect(_on_search_text_changed)
@@ -276,31 +282,82 @@ func _ready() -> void:
 	var roster_card := _create_roster_card()
 	right_vbox.add_child(roster_card)
 
-	# 2C. All 6 Settings Groups (Preserving structural contracts)
-	var game_mode_selector := _create_game_mode_selector()
-	right_vbox.add_child(game_mode_selector)
-
-	var turn_order_selector := _create_turn_order_selector()
-	right_vbox.add_child(turn_order_selector)
-
-	var options_hbox := HBoxContainer.new()
-	options_hbox.add_theme_constant_override("separation", 12)
-	options_hbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-
+	# 2C. Primary Quick Controls (Holes + Play vs. On-Course Practice)
 	var length_selector := _create_length_selector()
-	length_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	options_hbox.add_child(length_selector)
+	right_vbox.add_child(length_selector)
+
+	var quick_mode_panel := PanelContainer.new()
+	quick_mode_panel.name = "QuickPlayModePanel"
+	ThemeManager.apply_broadcast_card_style(quick_mode_panel, Color.TRANSPARENT, false, 12, 10)
+	var qm_hbox := HBoxContainer.new()
+	qm_hbox.add_theme_constant_override("separation", 10)
+	quick_mode_panel.add_child(qm_hbox)
+	var qm_lbl := Label.new()
+	qm_lbl.text = "SESSION"
+	ThemeManager.apply_display_font(qm_lbl, 18, "bold")
+	qm_lbl.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_PRIMARY)
+	qm_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	qm_hbox.add_child(qm_lbl)
+	var qm_seg := HBoxContainer.new()
+	qm_seg.add_theme_constant_override("separation", 4)
+	qm_seg.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	qm_hbox.add_child(qm_seg)
+	_quick_round_btn = _make_setting_pill("Play Round", "flag_pin")
+	_quick_round_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quick_practice_btn = _make_setting_pill("On-Course Practice", "target_reticle")
+	_quick_practice_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_quick_round_btn.pressed.connect(func():
+		if selected_game_mode == "On-Course Practice":
+			_select_game_mode("Standard")
+	)
+	_quick_practice_btn.pressed.connect(func():
+		_select_game_mode("On-Course Practice")
+	)
+	qm_seg.add_child(_quick_round_btn)
+	qm_seg.add_child(_quick_practice_btn)
+	right_vbox.add_child(quick_mode_panel)
+
+	# 2D. Collapsible Match Rules Drawer (keeps lobby clean while preserving all settings contracts)
+	_match_rules_btn = Button.new()
+	_match_rules_btn.name = "MatchRulesDrawerToggle"
+	_match_rules_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	_match_rules_btn.focus_mode = Control.FOCUS_ALL
+	_match_rules_btn.custom_minimum_size = Vector2(0, 44)
+	_match_rules_btn.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	ThemeManager.apply_secondary_button_style(_match_rules_btn, 10)
+	ThemeManager.apply_ui_font(_match_rules_btn, 14, "semibold")
+	_UIIcons.apply_button_icon(_match_rules_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
+	right_vbox.add_child(_match_rules_btn)
+
+	_match_rules_drawer = VBoxContainer.new()
+	_match_rules_drawer.name = "MatchRulesDrawer"
+	_match_rules_drawer.add_theme_constant_override("separation", 8)
+	_match_rules_drawer.visible = false
+	right_vbox.add_child(_match_rules_drawer)
+
+	_match_rules_btn.pressed.connect(func():
+		_match_rules_drawer.visible = not _match_rules_drawer.visible
+		_update_match_rules_summary_label()
+	)
+
+	var game_mode_selector := _create_game_mode_selector()
+	_match_rules_drawer.add_child(game_mode_selector)
+
+	_turn_order_panel = _create_turn_order_selector()
+	_match_rules_drawer.add_child(_turn_order_panel)
 
 	var wind_selector := _create_wind_selector()
-	wind_selector.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	options_hbox.add_child(wind_selector)
-	right_vbox.add_child(options_hbox)
+	_match_rules_drawer.add_child(wind_selector)
 
 	var green_speed_selector := _create_green_speed_selector()
-	right_vbox.add_child(green_speed_selector)
+	_match_rules_drawer.add_child(green_speed_selector)
 
+	# Graphics quality belongs in Settings -> Graphics; keep backing node hidden so contracts stay intact
 	var quality_selector := _create_quality_selector()
-	right_vbox.add_child(quality_selector)
+	quality_selector.visible = false
+	_match_rules_drawer.add_child(quality_selector)
+
+	_update_match_rules_summary_label()
 
 	# ── 3. STICKY FOOTER LAUNCH BAR ────────────────────────────────────────────
 	var footer_bar := PanelContainer.new()
@@ -582,18 +639,18 @@ func _create_roster_card() -> PanelContainer:
 
 func _create_tee_swatch_icon(tee_name: String) -> Texture2D:
 	var c: Color = TEE_SWATCH_COLORS.get(tee_name.strip_edges().to_lower(), Color("#94A3B8"))
-	var img := Image.create(14, 14, false, Image.FORMAT_RGBA8)
-	img.fill(Color(0, 0, 0, 0))
-	for y in range(14):
-		for x in range(14):
-			var dx := float(x) - 6.5
-			var dy := float(y) - 6.5
-			var dist := sqrt(dx * dx + dy * dy)
-			if dist <= 5.2:
-				img.set_pixel(x, y, c)
-			elif dist <= 6.5:
-				img.set_pixel(x, y, Color(0.95, 0.97, 1.0, 0.7))
-	return ImageTexture.create_from_image(img)
+	var fill_hex := "#" + c.to_html(false)
+	var border_hex := "#334155" if c.get_luminance() > 0.65 else "#e2e8f0"
+	var svg := '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">' \
+		+ '<circle cx="16" cy="16" r="11" fill="%s" stroke="%s" stroke-width="2.5"/>' % [fill_hex, border_hex] \
+		+ '</svg>'
+	var img := Image.new()
+	if img.load_svg_from_string(svg, 1.0) == OK:
+		img.generate_mipmaps()
+		return ImageTexture.create_from_image(img)
+	var fallback := Image.create(16, 16, false, Image.FORMAT_RGBA8)
+	fallback.fill(c)
+	return ImageTexture.create_from_image(fallback)
 
 
 func _open_osm_download_dialog() -> void:
@@ -797,6 +854,8 @@ func _update_start_button() -> void:
 	if _roster_count_pill != null:
 		var cnt := players_to_add.size()
 		_roster_count_pill.set_status("%d / 4 GOLFERS" % cnt, ThemeManager.COLOR_ACCENT_EMERALD if cnt > 0 else ThemeManager.COLOR_ACCENT_CRIMSON, cnt > 0, "users_group", true)
+	if _turn_order_panel != null:
+		_turn_order_panel.visible = players_to_add.size() > 1
 
 
 func _on_preview_pressed() -> void:
@@ -1378,12 +1437,17 @@ func _on_start_pressed() -> void:
 		push_error("[CoursePlaySetup] Invalid course JSON: " + config_path)
 		return
 
+	var is_practice := (selected_game_mode == "On-Course Practice")
 	if GlobalSettings != null:
+		GlobalSettings.practice_mode_primed = is_practice
 		if GlobalSettings.range_settings != null and GlobalSettings.range_settings.turn_order_mode != null:
 			GlobalSettings.range_settings.turn_order_mode.set_value(selected_turn_order)
 		GlobalSettings.start_round_wind(true)
-	get_node("/root/MultiplayerManager").setup_game(players_to_add, parsed, scene_path, config_path, selected_length, selected_game_mode, team_assignments, selected_turn_order)
-	get_node("/root/MultiplayerManager").start_hole()
+	var effective_mode := "Standard" if is_practice else selected_game_mode
+	var mp_mgr = get_node("/root/MultiplayerManager")
+	mp_mgr.setup_game(players_to_add, parsed, scene_path, config_path, selected_length, effective_mode, team_assignments, selected_turn_order)
+	mp_mgr.practice_mode_active = is_practice
+	mp_mgr.start_hole()
 
 	if has_node("/root/LaunchMonitorManager"):
 		var lm = get_node("/root/LaunchMonitorManager")
@@ -1423,8 +1487,9 @@ func _create_game_mode_selector() -> PanelContainer:
 	mode_2v2_btn = _make_setting_pill("2v2 Scramble", "swords")
 	mode_skins_btn = _make_setting_pill("Skins", "trophy")
 	mode_closest_btn = _make_setting_pill("Closest to Pin", "target_reticle")
+	mode_practice_btn = _make_setting_pill("On-Course Practice", "target_reticle")
 
-	for b in [mode_std_btn, mode_scramble_btn, mode_2v2_btn, mode_skins_btn, mode_closest_btn]:
+	for b in [mode_std_btn, mode_scramble_btn, mode_2v2_btn, mode_skins_btn, mode_closest_btn, mode_practice_btn]:
 		b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		seg_hbox.add_child(b)
 
@@ -1437,9 +1502,18 @@ func _create_game_mode_selector() -> PanelContainer:
 	mode_2v2_btn.pressed.connect(func(): _select_game_mode("2v2 Scramble"))
 	mode_skins_btn.pressed.connect(func(): _select_game_mode("Skins"))
 	mode_closest_btn.pressed.connect(func(): _select_game_mode("Closest to Pin"))
+	mode_practice_btn.pressed.connect(func(): _select_game_mode("On-Course Practice"))
 
 	_select_game_mode("Standard")
 	return panel
+
+
+func _update_match_rules_summary_label() -> void:
+	if _match_rules_btn == null:
+		return
+	var arrow := "▾" if (_match_rules_drawer != null and _match_rules_drawer.visible) else "▸"
+	var wind_txt := "Wind ON" if (wind_on_btn != null and wind_on_btn.get_meta("active", false)) else "Wind OFF"
+	_match_rules_btn.text = "Match Rules  •  %s  •  %s  %s" % [selected_game_mode, wind_txt, arrow]
 
 
 func _make_setting_pill(label_text: String, icon_id: String = "") -> Button:
@@ -1459,7 +1533,14 @@ func _select_game_mode(mode_name: String) -> void:
 	_style_seg_button(mode_scramble_btn, "middle", selected_game_mode == "Scramble")
 	_style_seg_button(mode_2v2_btn, "middle", selected_game_mode == "2v2 Scramble")
 	_style_seg_button(mode_skins_btn, "middle", selected_game_mode == "Skins")
-	_style_seg_button(mode_closest_btn, "right", selected_game_mode == "Closest to Pin")
+	_style_seg_button(mode_closest_btn, "middle", selected_game_mode == "Closest to Pin")
+	if mode_practice_btn != null:
+		_style_seg_button(mode_practice_btn, "right", selected_game_mode == "On-Course Practice")
+	if _quick_round_btn != null and _quick_practice_btn != null:
+		_style_seg_button(_quick_round_btn, "left", selected_game_mode != "On-Course Practice")
+		_style_seg_button(_quick_practice_btn, "right", selected_game_mode == "On-Course Practice")
+	if start_button != null:
+		start_button.text = "START PRACTICE" if selected_game_mode == "On-Course Practice" else "PLAY COURSE"
 
 	match selected_game_mode:
 		"Standard":
@@ -1472,6 +1553,9 @@ func _select_game_mode(mode_name: String) -> void:
 			mode_desc_lbl.text = "Skins: Each hole is worth 1 Skin for the lowest score. Ties carry over to the next hole!"
 		"Closest to Pin":
 			mode_desc_lbl.text = "Closest to Pin: Each player takes one shot per hole. Whoever is closest to the pin gets 1 point, and everyone else gets 0."
+		"On-Course Practice":
+			mode_desc_lbl.text = "On-Course Practice: Drop balls anywhere on any hole to dial in approach shots and putting."
+	_update_match_rules_summary_label()
 	_update_spotlight_and_footer()
 
 

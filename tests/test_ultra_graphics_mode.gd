@@ -188,6 +188,17 @@ func _test_ultra_course_visual_isolation_and_switching() -> void:
 	skirt_mi.material_override = orig_skirt_mat
 	course.add_child(skirt_mi)
 
+	var water_mi := MeshInstance3D.new()
+	water_mi.name = "Water_0"
+	var water_plane := PlaneMesh.new()
+	water_plane.size = Vector2(20.0, 20.0)
+	var orig_water_shader := load("res://Courses/Environments/shaders/water_shader.gdshader") as Shader
+	var water_mat := ShaderMaterial.new()
+	water_mat.shader = orig_water_shader
+	water_plane.surface_set_material(0, water_mat)
+	water_mi.mesh = water_plane
+	course.add_child(water_mi)
+
 	var sky3d := WorldEnvironment.new()
 	sky3d.name = "Sky3D"
 	var sky_env := Environment.new()
@@ -224,6 +235,7 @@ func _test_ultra_course_visual_isolation_and_switching() -> void:
 	MobilePerformance.apply_graphics_quality(course, "High")
 	await process_frame
 	var baseline_high_tree_mesh: Mesh = tree_chunk.multimesh.mesh
+	var baseline_high_bush_mesh: Mesh = trb_mmi.multimesh.mesh
 	var indiv_mi := _find_first_mi(indiv_tree)
 	assert(indiv_mi != null and indiv_mi.mesh != null, "Individual tree must have a MeshInstance3D")
 	var indiv_orig_mesh := indiv_mi.mesh
@@ -257,10 +269,26 @@ func _test_ultra_course_visual_isolation_and_switching() -> void:
 	var active_lmat := tree_chunk.multimesh.mesh.surface_get_material(1) as ShaderMaterial
 	assert(active_lmat != null and active_lmat.shader.resource_path.ends_with("foliage_ultra.gdshader"),
 		"Ultra mode must upgrade tree canopy to foliage_ultra.gdshader")
+	assert(bool(active_lmat.get_shader_parameter("use_normal_texture")) == true,
+		"Ultra CosmoTreeGen foliage must enable normal map texture")
+	assert(bool(active_lmat.get_shader_parameter("use_roughness_texture")) == true,
+		"Ultra CosmoTreeGen foliage must enable roughness map texture")
+	var ultra_ftex := active_lmat.get_shader_parameter("texture_albedo") as Texture2D
+	assert(ultra_ftex != null and ultra_ftex.resource_path.contains("Courses/Environments/ultra/"),
+		"Ultra tree foliage must use Ultra-exclusive texture under Courses/Environments/ultra/")
 
 	var ultra_bunkers := course.get_node_or_null("UltraBunkers") as Node3D
 	assert(ultra_bunkers != null and ultra_bunkers.visible and not hf_bunkers.visible,
 		"Ultra mode must activate UltraBunkers and hide HighFidelityBunkers")
+	var ub0 := ultra_bunkers.get_node_or_null("UltraBunker_0") as MeshInstance3D
+	assert(ub0 != null and ub0.mesh is ArrayMesh, "UltraBunkers must build UltraBunker_0 ArrayMesh")
+	var ub0_arr := (ub0.mesh as ArrayMesh).surface_get_arrays(0)
+	assert(ub0_arr.size() > Mesh.ARRAY_INDEX and ub0_arr[Mesh.ARRAY_INDEX] != null and (ub0_arr[Mesh.ARRAY_INDEX] as PackedInt32Array).size() > 0,
+		"UltraBunker_0 must be indexed before generate_normals so edges have smooth interpolated normals")
+	assert(water_mat.shader != null and water_mat.shader.resource_path.ends_with("water_ultra.gdshader"),
+		"Ultra mode must upgrade water meshes to water_ultra.gdshader")
+	assert(skirt_mi.material_override is ShaderMaterial and (skirt_mi.material_override as ShaderMaterial).shader.resource_path.ends_with("horizon_skirt_ultra.gdshader"),
+		"Ultra mode must apply horizon_skirt_ultra.gdshader to HorizonSkirt")
 	assert(cartpath_mi.material_override is ShaderMaterial and (cartpath_mi.material_override as ShaderMaterial).shader.resource_path.ends_with("cart_path_ultra.gdshader"),
 		"Ultra mode must apply cart_path_ultra.gdshader to cart paths")
 	assert(road_mi.material_override is ShaderMaterial and (road_mi.material_override as ShaderMaterial).shader.resource_path.ends_with("road_ultra.gdshader"),
@@ -291,8 +319,8 @@ func _test_ultra_course_visual_isolation_and_switching() -> void:
 		"Ultra mode must instantiate UltraFidelityGrass")
 	assert(sky_env.ssil_enabled == true,
 		"Ultra mode must enable SSIL for natural green bounce light under canopies")
-	assert(sky_env.adjustment_saturation < 1.0,
-		"Ultra mode must use slightly restrained saturation (< 1.0) for photographic turf greens")
+	assert(sky_env.adjustment_saturation >= 0.96 and sky_env.adjustment_saturation <= 1.06,
+		"Ultra mode must keep natural balanced saturation (0.96..1.06) for photographic turf greens")
 	var haze_sh := load("res://Courses/Environments/shaders/backdrop_aerial_haze.gdshader") as Shader
 	assert(haze_sh != null, "backdrop_aerial_haze.gdshader must load cleanly")
 	var foliage_code := FileAccess.get_file_as_string("res://Courses/Environments/shaders/foliage_ultra.gdshader")
@@ -312,13 +340,18 @@ func _test_ultra_course_visual_isolation_and_switching() -> void:
 		"High mode must restore exact baseline standard tree mesh")
 	assert(indiv_mi.mesh == indiv_orig_mesh,
 		"High mode must restore exact original individual Shapespark tree mesh")
-	assert(trb_mmi.multimesh.mesh == orig_bush_mesh,
+	assert(trb_mmi.multimesh.mesh == baseline_high_bush_mesh,
 		"High mode must restore exact baseline ThickRoughBushMesh_0 mesh")
 	assert(skirt_mi.material_override == orig_skirt_mat,
 		"High mode must restore original HorizonSkirt material_override")
+	assert(water_mat.shader == orig_water_shader,
+		"High mode must restore original water_shader.gdshader on water meshes")
 	var high_lmat := tree_chunk.multimesh.mesh.surface_get_material(1) as ShaderMaterial
 	assert(high_lmat != null and high_lmat.shader.resource_path.ends_with("foliage_realistic.gdshader"),
 		"High mode must restore original foliage_realistic.gdshader material")
+	var high_ftex := high_lmat.get_shader_parameter("texture_albedo") as Texture2D
+	assert(high_ftex == null or not high_ftex.resource_path.contains("Courses/Environments/ultra/"),
+		"High mode tree foliage must never leak Ultra-exclusive textures")
 	assert(not ultra_bunkers.visible and hf_bunkers.visible,
 		"High mode must hide UltraBunkers and restore HighFidelityBunkers")
 	assert(cartpath_mi.material_override == orig_cp_mat,

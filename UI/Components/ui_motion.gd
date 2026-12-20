@@ -20,23 +20,21 @@ static func bind_card_hover(control: Control, scale_hover: float = 1.022, lift_y
 		control.resized.connect(update_pivot)
 	update_pivot.call()
 
-	var animate_state := func(target_scale: float, target_tint: Color, duration: float):
+	var animate_state := func(_target_scale: float, target_tint: Color, duration: float):
 		if not is_instance_valid(control) or not control.is_inside_tree():
 			return
 		if control.has_meta("_uimotion_hover_tween"):
 			var prev_tween: Variant = control.get_meta("_uimotion_hover_tween")
 			if prev_tween is Tween and (prev_tween as Tween).is_valid():
 				(prev_tween as Tween).kill()
+		# Always keep Control scale at 1:1 so non-MSDF typography and 1px borders never blur on hover/focus.
+		control.scale = Vector2.ONE
 		if reduced_motion:
-			control.scale = Vector2.ONE
 			control.self_modulate = target_tint
 			return
-		control.pivot_offset = control.size * 0.5
 		var tw := control.create_tween()
-		tw.set_parallel(true)
 		tw.set_trans(Tween.TRANS_CUBIC)
 		tw.set_ease(Tween.EASE_OUT)
-		tw.tween_property(control, "scale", Vector2(target_scale, target_scale), duration)
 		tw.tween_property(control, "self_modulate", target_tint, duration)
 		control.set_meta("_uimotion_hover_tween", tw)
 

@@ -24,7 +24,8 @@ func _run_tests() -> void:
 		"BallSpeed": 120.0,
 		"ClubSpeed": 80.0,
 		"FaceAngle": 1.5,
-		"ClubPath": 0.5
+		"ClubPath": 0.5,
+		"_computed_stats_override": true
 	}
 	var fmt_calc = ShotFormatter.format_ball_display(raw_calc, null, PhysicsEnums.Units.IMPERIAL, true)
 	assert(fmt_calc.get("SmashFactor") == "1.50", "SmashFactor must be 1.50, got: %s" % fmt_calc.get("SmashFactor"))

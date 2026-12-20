@@ -1626,23 +1626,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif event.keycode == KEY_G:
 			_toggle_green_grid()
 		elif event.keycode == KEY_H or event.keycode == KEY_SPACE:
-			if player and player.ball and player.ball.state == PhysicsEnums.BallState.REST:
-				var target_dist_ft = hole_data[selected_hole_index]["dist_ft"]
-				var cur_speed = GlobalSettings.get_effective_green_speed()
-				var speed_factor = 1.0634 * pow(10.0 / cur_speed, 0.35)
-				var sim_speed = sqrt(target_dist_ft) * speed_factor
-				var test_data = {
-					"Speed": sim_speed,
-					"VLA": 0.0,
-					"HLA": 0.0,
-					"SpinAxis": 0.0,
-					"TotalSpin": 0.0,
-					"BackSpin": 0.0,
-					"SideSpin": 0.0,
-					"ShotType": "putt",
-					"club": "Pt"
-				}
-				_on_launch_monitor_hit_ball(test_data)
+			trigger_test_shot()
+
+func trigger_test_shot() -> void:
+	if player and player.ball and player.ball.state == PhysicsEnums.BallState.REST:
+		var target_dist_ft = hole_data[selected_hole_index]["dist_ft"]
+		var cur_speed = GlobalSettings.get_effective_green_speed()
+		var speed_factor = 1.0634 * pow(10.0 / cur_speed, 0.35)
+		var sim_speed = sqrt(target_dist_ft) * speed_factor
+		var test_data = {
+			"Speed": sim_speed,
+			"VLA": 0.0,
+			"HLA": 0.0,
+			"SpinAxis": 0.0,
+			"TotalSpin": 0.0,
+			"BackSpin": 0.0,
+			"SideSpin": 0.0,
+			"ShotType": "putt",
+			"club": "Pt",
+			"is_test_shot": true,
+			"src": "test"
+		}
+		_on_launch_monitor_hit_ball(test_data)
 
 func _on_launch_monitor_hit_ball(data: Dictionary) -> void:
 	if player == null or player.ball == null:
@@ -1755,9 +1760,10 @@ func _on_ball_rest(_shot_data: Dictionary) -> void:
 		made = true
 
 	if made:
+		var is_test_putt := bool(raw_ball_data.get("is_test_shot", false)) or str(raw_ball_data.get("src", "")).to_lower() in ["test", "hit_distance", "sim", "simulated"]
 		var holed_player_name = get_active_player_name()
 		var holed_dist_ft = float(hole_data[selected_hole_index]["dist_ft"]) if selected_hole_index >= 0 and selected_hole_index < hole_data.size() else start_dist_feet
-		if not holed_player_name.is_empty():
+		if not is_test_putt and not holed_player_name.is_empty():
 			var mp = get_node_or_null("/root/MultiplayerManager")
 			if mp != null and mp.has_method("record_player_longest_putt"):
 				mp.record_player_longest_putt(holed_player_name, holed_dist_ft)
@@ -2520,6 +2526,9 @@ func _update_stats_display(is_final_rest: bool = true) -> void:
 				val = "%.1f°" % float_val
 		if child.has_method("set_data"):
 			child.call("set_data", str(val))
+		if child.has_method("set_label"):
+			var base_lbl := str(stat_def.get("short_label", stat_id))
+			child.call("set_label", ShotFormatter.format_stat_label(stat_id, base_lbl, display_data, str(val)))
 
 func _update_green_speed_button_label() -> void:
 	if green_speed_btn != null and is_instance_valid(green_speed_btn):

@@ -3,8 +3,8 @@ extends PanelContainer
 @export var data: String = "---"
 @export var units: String = "units"
 
-const DEFAULT_DATA_FONT_SIZE: int = 22
-const DEFAULT_LABEL_FONT_SIZE: int = 11
+const DEFAULT_DATA_FONT_SIZE: int = 23
+const DEFAULT_LABEL_FONT_SIZE: int = 12
 
 var _accent_color: Color = Color("#38BDF8")
 var _arrival_tween: Tween = null
@@ -18,6 +18,13 @@ func _ready() -> void:
 	set_label(label)
 	set_data(data)
 	set_units(units)
+	if not resized.is_connected(_on_panel_resized):
+		resized.connect(_on_panel_resized)
+
+
+func _on_panel_resized() -> void:
+	_adjust_label_font_size(label.to_upper())
+	_adjust_data_font_size(data)
 
 
 func _apply_glass_style() -> void:
@@ -38,16 +45,16 @@ func _apply_glass_style() -> void:
 func _apply_typography() -> void:
 	if has_node("VBoxContainer/Label"):
 		var label_lbl: Label = $VBoxContainer/Label
-		ThemeManager.apply_ui_font(label_lbl, DEFAULT_LABEL_FONT_SIZE, "semibold")
-		label_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
+		ThemeManager.apply_ui_font(label_lbl, DEFAULT_LABEL_FONT_SIZE, "bold")
+		label_lbl.add_theme_color_override("font_color", Color("#CBD5E1"))
 	if has_node("VBoxContainer/Data"):
 		var data_lbl: Label = $VBoxContainer/Data
 		ThemeManager.apply_mono_font(data_lbl, DEFAULT_DATA_FONT_SIZE, "bold")
 		data_lbl.add_theme_color_override("font_color", Color("#F8FAFC"))
 	if has_node("VBoxContainer/Units"):
 		var units_lbl: Label = $VBoxContainer/Units
-		ThemeManager.apply_ui_font(units_lbl, 10, "medium")
-		units_lbl.add_theme_color_override("font_color", Color("#64748B"))
+		ThemeManager.apply_ui_font(units_lbl, 11, "semibold")
+		units_lbl.add_theme_color_override("font_color", Color("#94A3B8"))
 
 
 func _refresh_accent_color() -> void:
@@ -78,16 +85,16 @@ func _adjust_label_font_size(val: String) -> void:
 	var str_len: int = val.length()
 
 	if str_len >= 16:
-		target_size = 9
-	elif str_len >= 13:
 		target_size = 10
+	elif str_len >= 13:
+		target_size = 11
 	else:
 		target_size = DEFAULT_LABEL_FONT_SIZE
 
 	var font = label_lbl.get_theme_font("font")
 	if font != null:
-		var available_width: float = size.x - 12.0 if size.x > 30.0 else 88.0
-		while target_size > 8:
+		var available_width: float = size.x - 18.0 if size.x > 36.0 else 82.0
+		while target_size > 9:
 			var text_w: float = font.get_string_size(val, HORIZONTAL_ALIGNMENT_CENTER, -1, target_size).x
 			if text_w <= available_width:
 				break

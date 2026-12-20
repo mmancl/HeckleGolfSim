@@ -40,6 +40,7 @@ var use_phone_stream := Setting.new(false)
 var tension_effects_enabled := Setting.new(true)
 var shot_analysis_enabled := Setting.new(false)
 var ball_rollout_enabled := Setting.new(true)
+var computed_stats_enabled := Setting.new(false)
 var displayed_stats := Setting.new(StatDefinitions.DEFAULT_ENABLED_STAT_IDS.duplicate())
 var foam_ball_boost_enabled := Setting.new(false)
 var foam_ball_boost_percent := Setting.new(20.0, 0.0, 100.0)
@@ -99,6 +100,10 @@ var debug_log_path := Setting.new("user://debug.log")
 var track_club_averages := Setting.new(true)
 var auto_aim_putt_enabled := Setting.new(false)
 var hole_flyover_enabled := Setting.new(true)
+var has_completed_ftue_setup := Setting.new(false)
+var demo_mode_enabled := Setting.new(false)
+var has_seen_controls_hint := Setting.new(false)
+var developer_mode_enabled := Setting.new(false)
 
 func _init():
 	init({
@@ -141,6 +146,7 @@ func _init():
 		"tension_effects_enabled": tension_effects_enabled,
 		"shot_analysis_enabled": shot_analysis_enabled,
 		"ball_rollout_enabled": ball_rollout_enabled,
+		"computed_stats_enabled": computed_stats_enabled,
 		"displayed_stats": displayed_stats,
 		"foam_ball_boost_enabled": foam_ball_boost_enabled,
 		"foam_ball_boost_percent": foam_ball_boost_percent,
@@ -200,6 +206,10 @@ func _init():
 		"track_club_averages": track_club_averages,
 		"auto_aim_putt_enabled": auto_aim_putt_enabled,
 		"hole_flyover_enabled": hole_flyover_enabled,
+		"has_completed_ftue_setup": has_completed_ftue_setup,
+		"demo_mode_enabled": demo_mode_enabled,
+		"has_seen_controls_hint": has_seen_controls_hint,
+		"developer_mode_enabled": developer_mode_enabled,
 	})
 
 

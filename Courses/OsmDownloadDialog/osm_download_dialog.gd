@@ -155,7 +155,7 @@ func _ready() -> void:
 	ThemeManager.apply_nav_button_style(cancel_button, 8)
 	_UIIcons.apply_button_icon(cancel_button, "close", 16, ThemeManager.COLOR_TEXT_SECONDARY)
 	ThemeManager.apply_input_style(search_input, 8)
-	search_input.right_icon = _UIIcons.get_icon("search", 18)
+	search_input.right_icon = _UIIcons.get_icon_exact("search", 18)
 	ThemeManager.apply_ui_font(search_input, 15, "regular")
 	search_input.gui_input.connect(func(ev: InputEvent):
 		if ev is InputEventJoypadButton and ev.pressed and ev.button_index == JOY_BUTTON_A:

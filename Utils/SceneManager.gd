@@ -20,6 +20,8 @@ const CourseGraphicsUpgraderScript = preload("res://Utils/CourseGraphicsUpgrader
 
 func _ready() -> void:
 	MobilePerformance.apply_global_render_settings(get_tree())
+	if get_tree() != null and get_tree().root != null:
+		get_tree().root.theme = ThemeManager.get_global_ui_theme()
 	if DisplayServer.get_name() != "headless":
 		call_deferred("_run_startup_course_upgrader")
 

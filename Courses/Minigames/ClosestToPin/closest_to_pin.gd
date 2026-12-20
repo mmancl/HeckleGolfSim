@@ -1389,21 +1389,26 @@ func _unhandled_input(event: InputEvent) -> void:
 				_generate_new_target()
 				_reset_ball_position()
 		elif event.keycode == KEY_H or event.keycode == KEY_SPACE:
-			if player and player.ball and player.ball.state == PhysicsEnums.BallState.REST:
-				var dist_m = target_distance_yards * 0.9144
-				var sim_speed_mph = sqrt(dist_m * 9.8 / sin(deg_to_rad(45.0))) * 2.23694 * 1.02
-				var test_data = {
-					"Speed": sim_speed_mph,
-					"VLA": 22.0,
-					"HLA": 0.0,
-					"SpinAxis": 0.0,
-					"TotalSpin": 3200.0,
-					"BackSpin": 3200.0,
-					"SideSpin": 0.0,
-					"ShotType": "full",
-					"club": "7i"
-				}
-				_on_launch_monitor_hit_ball(test_data)
+			trigger_test_shot()
+
+func trigger_test_shot() -> void:
+	if player and player.ball and player.ball.state == PhysicsEnums.BallState.REST:
+		var dist_m = target_distance_yards * 0.9144
+		var sim_speed_mph = sqrt(dist_m * 9.8 / sin(deg_to_rad(45.0))) * 2.23694 * 1.02
+		var test_data = {
+			"Speed": sim_speed_mph,
+			"VLA": 22.0,
+			"HLA": 0.0,
+			"SpinAxis": 0.0,
+			"TotalSpin": 3200.0,
+			"BackSpin": 3200.0,
+			"SideSpin": 0.0,
+			"ShotType": "full",
+			"club": "7i",
+			"is_test_shot": true,
+			"src": "test"
+		}
+		_on_launch_monitor_hit_ball(test_data)
 
 
 func _on_launch_monitor_hit_ball(data: Dictionary) -> void:
@@ -2137,6 +2142,9 @@ func _update_stats_display(is_final_rest: bool = true) -> void:
 				val = "%.1f°" % float_val
 		if child.has_method("set_data"):
 			child.call("set_data", str(val))
+		if child.has_method("set_label"):
+			var base_lbl := str(stat_def.get("short_label", stat_id))
+			child.call("set_label", ShotFormatter.format_stat_label(stat_id, base_lbl, display_data, str(val)))
 
 
 func _update_hud() -> void:

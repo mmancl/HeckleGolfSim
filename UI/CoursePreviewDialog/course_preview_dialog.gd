@@ -629,10 +629,10 @@ func _on_layout_2d_draw() -> void:
 				var tee_2d = Vector2(tee_3d.x, tee_3d.z)
 				var tee_canvas = center_canvas + (tee_2d - world_center) * scale_factor
 
-				layout_2d_canvas.draw_line(tee_canvas, pin_canvas, Color(1, 1, 1, 0.4), 1.5)
+				layout_2d_canvas.draw_line(tee_canvas, pin_canvas, Color(1, 1, 1, 0.4), 1.5, true)
 				layout_2d_canvas.draw_circle(tee_canvas, 5.0, Color(0.2, 0.6, 1.0))
 
-			var font = ThemeDB.fallback_font
+			var font = ThemeManager.get_ui_font("semibold")
 			layout_2d_canvas.draw_string(font, pin_canvas + Vector2(10, 5), h["name"], HORIZONTAL_ALIGNMENT_LEFT, -1, 14, Color.WHITE)
 
 	else:
@@ -651,15 +651,15 @@ func _on_layout_2d_draw() -> void:
 		var tee_canvas = Vector2(center_canvas.x, rect_size.y - margin_y)
 		var pin_canvas = Vector2(center_canvas.x, margin_y)
 
-		layout_2d_canvas.draw_line(tee_canvas, pin_canvas, Color(0.35, 0.8, 0.95, 0.8), 2.5)
+		layout_2d_canvas.draw_line(tee_canvas, pin_canvas, Color(0.35, 0.8, 0.95, 0.8), 2.5, true)
 
-		var font = ThemeDB.fallback_font
+		var font = ThemeManager.get_ui_font("semibold")
 		for yard_mark in [100, 200, 300]:
 			if yard_mark < dist_yds:
 				var ratio = float(yard_mark) / float(dist_yds)
 				var arc_center = tee_canvas.lerp(pin_canvas, ratio)
-				layout_2d_canvas.draw_line(arc_center + Vector2(-40, 0), arc_center + Vector2(40, 0), Color(1, 1, 1, 0.3), 1.0)
-				layout_2d_canvas.draw_string(font, arc_center + Vector2(45, 4), "%d YDS" % yard_mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.8, 0.8, 0.8, 0.7))
+				layout_2d_canvas.draw_line(arc_center + Vector2(-40, 0), arc_center + Vector2(40, 0), Color(1, 1, 1, 0.35), 1.0)
+				layout_2d_canvas.draw_string(font, arc_center + Vector2(45, 4), "%d YDS" % yard_mark, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(0.85, 0.9, 0.95, 0.85))
 
 		layout_2d_canvas.draw_circle(pin_canvas, 24.0, Color(0.15, 0.75, 0.3, 0.65))
 		layout_2d_canvas.draw_arc(pin_canvas, 24.0, 0, TAU, 32, Color(0.35, 0.95, 0.5, 0.9), 2.5)

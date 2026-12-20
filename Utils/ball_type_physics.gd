@@ -284,11 +284,12 @@ static func apply_ball_type_to_shot_data(data: Dictionary, ball_type_override: S
 			data["_original_ball_type_" + dist_key] = float(data[dist_key])
 			data[dist_key] = float(data[dist_key]) * speed_mult
 
-	var club_speed: float = float(data.get("ClubSpeed", 0.0))
-	if club_speed > 0.1 and data.has("Speed"):
-		data["SmashFactor"] = float(data["Speed"]) / club_speed
-	elif data.has("SmashFactor") and float(data["SmashFactor"]) > 0.0:
-		data["SmashFactor"] = float(data["SmashFactor"]) * speed_mult
+	if data.has("SmashFactor") and float(data["SmashFactor"]) > 0.0:
+		var club_speed: float = float(data.get("ClubSpeed", 0.0))
+		if club_speed > 0.1 and data.has("Speed"):
+			data["SmashFactor"] = float(data["Speed"]) / club_speed
+		else:
+			data["SmashFactor"] = float(data["SmashFactor"]) * speed_mult
 
 	if raw_speed > 0.0:
 		print("[BallTypePhysics] Applied %s ball adjustments (speed=%.2fx, spin=%.2fx, rollout=%.2fx). Speed: %.1f -> %.1f mph" % [

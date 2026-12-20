@@ -80,10 +80,16 @@ func _build_shell_ui() -> void:
 	# 1. Top Broadcast Shell Header (64px)
 	_shell_header = _UIShellHeader.new()
 	_shell_header.name = "CareerBroadcastHeader"
-	_shell_header.configure("SEASON 01", "AMATEUR CIRCUIT", "MAIN MENU", true)
+	_shell_header.configure("SEASON 01", "AMATEUR CIRCUIT", "MENU", true)
+	var header_hbox := _shell_header.get_node_or_null("HeaderHBox") as HBoxContainer
+	if header_hbox != null:
+		header_hbox.add_theme_constant_override("separation", 10)
+	_shell_header.actions_box.add_theme_constant_override("separation", 6)
 	_shell_header.back_pressed.connect(_on_back_to_main_menu)
 	_back_btn = _shell_header.back_button
 	_back_btn.name = "BackToMainMenuButton"
+	_back_btn.custom_minimum_size = Vector2(90, 44)
+	_back_btn.add_theme_font_size_override("font_size", 14)
 	apply_focus_border(_back_btn)
 	_root_vbox.add_child(_shell_header)
 
@@ -91,6 +97,10 @@ func _build_shell_ui() -> void:
 	_tab_pills = _UITabPills.new()
 	_tab_pills.name = "CareerTabPills"
 	_tab_pills.set_tabs(TAB_DEFS, _active_tab_id)
+	for tid in TAB_IDS:
+		var tb: Button = _tab_pills.get_tab_button(tid)
+		if tb != null:
+			tb.add_theme_font_size_override("font_size", 14)
 	_tab_pills.tab_selected.connect(func(tid: String): switch_tab(tid))
 	_shell_header.center_box.add_child(_tab_pills)
 
@@ -108,10 +118,11 @@ func _build_shell_ui() -> void:
 	_member_btn = Button.new()
 	_member_btn.name = "ActiveMemberButton"
 	_member_btn.text = "Player"
-	_member_btn.custom_minimum_size = Vector2(110, 44)
+	_member_btn.custom_minimum_size = Vector2(94, 44)
 	_member_btn.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	ThemeManager.apply_nav_button_style(_member_btn, 999)
-	_UIIcons.apply_button_icon(_member_btn, "user_avatar", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	_member_btn.add_theme_font_size_override("font_size", 14)
+	_UIIcons.apply_button_icon(_member_btn, "user_avatar", 15, ThemeManager.COLOR_TEXT_SECONDARY)
 	apply_focus_border(_member_btn)
 	_member_btn.pressed.connect(_on_cycle_or_pick_local_member)
 	_shell_header.actions_box.add_child(_member_btn)
@@ -119,9 +130,10 @@ func _build_shell_ui() -> void:
 	_code_btn = Button.new()
 	_code_btn.name = "InviteCodeButton"
 	_code_btn.text = "Invite"
-	_code_btn.custom_minimum_size = Vector2(98, 44)
+	_code_btn.custom_minimum_size = Vector2(88, 44)
 	ThemeManager.apply_nav_button_style(_code_btn, 999)
-	_UIIcons.apply_button_icon(_code_btn, "users_group", 16, ThemeManager.COLOR_ACCENT_CYAN)
+	_code_btn.add_theme_font_size_override("font_size", 14)
+	_UIIcons.apply_button_icon(_code_btn, "users_group", 15, ThemeManager.COLOR_ACCENT_CYAN)
 	apply_focus_border(_code_btn)
 	_code_btn.pressed.connect(_on_invite_or_copy_code_pressed)
 	_shell_header.actions_box.add_child(_code_btn)
@@ -132,7 +144,7 @@ func _build_shell_ui() -> void:
 	_sync_btn.tooltip_text = "Sync Career"
 	_sync_btn.custom_minimum_size = Vector2(44, 44)
 	ThemeManager.apply_icon_button_style(_sync_btn, 999, 10)
-	_UIIcons.apply_button_icon(_sync_btn, "refresh", 18, ThemeManager.COLOR_TEXT_SECONDARY)
+	_UIIcons.apply_button_icon(_sync_btn, "refresh", 17, ThemeManager.COLOR_TEXT_SECONDARY)
 	apply_focus_border(_sync_btn)
 	_sync_btn.pressed.connect(_on_sync_pressed)
 	_shell_header.actions_box.add_child(_sync_btn)
@@ -140,9 +152,10 @@ func _build_shell_ui() -> void:
 	_vault_btn = Button.new()
 	_vault_btn.name = "CareerVaultButton"
 	_vault_btn.text = "SWITCH CAREER"
-	_vault_btn.custom_minimum_size = Vector2(158, 44)
+	_vault_btn.custom_minimum_size = Vector2(142, 44)
 	ThemeManager.apply_secondary_button_style(_vault_btn, 999)
-	_UIIcons.apply_button_icon(_vault_btn, "golf_bag", 16, ThemeManager.COLOR_ACCENT_GOLD)
+	_vault_btn.add_theme_font_size_override("font_size", 14)
+	_UIIcons.apply_button_icon(_vault_btn, "golf_bag", 15, ThemeManager.COLOR_ACCENT_GOLD)
 	apply_focus_border(_vault_btn)
 	_vault_btn.pressed.connect(func(): open_vault_panel(false))
 	_shell_header.actions_box.add_child(_vault_btn)

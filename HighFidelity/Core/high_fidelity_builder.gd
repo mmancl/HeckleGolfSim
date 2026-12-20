@@ -136,6 +136,30 @@ static func remove_high_fidelity(scene_root: Node) -> void:
 			_set_detail_nodes_visible(r, false, false, false)
 
 
+func _apply_ultra_course_enhancers(scene_root: Node, is_ultra: bool) -> Dictionary:
+	var is_ultra_course := is_ultra and MobilePerformance.is_ultra_course_scene(scene_root)
+	var show_ultra_fescue := is_ultra_course and MobilePerformance.is_ultra_fescue_enabled_for_quality(scene_root, "Ultra")
+	var show_ultra_mtn := is_ultra_course and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
+	if is_ultra_course:
+		UltraCourseEnhancerScript.ensure_ultra_shoreline_map(scene_root)
+		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_bunker_lip_grass(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_forest_understory(scene_root, false)
+		UltraCourseEnhancerScript.ensure_ultra_bank_flora(scene_root, false)
+	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra_course)
+	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra_course)
+	if show_ultra_fescue:
+		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
+	if show_ultra_mtn:
+		UltraCourseEnhancerScript.ensure_ultra_mountain_backdrop(scene_root, false)
+	return {
+		"is_ultra_course": is_ultra_course,
+		"show_ultra_fescue": show_ultra_fescue,
+		"show_ultra_mtn": show_ultra_mtn,
+	}
+
+
 func setup(scene_root: Node, mode: String = "High") -> void:
 	active_mode = mode
 	var is_ultra := (active_mode == "Ultra")
@@ -150,20 +174,14 @@ func setup(scene_root: Node, mode: String = "High") -> void:
 	var details_baked := bool(scene_root.get_meta("course_details_baked", false))
 	if not details_baked and (reeds == null or bunkers == null):
 		CourseDetailEnhancerScript.enhance_course_scene(scene_root, false)
+	CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(scene_root)
 
-	var show_ultra_fescue := is_ultra and MobilePerformance.is_ultra_fescue_enabled_for_quality(scene_root, "Ultra")
-	var show_ultra_mtn := is_ultra and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
-	if is_ultra:
-		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
-		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
-	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra)
-	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra)
-	if show_ultra_fescue:
-		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
-	if show_ultra_mtn:
-		UltraCourseEnhancerScript.ensure_ultra_mountain_backdrop(scene_root, false)
+	var ultra_state := _apply_ultra_course_enhancers(scene_root, is_ultra)
+	var is_ultra_course: bool = bool(ultra_state["is_ultra_course"])
+	var show_ultra_fescue: bool = bool(ultra_state["show_ultra_fescue"])
+	var show_ultra_mtn: bool = bool(ultra_state["show_ultra_mtn"])
 
-	_set_detail_nodes_visible(scene_root, true, show_ultra_fescue, show_ultra_mtn, is_ultra)
+	_set_detail_nodes_visible(scene_root, true, show_ultra_fescue, show_ultra_mtn, is_ultra_course)
 
 	_rebuild_grass_for_mode(scene_root, is_ultra, show_ultra_fescue)
 
@@ -185,25 +203,18 @@ func refresh(scene_root: Node, mode: String = "High") -> void:
 	if not bool(scene_root.get_meta("course_details_baked", false)) and scene_root.get_node_or_null("HighFidelityBunkers") == null and scene_root.get_node_or_null("ShorelineReedsMultiMesh") == null:
 		CourseDetailEnhancerScript.enhance_course_scene(scene_root, false)
 
-	var show_ultra_fescue := is_ultra and MobilePerformance.is_ultra_fescue_enabled_for_quality(scene_root, "Ultra")
-	var show_ultra_mtn := is_ultra and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
-	if is_ultra:
-		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
-		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
-	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra)
-	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra)
-	if show_ultra_fescue:
-		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
-	if show_ultra_mtn:
-		UltraCourseEnhancerScript.ensure_ultra_mountain_backdrop(scene_root, false)
+	var ultra_state := _apply_ultra_course_enhancers(scene_root, is_ultra)
+	var is_ultra_course: bool = bool(ultra_state["is_ultra_course"])
+	var show_ultra_fescue: bool = bool(ultra_state["show_ultra_fescue"])
+	var show_ultra_mtn: bool = bool(ultra_state["show_ultra_mtn"])
 
-	_set_detail_nodes_visible(scene_root, true, show_ultra_fescue, show_ultra_mtn, is_ultra)
+	_set_detail_nodes_visible(scene_root, true, show_ultra_fescue, show_ultra_mtn, is_ultra_course)
 
 	if prev_mode != active_mode or grass_node == null:
 		_rebuild_grass_for_mode(scene_root, is_ultra, show_ultra_fescue)
 	else:
 		var is_range := MobilePerformance.is_driving_range_node(scene_root)
-		if is_range:
+		if is_range or (is_ultra and not is_ultra_course):
 			if grass_node != null:
 				grass_node.queue_free()
 				grass_node = null
@@ -226,6 +237,8 @@ func _rebuild_grass_for_mode(scene_root: Node, is_ultra: bool, show_ultra_fescue
 		return
 
 	if is_ultra:
+		if not MobilePerformance.is_ultra_course_scene(scene_root):
+			return
 		grass_node = UltraFidelityGrassScript.new()
 		grass_node.name = "UltraFidelityGrass"
 		add_child(grass_node)
@@ -242,7 +255,7 @@ func teardown(scene_root: Node) -> void:
 	HighFidelityLightingScript.remove(scene_root)
 	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, false)
 	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, false)
-	_set_detail_nodes_visible(scene_root, false, false, false)
+	_set_detail_nodes_visible(scene_root, false, false, false, false)
 	if grass_node != null:
 		grass_node.queue_free()
 		grass_node = null
@@ -295,8 +308,12 @@ static func _set_detail_nodes_visible(scene_root: Node, vis: bool, show_ultra_fe
 		(uc as Node3D).visible = vis and show_ultra_fescue
 	for um in scene_root.find_children("UltraDistantMountains", "Node3D", true, false):
 		(um as Node3D).visible = vis and show_ultra_mtn
-	for ur in scene_root.find_children("UltraRockOutcrops", "Node3D", true, false):
-		(ur as Node3D).visible = vis and show_ultra_bunkers
+	for u_name in ["UltraRockOutcrops", "UltraForestUnderstory", "UltraBunkerLipGrass", "UltraBankFlora"]:
+		for un in scene_root.find_children(u_name, "Node3D", true, false):
+			(un as Node3D).visible = vis and show_ultra_bunkers
+		var direct_un := scene_root.get_node_or_null(u_name) as Node3D
+		if direct_un != null:
+			direct_un.visible = vis and show_ultra_bunkers
 
 	for tname in ["UnifiedTerrain", "DynamicGround", "RoughGround", "Terrain", "TerrainMesh"]:
 		var terrain := scene_root.find_child(tname, true, false) as MeshInstance3D

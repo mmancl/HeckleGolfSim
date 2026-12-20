@@ -26,6 +26,12 @@ var _scrub_slider: HSlider = null
 var _time_lbl: Label = null
 var _rec_vbox: VBoxContainer = null
 var _replay_feed_rect: TextureRect = null
+var _impact_frames: Array = []
+var _ball_cam_enabled_in_modal: bool = false
+var _impact_panel: PanelContainer = null
+var _impact_feed_rect: TextureRect = null
+var _impact_placeholder_lbl: Label = null
+var _impact_texture: ImageTexture = ImageTexture.new()
 
 # Playback State
 var is_playing: bool = true
@@ -248,17 +254,21 @@ func _recenter_modal() -> void:
 	position = (vp_size - size) * 0.5
 
 
-func setup_modal(data: Dictionary, frames: Array = [], suggestions_only: bool = false) -> void:
+func setup_modal(data: Dictionary, frames: Array = [], suggestions_only: bool = false, impact_frames: Array = [], ball_cam_enabled: bool = false) -> void:
 	shot_data = data.duplicate()
 	_is_suggestions_only = suggestions_only
 	_recorded_frames = [] if suggestions_only else frames.duplicate()
+	_impact_frames = [] if suggestions_only else impact_frames.duplicate()
+	_ball_cam_enabled_in_modal = (not suggestions_only) and (ball_cam_enabled or not _impact_frames.is_empty())
 	if not _recorded_frames.is_empty():
 		total_duration = max(1.0, _recorded_frames.size() * 0.066)
 		var initial_phases = GolfSwingAnalyzer.detect_key_phases(_recorded_frames)
 		if initial_phases.get("has_phases", false):
 			_checkpoint_progress["Top (P4)"] = initial_phases.get("top_progress", 0.35)
 			_checkpoint_progress["Impact (P7)"] = initial_phases.get("impact_progress", 0.65)
-	_is_analysis_complete = suggestions_only
+	elif not _impact_frames.is_empty():
+		total_duration = max(1.5, _impact_frames.size() * 0.033)
+	_is_analysis_complete = suggestions_only or _recorded_frames.is_empty()
 	_analysis_cancelled = false
 
 	# PHASE 1: Immediate Launch Monitor analysis so user gets instant real suggestions
@@ -266,19 +276,21 @@ func setup_modal(data: Dictionary, frames: Array = [], suggestions_only: bool = 
 
 	_recenter_modal()
 	_build_ui()
-	if not _is_suggestions_only:
+	if not _is_suggestions_only and not _recorded_frames.is_empty():
 		_start_background_wireframe_analysis()
 	else:
 		_record_swing_recommendations()
 	call_deferred("_grab_initial_focus")
 
 
-func update_shot_data(data: Dictionary, frames: Array = [], suggestions_only: bool = false) -> void:
+func update_shot_data(data: Dictionary, frames: Array = [], suggestions_only: bool = false, impact_frames: Array = [], ball_cam_enabled: bool = false) -> void:
 	_analysis_cancelled = true
 	_close_active_video_players()
 	shot_data = data.duplicate()
 	_is_suggestions_only = suggestions_only
 	_recorded_frames = [] if suggestions_only else frames.duplicate()
+	_impact_frames = [] if suggestions_only else impact_frames.duplicate()
+	_ball_cam_enabled_in_modal = (not suggestions_only) and (ball_cam_enabled or not _impact_frames.is_empty())
 	current_time = 0.0
 	is_playing = true
 	if not _recorded_frames.is_empty():
@@ -287,14 +299,16 @@ func update_shot_data(data: Dictionary, frames: Array = [], suggestions_only: bo
 		if initial_phases.get("has_phases", false):
 			_checkpoint_progress["Top (P4)"] = initial_phases.get("top_progress", 0.35)
 			_checkpoint_progress["Impact (P7)"] = initial_phases.get("impact_progress", 0.65)
-	_is_analysis_complete = suggestions_only
+	elif not _impact_frames.is_empty():
+		total_duration = max(1.5, _impact_frames.size() * 0.033)
+	_is_analysis_complete = suggestions_only or _recorded_frames.is_empty()
 	_analysis_cancelled = false
 
 	recommendations = GolfSwingAnalyzer.analyze_launch_monitor(shot_data)
 
 	_recenter_modal()
 	_build_ui()
-	if not _is_suggestions_only:
+	if not _is_suggestions_only and not _recorded_frames.is_empty():
 		_start_background_wireframe_analysis()
 	else:
 		_record_swing_recommendations()
@@ -508,6 +522,49 @@ void fragment() {
 	video_panel.add_child(_skeleton_overlay)
 
 	_left_vbox.add_child(video_panel)
+
+	# Ball / Clubface Impact Camera Replay Pane (when Ball Impact Cam is enabled)
+	_impact_panel = null
+	_impact_feed_rect = null
+	_impact_placeholder_lbl = null
+	if _ball_cam_enabled_in_modal:
+		var has_swing_cam := not _recorded_frames.is_empty()
+		video_panel.visible = has_swing_cam
+		_impact_panel = PanelContainer.new()
+		_impact_panel.name = "BallImpactReplayPanel"
+		_impact_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_impact_panel.size_flags_vertical = Control.SIZE_EXPAND_FILL
+		_impact_panel.custom_minimum_size = Vector2(280, 180) if is_mob else Vector2(400, 210 if has_swing_cam else 360)
+		_impact_panel.add_theme_stylebox_override("panel", vid_style.duplicate())
+
+		var impact_box := Control.new()
+		impact_box.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		impact_box.clip_contents = true
+		_impact_panel.add_child(impact_box)
+
+		_impact_feed_rect = TextureRect.new()
+		_impact_feed_rect.name = "ImpactReplayFeedRect"
+		_impact_feed_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_impact_feed_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		_impact_feed_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		impact_box.add_child(_impact_feed_rect)
+
+		var impact_badge := Label.new()
+		impact_badge.text = "  BALL IMPACT CAM"
+		impact_badge.add_theme_font_size_override("font_size", 12)
+		impact_badge.add_theme_color_override("font_color", Color(0.35, 0.92, 1.0, 0.92))
+		impact_box.add_child(impact_badge)
+
+		_impact_placeholder_lbl = Label.new()
+		_impact_placeholder_lbl.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+		_impact_placeholder_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_impact_placeholder_lbl.text = "Ball Impact Camera enabled — waiting for impact frames"
+		_impact_placeholder_lbl.add_theme_font_size_override("font_size", 13)
+		_impact_placeholder_lbl.add_theme_color_override("font_color", Color(0.75, 0.82, 0.90))
+		_impact_placeholder_lbl.visible = _impact_frames.is_empty()
+		impact_box.add_child(_impact_placeholder_lbl)
+
+		_left_vbox.add_child(_impact_panel)
 
 	# Checkpoint Jump Buttons - Wrapped in HFlowContainer so buttons fit on narrow screens
 	var check_flow = HFlowContainer.new()
@@ -1074,9 +1131,15 @@ func _create_telemetry_panel() -> PanelContainer:
 	flow.add_child(_create_stat_card("BALL SPEED", "%.1f mph" % speed_val, Color(1.0, 0.85, 0.3)))
 	# Spin Axis
 	var axis_col = Color(0.4, 0.9, 1.0) if abs(axis_val) <= 4.0 else (Color(1.0, 0.7, 0.3) if abs(axis_val) <= 9.0 else Color(1.0, 0.4, 0.4))
-	flow.add_child(_create_stat_card("SPIN AXIS", "%+.1f°" % axis_val, axis_col))
+	var is_axis_comp: bool = (shot_data.has("_computed_stats") and "SpinAxis" in shot_data["_computed_stats"])
+	flow.add_child(_create_stat_card("* SPIN AXIS *" if is_axis_comp else "SPIN AXIS", "%+.1f°" % axis_val, axis_col))
 	# VLA (Launch Angle)
 	flow.add_child(_create_stat_card("LAUNCH (VLA)", "%.1f°" % vla_val, Color(0.85, 0.75, 1.0)))
+	# Club Speed
+	var cs_str := str(shot_data.get("ClubSpeed", ""))
+	if cs_str not in ["", "---", "N/A"] and cs_str.is_valid_float() and float(cs_str) > 0.5:
+		var is_cs_comp: bool = (shot_data.has("_computed_stats") and "ClubSpeed" in shot_data["_computed_stats"])
+		flow.add_child(_create_stat_card("* CLUB SPD *" if is_cs_comp else "CLUB SPD", "%.1f mph" % float(cs_str), Color(0.55, 0.90, 1.0)))
 	# Smash Factor
 	if str(smash_val) != "" and str(smash_val) != "---" and str(smash_val) != "N/A":
 		var sf = float(smash_val)
@@ -1089,7 +1152,8 @@ func _create_telemetry_panel() -> PanelContainer:
 	if str(aoa_val) != "" and str(aoa_val) != "---" and str(aoa_val) != "N/A":
 		var aoa_num = float(str(aoa_val).replace("+", "").replace("°", ""))
 		if abs(aoa_num) >= 0.1:
-			flow.add_child(_create_stat_card("AOA", "%s°" % str(aoa_val), Color(0.7, 0.85, 1.0)))
+			var is_aoa_comp: bool = (shot_data.has("_computed_stats") and "AttackAngle" in shot_data["_computed_stats"])
+			flow.add_child(_create_stat_card("* AOA *" if is_aoa_comp else "AOA", "%s°" % str(aoa_val), Color(0.7, 0.85, 1.0)))
 
 	telem_panel.add_child(flow)
 	return telem_panel
@@ -1223,6 +1287,19 @@ func _update_playback_frame() -> void:
 	elif _skeleton_overlay != null:
 		var prog = current_time / total_duration
 		_skeleton_overlay.set_frame_progress(prog)
+
+	if _ball_cam_enabled_in_modal and _impact_feed_rect != null and not _impact_frames.is_empty():
+		var imp_idx: int = clamp(int((current_time / total_duration) * (_impact_frames.size() - 1)), 0, _impact_frames.size() - 1)
+		var imp_entry: Dictionary = _impact_frames[imp_idx]
+		var imp_img: Image = imp_entry.get("image")
+		if imp_img != null and not imp_img.is_empty():
+			if _impact_texture.get_size() != Vector2(imp_img.get_width(), imp_img.get_height()) or _impact_texture.get_format() != imp_img.get_format():
+				_impact_texture.set_image(imp_img)
+			else:
+				_impact_texture.update(imp_img)
+			_impact_feed_rect.texture = _impact_texture
+			if _impact_placeholder_lbl != null:
+				_impact_placeholder_lbl.visible = false
 
 func _set_replay_speed(spd: float) -> void:
 	replay_speed = spd

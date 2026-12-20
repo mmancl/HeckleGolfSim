@@ -384,9 +384,10 @@ func start_hole() -> void:
 								elif idx < 18:
 									b9_strokes += val
 						var is_winner = (pts == max_pts and max_pts > 0)
-						var p_stats = calculate_player_stats(p_name)
-						var total_wins = p_stats.get("wins", 0)
-						ach_mgr.check_round_achievements(p_name, p["total_strokes"], hole_ids.size(), is_winner, total_wins, f9_strokes, b9_strokes)
+						if int(p.get("test_shots_used", 0)) == 0:
+							var p_stats = calculate_player_stats(p_name)
+							var total_wins = p_stats.get("wins", 0)
+							ach_mgr.check_round_achievements(p_name, p["total_strokes"], hole_ids.size(), is_winner, total_wins, f9_strokes, b9_strokes)
 			else:
 				var min_strokes = 99999
 				for p in players:
@@ -407,9 +408,10 @@ func start_hole() -> void:
 								elif idx < 18:
 									b9_strokes += val
 						var is_winner = (p["total_strokes"] == min_strokes)
-						var p_stats = calculate_player_stats(p_name)
-						var total_wins = p_stats.get("wins", 0)
-						ach_mgr.check_round_achievements(p_name, p["total_strokes"], hole_ids.size(), is_winner, total_wins, f9_strokes, b9_strokes)
+						if int(p.get("test_shots_used", 0)) == 0:
+							var p_stats = calculate_player_stats(p_name)
+							var total_wins = p_stats.get("wins", 0)
+							ach_mgr.check_round_achievements(p_name, p["total_strokes"], hole_ids.size(), is_winner, total_wins, f9_strokes, b9_strokes)
 
 		emit_signal("game_over", players)
 		return
@@ -843,6 +845,7 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 			if side_spin == 0.0:
 				side_spin = total_spin * sin(deg_to_rad(spin_axis))
 				
+		var is_test_shot := is_test_or_simulated_shot(raw_shot_data)
 		var shot_num = active_player["strokes"]
 		stat_entry = {
 			"shot_num": shot_num,
@@ -862,18 +865,21 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 			"carry_yds": carry_val * 1.09361,
 			"total_yds": total_val * 1.09361,
 			"apex_ft": apex_val * 3.28084,
-			"offline_yds": side_val * 1.09361
+			"offline_yds": side_val * 1.09361,
+			"is_test_shot": is_test_shot
 		}
 		active_player["shot_stats"][hole_id].append(stat_entry)
+		if is_test_shot:
+			active_player["test_shots_used"] = int(active_player.get("test_shots_used", 0)) + 1
 
-		# Also record the shot globally (skip for remote and computer players)
+		# Also record the shot globally (skip for remote, computer, and test/hit-distance shots)
 		var p_name = active_player.get("name", "")
 		prev_longest_drive = -1.0
 		var is_non_local_human: bool = bool(active_player.get("is_remote", false)) or bool(active_player.get("is_computer", false))
-		if not p_name.is_empty() and not is_non_local_human:
+		if not p_name.is_empty() and not is_non_local_human and not is_test_shot:
 			prev_longest_drive = get_player_longest_drive(p_name)
 		recorded = false
-		if not p_name.is_empty() and not current_club.is_empty() and not is_non_local_human:
+		if not p_name.is_empty() and not current_club.is_empty() and not is_non_local_human and not is_test_shot:
 			recorded = record_global_shot(p_name, current_club, raw_shot_data)
 
 	# Track lies and shot achievements
@@ -898,7 +904,8 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 		active_player["last_putt_dist_yards"] = 0.0
 
 	var is_non_local_human_ach: bool = bool(active_player.get("is_remote", false)) or bool(active_player.get("is_computer", false))
-	if has_node("/root/AchievementManager") and not practice_mode_active and is_club_averages_tracking_enabled() and recorded and not is_non_local_human_ach:
+	var is_current_shot_test: bool = is_test_or_simulated_shot(raw_shot_data)
+	if has_node("/root/AchievementManager") and not practice_mode_active and is_club_averages_tracking_enabled() and recorded and not is_non_local_human_ach and not is_current_shot_test:
 		var total_yds = (raw_shot_data.get("TotalDistance", 0.0) as float) * 1.09361
 		get_node("/root/AchievementManager").check_shot_achievements(active_player.get("name", ""), shot_club, total_yds, prev_longest_drive)
 
@@ -922,7 +929,7 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 			active_player["holed_out"] = true
 			print("[MultiplayerManager] Player %s holed out! Score: %d" % [active_player["name"], active_player["strokes"]])
 			var putt_dist = active_player.get("last_putt_dist_yards", 0.0)
-			if is_actual_putt and putt_dist > 0.0 and not is_non_local_human_ach:
+			if is_actual_putt and putt_dist > 0.0 and not is_non_local_human_ach and not is_current_shot_test:
 				var putt_ft = putt_dist * 3.0
 				var p_src = raw_shot_data.get("src", "")
 				if p_src == "":
@@ -934,7 +941,16 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 					gs_clap.play_golf_clap()
 			if has_node("/root/AnnouncerEngine"):
 				get_node("/root/AnnouncerEngine").call("AnnounceHoleScore", active_player["name"], active_player["strokes"], par)
-			if has_node("/root/AchievementManager") and not is_non_local_human_ach:
+			var hole_used_test_shot: bool = is_current_shot_test
+			if not hole_used_test_shot and active_player.has("shot_stats") and active_player["shot_stats"] is Dictionary:
+				var cur_hid = hole_ids[current_hole_index]
+				var cur_hole_shots = active_player["shot_stats"].get(cur_hid, [])
+				if cur_hole_shots is Array:
+					for hs in cur_hole_shots:
+						if hs is Dictionary and is_test_or_simulated_shot(hs):
+							hole_used_test_shot = true
+							break
+			if has_node("/root/AchievementManager") and not is_non_local_human_ach and not hole_used_test_shot:
 				var shot_dist = active_player.get("last_shot_distance_yards", 0.0)
 				var pass_putt_dist = putt_dist if is_actual_putt else 0.0
 				get_node("/root/AchievementManager").check_hole_achievements(active_player.get("name", ""), par, active_player["strokes"], active_player.get("lies_in_hole", []), pass_putt_dist, true, shot_club, shot_dist)
@@ -3736,7 +3752,19 @@ func set_club_averages_tracking_enabled(enabled: bool) -> void:
 			gs.save_settings()
 	emit_signal("club_averages_tracking_toggled", enabled)
 
+static func is_test_or_simulated_shot(raw_shot: Dictionary) -> bool:
+	if raw_shot.is_empty():
+		return false
+	if bool(raw_shot.get("is_test_shot", false)) or bool(raw_shot.get("is_hit_distance_shot", false)) or bool(raw_shot.get("is_simulated", false)):
+		return true
+	var src_str := str(raw_shot.get("src", "")).strip_edges().to_lower()
+	return src_str in ["test", "hit_distance", "sim", "simulated"]
+
+
 func record_global_shot(player_name: String, club_name: String, raw_shot: Dictionary, is_driving_range_shot: bool = false) -> bool:
+	if is_test_or_simulated_shot(raw_shot):
+		print("[MultiplayerManager] Test/hit-distance shot excluded from averages and leaderboard records for %s (%s)." % [player_name, club_name])
+		return false
 	if not is_club_averages_tracking_enabled():
 		print("[MultiplayerManager] Club distances and averages tracking is disabled. Skipping record_global_shot for %s (%s)." % [player_name, club_name])
 		return false
@@ -4901,6 +4929,19 @@ func calculate_player_stats(player_name: String) -> Dictionary:
 												target_player = p
 												
 									if target_player != null:
+										var target_test_shots: int = int(target_player.get("test_shots_used", 0))
+										if target_test_shots == 0:
+											var tp_shot_stats = target_player.get("shot_stats", {})
+											if typeof(tp_shot_stats) == TYPE_DICTIONARY:
+												for h_id_chk in tp_shot_stats:
+													var h_shots_chk = tp_shot_stats[h_id_chk]
+													if typeof(h_shots_chk) == TYPE_ARRAY:
+														for s_chk in h_shots_chk:
+															if typeof(s_chk) == TYPE_DICTIONARY and is_test_or_simulated_shot(s_chk):
+																target_test_shots += 1
+										if target_test_shots > 0:
+											file_name = dir.get_next()
+											continue
 										stats["matches_played"] += 1
 										if active_players.size() > 1:
 											var match_mode = json.get("game_mode", "Standard")
@@ -4984,7 +5025,7 @@ func calculate_player_stats(player_name: String) -> Dictionary:
 												var h_shots = p_shot_stats[h_id]
 												if typeof(h_shots) == TYPE_ARRAY:
 													for s_entry in h_shots:
-														if typeof(s_entry) == TYPE_DICTIONARY:
+														if typeof(s_entry) == TYPE_DICTIONARY and not is_test_or_simulated_shot(s_entry):
 															var s_club = str(s_entry.get("club", "")).to_lower()
 															if s_club in ["dr", "driver", "1w"] or s_club.begins_with("dr"):
 																var dist = float(s_entry.get("total_yds", 0.0))
@@ -5037,7 +5078,7 @@ func calculate_player_stats(player_name: String) -> Dictionary:
 				var shots = player_club_stats[clb]
 				if typeof(shots) == TYPE_ARRAY:
 					for shot in shots:
-						if typeof(shot) == TYPE_DICTIONARY:
+						if typeof(shot) == TYPE_DICTIONARY and not is_test_or_simulated_shot(shot):
 							var dist = float(shot.get("TotalDistance", shot.get("CarryDistance", 0.0))) * 1.09361
 							if dist > max_drive:
 								max_drive = dist
@@ -5298,7 +5339,7 @@ func set_player_coaching_goal(player_name: String, goal: Dictionary) -> void:
 		get_node("/root/CloudSync").call("mark_profile_dirty", target_key)
 
 func record_coaching_goal_shot(player_name: String, shot_data: Dictionary) -> Dictionary:
-	if player_name.is_empty() or shot_data.is_empty():
+	if player_name.is_empty() or shot_data.is_empty() or is_test_or_simulated_shot(shot_data):
 		return {}
 	var goal: Dictionary = get_player_coaching_goal(player_name)
 	if goal.is_empty():
