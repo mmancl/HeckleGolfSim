@@ -201,7 +201,7 @@ func _run_tests() -> void:
 
 	var toggle_btn := cp.find_child("HoleFlyoverToggleButton", true, false) as Button
 	assert(toggle_btn != null, "HoleFlyoverToggleButton must exist in CoursePlay helper toggles")
-	assert(toggle_btn.get_parent() == cp.toggles_container, "HoleFlyoverToggleButton must be in TogglesContainer (Helper Toggles menu)")
+	assert(toggle_btn.get_parent() == cp.imm_menu_container, "HoleFlyoverToggleButton must be in ImmersionMenuContainer")
 	assert(toggle_btn.text == "Hole Flyover: ON", "Initial helper button text must be 'Hole Flyover: ON'")
 
 	# Start a flyover on CoursePlay, then toggle OFF in Helper Toggles and verify it cancels immediately
@@ -243,15 +243,42 @@ func _run_tests() -> void:
 		assert(aa_started, "Flyover must start cleanly for AA test")
 		assert(root.use_taa == false, "Flyover must temporarily disable TAA to prevent aerial motion blur")
 		assert(root.msaa_3d == Viewport.MSAA_4X, "Flyover must switch to crisp 4x MSAA while TAA is suppressed")
-		var attrs := aa_cam.attributes as CameraAttributesPractical
-		assert(attrs != null and attrs.dof_blur_far_enabled == false and attrs.dof_blur_near_enabled == false,
-			"Flyover camera must keep DOF disabled for crisp infinite focus")
+		if aa_cam.attributes is CameraAttributesPractical:
+			var attrs := aa_cam.attributes as CameraAttributesPractical
+			assert(attrs.dof_blur_far_enabled == false and attrs.dof_blur_near_enabled == false,
+				"Flyover camera must keep DOF disabled for crisp infinite focus")
+		else:
+			assert(aa_cam.attributes is CameraAttributesPhysical,
+				"Ultra flyover camera must use sharp CameraAttributesPhysical when DOF is disabled")
 		aa_cam.cancel(false)
 		assert(root.use_taa == true, "Flyover teardown must restore prior viewport use_taa=true")
 		assert(root.msaa_3d == Viewport.MSAA_2X, "Flyover teardown must restore prior viewport msaa_3d=MSAA_2X")
 		aa_cam.queue_free()
 		await process_frame
 		print("  [PASS] Flyover anti-blur (TAA suppression, 4x MSAA, no DOF, restore) verified.")
+
+	# --- TEST 6: Ultra Multi-Hole Flyover Stays Sharp (No Hole 2+ DoF Blur) ---
+	print("\n--- TEST 6: Ultra Multi-Hole Flyover Crisp Focus & Scorecard Prewarm ---")
+	gs.range_settings.graphics_quality.set_value("Ultra")
+	gs.range_settings.dof_enabled.set_value(false)
+	var ultra_fly := HoleFlyoverCameraScript.new()
+	root_node.add_child(ultra_fly)
+	await process_frame
+	for h_i in range(3):
+		var started_u: bool = ultra_fly.start_flyover(Vector3(0, 2, 0), Vector3(240 + h_i * 15, 2, 20), {}, base_cam, mock_course)
+		assert(started_u, "Ultra flyover must start cleanly for Hole %d" % (h_i + 1))
+		if ultra_fly.attributes is CameraAttributesPractical:
+			var up_attrs := ultra_fly.attributes as CameraAttributesPractical
+			assert(not up_attrs.dof_blur_far_enabled and not up_attrs.dof_blur_near_enabled,
+				"Hole %d flyover must NOT force DoF blur when dof_enabled=false" % (h_i + 1))
+		else:
+			assert(ultra_fly.attributes is CameraAttributesPhysical,
+				"Hole %d Ultra flyover must use sharp CameraAttributesPhysical when dof_enabled=false" % (h_i + 1))
+		ultra_fly.cancel(false)
+	ultra_fly.queue_free()
+	gs.range_settings.graphics_quality.set_value("High")
+	await process_frame
+	print("  [PASS] Ultra multi-hole flyover sharp focus verified.")
 
 	print("\n=======================================================")
 	print("  ALL HOLE FLYOVER TESTS PASSED!")

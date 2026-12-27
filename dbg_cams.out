@@ -1,0 +1,29 @@
+Godot Engine v4.7.stable.mono.official.5b4e0cb0f - https://godotengine.org
+
+[TensionManager] Heartbeat audio initialized successfully.
+[TensionManager] Ready and initialized.
+[SquareLM] Launch monitor ready. OS=Windows, C# runtime class exists=true, assembly=HeckleGolfSim
+[SquareLM] Attempting to load script res://addons/launch_monitors/square/SquareLaunchMonitor.cs
+[SquareLaunchMonitor] Node ready.
+[SquareLM] SquareLaunchMonitor instantiated and signals connected.
+[SquareLM] Attempting to load script res://addons/launch_monitors/garmin/GarminLaunchMonitor.cs
+[GarminLaunchMonitor] Node ready.
+[SquareLM] GarminLaunchMonitor instantiated and signals connected.
+[SquareLM] Attempting to load script res://addons/launch_monitors/rainmaker/RainmakerLaunchMonitor.cs
+[RainmakerLaunchMonitor] Node ready.
+[SquareLM] RainmakerLaunchMonitor instantiated and signals connected.
+[SquareLM] Attempting to load script res://addons/launch_monitors/fsx/fsx_csv_monitor.gd
+[SquareLM] FsxCsvMonitor instantiated and signals connected.
+[AnnouncerEngine] Loaded 18 categories from res://assets/audio/heckler/heckle_prompts.json
+[AnnouncerEngine] Ready. Audio player initialized with heckler clips.
+Surface set to 0 (sand=false) -> u_k=0.460, u_kr=0.160, nu_g=0.0014, theta_c=0.285, speed_mult=1.000
+Surface set to 0 (sand=false) -> u_k=0.460, u_kr=0.160, nu_g=0.0014, theta_c=0.285, speed_mult=1.000
+Surface set to 0 (sand=false) -> u_k=0.460, u_kr=0.160, nu_g=0.0014, theta_c=0.285, speed_mult=1.000
+[SquareUI] Creating Square settings section. Initial status=Disconnected
+[TcpServer] Listening for GSPro / external launch monitor connections on 0.0.0.0:49152
+[SquareLM] In-game club changed to Dr (code: 0204)
+[SquareLaunchMonitor] SetClub requested. clubCode=0204, forceUpdate=False, shouldWriteClub=False
+[range.gd] Loaded elevation map: 1024x1024 (range: 154.57m)
+[range.gd] Moved 168 invisible surface-zone overlay colliders to Layer 4 (TerrainStatic is authoritative Layer 1 ground).
+Surface set to 0 (sand=false) -> u_k=0.460, u_kr=0.160, nu_g=0.0014, theta_c=0.285, speed_mult=1.000
+[SquareLaunchMonitor] SetHandedness requested. handedness=0, changed=False

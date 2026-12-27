@@ -173,9 +173,21 @@ static func optimize_environment(env: Environment) -> void:
 		env.sky.radiance_size = Sky.RADIANCE_SIZE_128
 
 
+static func has_ultra_photoreal_pack() -> bool:
+	if is_mobile():
+		return false
+	var pack_script = load("res://Utils/DLC/ultra_pack_manager.gd")
+	if pack_script == null:
+		return false
+	return bool(pack_script.is_pack_mounted())
+
+
 ## Call this once at game startup (e.g., in SceneManager)
 static func apply_global_render_settings(tree: SceneTree = null) -> void:
 	if not is_mobile():
+		var pack_script = load("res://Utils/DLC/ultra_pack_manager.gd")
+		if pack_script != null:
+			pack_script.ensure_mounted_if_present()
 		return
 	
 	# Allow mobile displays to render at their native refresh rate (60/90/120Hz)
@@ -270,28 +282,31 @@ static func is_putting_minigame_node(node: Node) -> bool:
 
 
 static func is_ultra_course_scene(scene_root: Node) -> bool:
-	if scene_root == null:
-		return false
-	if is_driving_range_node(scene_root) or is_putting_minigame_node(scene_root):
+	if scene_root == null or not is_instance_valid(scene_root):
 		return false
 	var n_name := scene_root.name.to_lower()
 	if scene_root is Window or n_name == "root":
 		var tree := scene_root.get_tree() if scene_root.is_inside_tree() else null
 		if tree != null and tree.current_scene != null and tree.current_scene != scene_root:
 			return is_ultra_course_scene(tree.current_scene)
+		return false
+	if not (scene_root is Node3D):
+		return false
 	var f_path := str(scene_root.scene_file_path).to_lower() if "scene_file_path" in scene_root else ""
-	for token in [
-		"chipping",
-		"closest_to_pin",
-		"closesttopin",
-		"loft_control",
-		"loftcontrol",
-		"shape_practice",
-		"shapepractice",
-		"training_arena",
-		"training"
+	for menu_token in [
+		"main_menu",
+		"mainmenu",
+		"settings",
+		"course_selector",
+		"courseselector",
+		"career_hub",
+		"careerhub",
+		"leaderboards",
+		"multiplayer_menu",
+		"minigames_menu",
+		"training_menu",
 	]:
-		if n_name.contains(token) or f_path.contains(token):
+		if n_name.contains(menu_token) or f_path.contains(menu_token):
 			return false
 	return true
 
@@ -317,11 +332,34 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 	_apply_surrounding_features_visibility(scene_root, quality)
 	_apply_cart_paths_visibility(scene_root, quality)
 
+	# Ensure existing saved roads (and adaptive cart paths / bunker lips) sit flush on exact UnifiedTerrain triangles,
+	# and reroute any cart paths cutting through tee boxes on saved courses.
+	if ResourceLoader.exists("res://HighFidelity/Terrain/course_detail_enhancer.gd"):
+		var cde = load("res://HighFidelity/Terrain/course_detail_enhancer.gd")
+		if cde != null:
+			if cde.has_method("clear_cart_paths_from_tee_boxes"):
+				cde.clear_cart_paths_from_tee_boxes(scene_root)
+			if cde.has_method("conform_course_elements_to_terrain"):
+				cde.conform_course_elements_to_terrain(scene_root)
+
 	# Convert any unbatched course Tree_*, Bush_*, and Rock_* nodes into MultiMesh chunks
+	var ptg_script = null
 	if ResourceLoader.exists("res://HighFidelity/Foliage/procedural_tree_generator.gd"):
-		var ptg = load("res://HighFidelity/Foliage/procedural_tree_generator.gd")
-		if ptg != null:
-			ptg.convert_scene_foliage_to_multimesh(scene_root, false)
+		ptg_script = load("res://HighFidelity/Foliage/procedural_tree_generator.gd")
+		if ptg_script != null:
+			ptg_script.convert_scene_foliage_to_multimesh(scene_root, false)
+
+	_apply_desert_course_tree_thinning_and_scale(scene_root, is_ultra)
+
+	var ultra_tree_lib_script = null
+	if (is_ultra or is_high) and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd"):
+		ultra_tree_lib_script = load("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
+
+	var phase3_trees_will_replace := false
+	if is_ultra and not is_mobile() and is_ultra_course_scene(scene_root) and ResourceLoader.exists("res://Utils/DLC/ultra_pack_manager.gd"):
+		var upm = load("res://Utils/DLC/ultra_pack_manager.gd")
+		if upm != null and upm.ensure_mounted_if_present() and not upm.get_tree_assets().is_empty():
+			phase3_trees_will_replace = true
 
 	var stack: Array[Node] = [scene_root]
 
@@ -405,10 +443,17 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 							stipple_mat.set_shader_parameter("active_hole_pos", n.get_meta("active_hole_pos"))
 						if n.has_meta("active_hole_radius"):
 							stipple_mat.set_shader_parameter("active_hole_radius", n.get_meta("active_hole_radius"))
+						stipple_mat.set_shader_parameter("desert_biome_weight", _get_desert_biome_weight(scene_root, n))
 						n.material_override = stipple_mat
 					_set_terrain_has_deep_rough_map(n, false)
 				elif is_med:
-					n.material_override = null
+					var med_desert_w := _get_desert_biome_weight(scene_root, n)
+					if med_desert_w > 0.01 and base_m is ShaderMaterial:
+						var med_mat := (base_m as ShaderMaterial).duplicate() as ShaderMaterial
+						med_mat.set_shader_parameter("desert_biome_weight", med_desert_w)
+						n.material_override = med_mat
+					else:
+						n.material_override = null
 					# Thick rough texture only exists and renders in High/Ultra graphic setting
 					_set_terrain_has_deep_rough_map(n, false)
 				elif is_ultra:
@@ -416,7 +461,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 					if ultra_terrain != null:
 						n.material_override = ultra_terrain
 					else:
-						n.material_override = _create_realistic_terrain_material(base_m as ShaderMaterial, n)
+						n.material_override = _create_realistic_terrain_material(base_m as ShaderMaterial, n, scene_root)
 					var deep_map_u: Texture2D = null
 					if ResourceLoader.exists("res://HighFidelity/Terrain/course_detail_enhancer.gd"):
 						var cde_u = load("res://HighFidelity/Terrain/course_detail_enhancer.gd")
@@ -431,7 +476,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 								(n.material_override as ShaderMaterial).set_shader_parameter("enable_ultra_fescue_wildflowers", is_ultra_fescue_enabled_for_quality(scene_root, "Ultra"))
 					_set_terrain_has_deep_rough_map(n, true, deep_map_u)
 				else:
-					var realistic_terrain = _create_realistic_terrain_material(base_m as ShaderMaterial, n)
+					var realistic_terrain = _create_realistic_terrain_material(base_m as ShaderMaterial, n, scene_root)
 					if realistic_terrain != null:
 						n.material_override = realistic_terrain
 					else:
@@ -498,7 +543,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				else:
 					n.material_override = n.get_meta("orig_ultra_mat_override") as Material
 
-			elif n.is_in_group("buildings") or bool(n.get_meta("is_building", false)) or n_lower.begins_with("clubhouse_") or n_lower.begins_with("house_") or n_lower.begins_with("building_") or n_lower.begins_with("business_") or n_lower.begins_with("commercial_"):
+			elif n.is_in_group("buildings") or n.is_in_group("hilltop_buildings") or bool(n.get_meta("is_building", false)) or bool(n.get_meta("is_hilltop_building", false)) or n_lower.begins_with("clubhouse_") or n_lower.begins_with("house_") or n_lower.begins_with("building_") or n_lower.begins_with("business_") or n_lower.begins_with("commercial_") or n_lower.begins_with("hilltopbuilding"):
 				if not n.has_meta("orig_ultra_mat_saved"):
 					n.set_meta("orig_ultra_mat_saved", true)
 					n.set_meta("orig_ultra_mat_override", n.material_override)
@@ -506,6 +551,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 					var bld_u := _get_ultra_building_material()
 					if bld_u != null:
 						n.material_override = bld_u
+						_apply_ultra_building_instance_params(n)
 				else:
 					n.material_override = n.get_meta("orig_ultra_mat_override") as Material
 
@@ -647,12 +693,11 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 			var is_rock_chunk := m_name.begins_with("rockchunk")
 			if (is_tree_chunk or is_bush_chunk or is_rock_chunk) and mmi.multimesh != null and mmi.multimesh.mesh != null:
 				if is_tree_chunk:
-					if ResourceLoader.exists("res://HighFidelity/Foliage/procedural_tree_generator.gd"):
-						var ptg = load("res://HighFidelity/Foliage/procedural_tree_generator.gd")
-						if ptg != null and ptg.has_method("upgrade_tree_chunk_mesh_in_place"):
-							ptg.upgrade_tree_chunk_mesh_in_place(mmi, mmi.get_index())
-						if ptg != null and ptg.has_method("ensure_chunk_tiers"):
-							ptg.ensure_chunk_tiers(scene_root, mmi)
+					if ptg_script != null:
+						if ptg_script.has_method("upgrade_tree_chunk_mesh_in_place"):
+							ptg_script.upgrade_tree_chunk_mesh_in_place(mmi, mmi.get_index())
+						if ptg_script.has_method("ensure_chunk_tiers"):
+							ptg_script.ensure_chunk_tiers(scene_root, mmi)
 
 					var low_cnt: int = mmi.get_meta("tier_low_count") if mmi.has_meta("tier_low_count") else maxi(1, int(mmi.multimesh.instance_count * 0.35))
 					var med_cnt: int = mmi.get_meta("tier_med_count") if mmi.has_meta("tier_med_count") else maxi(low_cnt, int(mmi.multimesh.instance_count * 0.70))
@@ -673,30 +718,83 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 					mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 
 					# Per-instance organic scale (±12%) and slight natural lean (±2.2°) variation on Ultra
-					if is_ultra and not mmi.has_meta("ultra_tree_variation_applied"):
-						var mm_t := mmi.multimesh
-						var orig_xforms: Array[Transform3D] = []
-						orig_xforms.resize(mm_t.instance_count)
-						for ti in range(mm_t.instance_count):
-							var xf := mm_t.get_instance_transform(ti)
-							orig_xforms[ti] = xf
-							var h_s := fposmod(sin(xf.origin.x * 12.9898 + xf.origin.z * 78.233 + float(ti) * 1.37) * 43758.5453, 1.0)
-							var h_r := fposmod(sin(xf.origin.x * 41.13 + xf.origin.z * 23.71 + float(ti) * 2.19) * 24634.6345, 1.0)
-							var h_t := fposmod(sin(xf.origin.x * 17.77 - xf.origin.z * 59.31 + float(ti) * 3.11) * 19283.7465, 1.0)
-							var s_xz := lerpf(0.88, 1.13, h_s)
-							var s_y := lerpf(0.87, 1.15, h_r)
-							var lean_ang := lerpf(-0.038, 0.038, h_t)
-							var lean_axis := Vector3(cos(h_r * TAU), 0.0, sin(h_r * TAU)).normalized()
-							var var_basis := Basis(lean_axis, lean_ang) * Basis(Vector3.UP, h_r * TAU) * Basis.from_scale(Vector3(s_xz, s_y, s_xz))
-							mm_t.set_instance_transform(ti, Transform3D(xf.basis * var_basis, xf.origin))
-						mmi.set_meta("orig_ultra_tree_xforms", orig_xforms)
-						mmi.set_meta("ultra_tree_variation_applied", true)
-					elif not is_ultra and mmi.has_meta("ultra_tree_variation_applied"):
-						var orig_xforms: Array = mmi.get_meta("orig_ultra_tree_xforms", [])
-						var mm_t := mmi.multimesh
-						for ti in range(mini(orig_xforms.size(), mm_t.instance_count)):
-							mm_t.set_instance_transform(ti, orig_xforms[ti])
-						mmi.remove_meta("ultra_tree_variation_applied")
+					if is_ultra:
+						if mmi.has_meta("desert_non_ultra_scale_applied"):
+							var db_xforms: Array = mmi.get_meta("desert_base_xforms", [])
+							var mm_db := mmi.multimesh
+							var stride_db := _multimesh_stride(mm_db)
+							var buf_db := mm_db.buffer
+							var has_buf_db := buf_db.size() >= mm_db.instance_count * stride_db
+							for ti in range(mini(db_xforms.size(), mm_db.instance_count)):
+								if has_buf_db:
+									_multimesh_write_xf(buf_db, stride_db, ti, db_xforms[ti])
+								else:
+									mm_db.set_instance_transform(ti, db_xforms[ti])
+							if has_buf_db:
+								mm_db.buffer = buf_db
+							mmi.remove_meta("desert_non_ultra_scale_applied")
+						if not mmi.has_meta("ultra_tree_variation_applied"):
+							var mm_t := mmi.multimesh
+							var stride_t := _multimesh_stride(mm_t)
+							var buf_t := mm_t.buffer
+							var has_buf_t := buf_t.size() >= mm_t.instance_count * stride_t
+							var orig_xforms: Array[Transform3D] = []
+							orig_xforms.resize(mm_t.instance_count)
+							for ti in range(mm_t.instance_count):
+								var xf := _multimesh_read_xf(mm_t, buf_t, stride_t, ti)
+								orig_xforms[ti] = xf
+								var h_s := fposmod(sin(xf.origin.x * 12.9898 + xf.origin.z * 78.233 + float(ti) * 1.37) * 43758.5453, 1.0)
+								var h_r := fposmod(sin(xf.origin.x * 41.13 + xf.origin.z * 23.71 + float(ti) * 2.19) * 24634.6345, 1.0)
+								var h_t := fposmod(sin(xf.origin.x * 17.77 - xf.origin.z * 59.31 + float(ti) * 3.11) * 19283.7465, 1.0)
+								var s_xz := lerpf(0.88, 1.13, h_s)
+								var s_y := lerpf(0.87, 1.15, h_r)
+								var lean_ang := lerpf(-0.038, 0.038, h_t)
+								var lean_axis := Vector3(cos(h_r * TAU), 0.0, sin(h_r * TAU)).normalized()
+								var var_basis := Basis(lean_axis, lean_ang) * Basis(Vector3.UP, h_r * TAU) * Basis.from_scale(Vector3(s_xz, s_y, s_xz))
+								var new_xf := Transform3D(xf.basis * var_basis, xf.origin)
+								if has_buf_t:
+									_multimesh_write_xf(buf_t, stride_t, ti, new_xf)
+								else:
+									mm_t.set_instance_transform(ti, new_xf)
+							if has_buf_t:
+								mm_t.buffer = buf_t
+							mmi.set_meta("orig_ultra_tree_xforms", orig_xforms)
+							mmi.set_meta("ultra_tree_variation_applied", true)
+					else:
+						if mmi.has_meta("ultra_tree_variation_applied"):
+							var orig_xforms: Array = mmi.get_meta("orig_ultra_tree_xforms", [])
+							var mm_t := mmi.multimesh
+							var stride_t := _multimesh_stride(mm_t)
+							var buf_t := mm_t.buffer
+							var has_buf_t := buf_t.size() >= mm_t.instance_count * stride_t
+							for ti in range(mini(orig_xforms.size(), mm_t.instance_count)):
+								if has_buf_t:
+									_multimesh_write_xf(buf_t, stride_t, ti, orig_xforms[ti])
+								else:
+									mm_t.set_instance_transform(ti, orig_xforms[ti])
+							if has_buf_t:
+								mm_t.buffer = buf_t
+							mmi.remove_meta("ultra_tree_variation_applied")
+						if _get_desert_biome_weight(scene_root) > 0.5 and not mmi.has_meta("desert_non_ultra_scale_applied"):
+							var mm_d := mmi.multimesh
+							var stride_d := _multimesh_stride(mm_d)
+							var buf_d := mm_d.buffer
+							var has_buf_d := buf_d.size() >= mm_d.instance_count * stride_d
+							var db_orig: Array[Transform3D] = []
+							db_orig.resize(mm_d.instance_count)
+							for ti in range(mm_d.instance_count):
+								var xf := _multimesh_read_xf(mm_d, buf_d, stride_d, ti)
+								db_orig[ti] = xf
+								var s_d := 0.56 if xf.basis.y.length() > 0.7 else 1.0
+								var new_xf := Transform3D(xf.basis.scaled(Vector3(s_d, s_d, s_d)), xf.origin)
+								if has_buf_d:
+									_multimesh_write_xf(buf_d, stride_d, ti, new_xf)
+								else:
+									mm_d.set_instance_transform(ti, new_xf)
+							if has_buf_d:
+								mm_d.buffer = buf_d
+							mmi.set_meta("desert_base_xforms", db_orig)
+							mmi.set_meta("desert_non_ultra_scale_applied", true)
 				elif is_bush_chunk:
 					var show_bushes := is_bushes_enabled_for_quality(scene_root, quality)
 					if not show_bushes:
@@ -739,19 +837,28 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 						mmi.set_meta("orig_surface_mats", orig_mats)
 
 					var used_cosmo_mesh := false
-					if (is_ultra or is_high) and ResourceLoader.exists("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd"):
-						var u_lib = load("res://HighFidelity/Foliage/ultra_tree_mesh_library.gd")
-						if u_lib != null:
-							var tier_str := "Ultra" if is_ultra else "High"
-							var u_mesh: ArrayMesh = u_lib.get_tree_mesh_for_chunk(mmi.name, std_mesh, mmi.get_index(), tier_str) if is_tree_chunk else u_lib.get_bush_mesh(std_mesh, mmi.get_index(), tier_str)
-							if u_mesh != null:
-								mmi.multimesh.mesh = u_mesh
-								used_cosmo_mesh = true
+					if is_ultra and is_tree_chunk and mmi.has_meta("phase3_ultra_mesh"):
+						var p3_mesh := mmi.get_meta("phase3_ultra_mesh") as Mesh
+						if p3_mesh != null:
+							mmi.multimesh.mesh = p3_mesh
+							used_cosmo_mesh = true
+					elif is_tree_chunk and phase3_trees_will_replace:
+						# UltraImpostorForest will immediately replace TreeChunk_* with Phase 3 glTF trees;
+						# skip building redundant Cosmo procedural meshes on the initial Ultra pass.
+						used_cosmo_mesh = true
+					elif (is_ultra or is_high) and ultra_tree_lib_script != null:
+						var tier_str := "Ultra" if is_ultra else "High"
+						var u_mesh: ArrayMesh = ultra_tree_lib_script.get_tree_mesh_for_chunk(mmi.name, std_mesh, mmi.get_index(), tier_str) if is_tree_chunk else ultra_tree_lib_script.get_bush_mesh(std_mesh, mmi.get_index(), tier_str)
+						if u_mesh != null:
+							mmi.multimesh.mesh = u_mesh
+							used_cosmo_mesh = true
 
 					if not used_cosmo_mesh:
 						if std_mesh != null and mmi.multimesh.mesh != std_mesh:
 							mmi.multimesh.mesh = std_mesh
 						var mesh := mmi.multimesh.mesh
+						if mesh == null:
+							continue
 						var cached_mats: Array = mmi.get_meta("orig_surface_mats") if mmi.has_meta("orig_surface_mats") else []
 						for s in range(mesh.get_surface_count()):
 							var orig_m: Material = cached_mats[s] if s < cached_mats.size() else mesh.surface_get_material(s)
@@ -763,16 +870,18 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 								if low_m != null:
 									mesh.surface_set_material(s, low_m)
 							elif is_med:
-								mesh.surface_set_material(s, orig_m)
+								if orig_m != null:
+									mesh.surface_set_material(s, orig_m)
 							elif is_ultra:
 								var ultra_m = _get_ultra_tree_material(orig_m, s_name, s)
-								mesh.surface_set_material(s, ultra_m if ultra_m != null else orig_m)
+								var target_m = ultra_m if ultra_m != null else orig_m
+								if target_m != null:
+									mesh.surface_set_material(s, target_m)
 							else:
 								var high_m = _get_realistic_tree_material(orig_m, s_name, s)
-								if high_m != null:
-									mesh.surface_set_material(s, high_m)
-								else:
-									mesh.surface_set_material(s, orig_m)
+								var target_high = high_m if high_m != null else orig_m
+								if target_high != null:
+									mesh.surface_set_material(s, target_high)
 
 		elif n is DirectionalLight3D:
 			if is_low:
@@ -800,6 +909,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				n.directional_shadow_split_1 = 0.022
 				n.directional_shadow_split_2 = 0.088
 				n.directional_shadow_split_3 = 0.28
+				n.directional_shadow_fade_start = 0.9
 				n.shadow_bias = 0.014
 				n.shadow_normal_bias = 1.15
 				RenderingServer.directional_soft_shadow_filter_set_quality(RenderingServer.SHADOW_QUALITY_SOFT_HIGH)
@@ -816,8 +926,13 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 
 		elif n is WorldEnvironment and n.environment != null:
 			if n.environment.sky != null:
-				n.environment.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL if (is_high or is_ultra) else Sky.PROCESS_MODE_REALTIME
-				n.environment.sky.radiance_size = Sky.RADIANCE_SIZE_512 if is_ultra else Sky.RADIANCE_SIZE_256
+				var want_inc: bool = (is_high or is_ultra)
+				if want_inc:
+					n.environment.sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+					n.environment.sky.radiance_size = Sky.RADIANCE_SIZE_512 if is_ultra else Sky.RADIANCE_SIZE_256
+				else:
+					n.environment.sky.radiance_size = Sky.RADIANCE_SIZE_256
+					n.environment.sky.process_mode = Sky.PROCESS_MODE_REALTIME
 			if is_low:
 				n.environment.ssao_enabled = false
 				n.environment.ssil_enabled = false
@@ -897,6 +1012,16 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 				builder_script.remove_high_fidelity(scene_root)
 		# Ensure thick rough bushes and meshes are hidden on Low and Medium
 		_hide_thick_rough_nodes(scene_root)
+		if ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_enhancer.gd"):
+			var uce_df = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+			if uce_df != null and uce_df.has_method("ensure_desert_rough_flora"):
+				if is_med and not is_driving_range_node(scene_root) and _get_desert_biome_weight(scene_root) > 0.5:
+					uce_df.ensure_desert_rough_flora(scene_root, true, false, quality)
+				else:
+					uce_df.ensure_desert_rough_flora(scene_root, false, false, quality)
+
+	if _get_desert_biome_weight(scene_root) > 0.5:
+		_apply_desert_bush_tint(scene_root)
 
 	if not is_ultra:
 		_hide_ultra_only_nodes(scene_root)
@@ -917,6 +1042,7 @@ static func apply_graphics_quality(scene_root: Node, quality: String) -> void:
 
 	# Ensure grass/reeds around water hazards are hidden on Low quality
 	_apply_shoreline_reeds_visibility(scene_root, not is_low)
+	scene_root.set_meta("applied_graphics_quality", quality)
 
 
 
@@ -939,7 +1065,7 @@ static func _apply_tier_collision_shapes(container: Node, is_low: bool, is_med: 
 static func _hide_ultra_only_nodes(scene_root: Node) -> void:
 	if scene_root == null:
 		return
-	for n_name in ["UltraWildflowersAndCrests", "UltraDistantMountains", "UltraBunkers", "UltraRockOutcrops", "UltraForestUnderstory", "UltraBunkerLipGrass", "UltraBankFlora"]:
+	for n_name in ["UltraWildflowersAndCrests", "UltraDistantMountains", "UltraBunkers", "UltraRockOutcrops", "UltraForestUnderstory", "UltraBunkerLipGrass", "UltraBankFlora", "UltraImpostorForest", "UltraRegionalImpostorForest", "UltraHeroClubhouses", "UltraParkingLots", "UltraHilltopBuildings", "UltraNeighborhoodInfill", "UltraCourseProps", "UltraAmbientLife", "UltraFlagshipRange", "UltraPracticeEnhancer"]:
 		var found := scene_root.find_children(n_name, "Node3D", true, false)
 		for nd in found:
 			(nd as Node3D).visible = false
@@ -972,6 +1098,25 @@ static func _get_ultra_cart_path_material(path_style: int = 0) -> ShaderMaterial
 			mat.set_shader_parameter("tex_sand", load("res://Courses/Textures/sand_albedo.png"))
 		if ResourceLoader.exists("res://Courses/Textures/sand_normal.png"):
 			mat.set_shader_parameter("normal_sand", load("res://Courses/Textures/sand_normal.png"))
+		bind_ultra_noise_luts(mat)
+		var pack_script = load("res://Utils/DLC/ultra_pack_manager.gd") if not is_mobile() else null
+		if pack_script != null and bool(pack_script.is_pack_mounted()):
+			var conc: Dictionary = pack_script.load_pbr_material_set("cart_path_concrete")
+			if not conc.is_empty():
+				mat.set_shader_parameter("tex_concrete", conc["albedo"])
+				mat.set_shader_parameter("normal_concrete", conc["normal"])
+				mat.set_shader_parameter("orm_concrete", conc["orm"])
+				mat.set_shader_parameter("has_concrete_pack", true)
+			var asp: Dictionary = pack_script.load_pbr_material_set("asphalt_granite_path")
+			if not asp.is_empty():
+				mat.set_shader_parameter("tex_asphalt", asp["albedo"])
+				mat.set_shader_parameter("normal_asphalt", asp["normal"])
+				mat.set_shader_parameter("orm_asphalt", asp["orm"])
+				mat.set_shader_parameter("has_asphalt_pack", true)
+			var grv: Dictionary = pack_script.load_pbr_material_set("cart_path_gravel")
+			if not grv.is_empty():
+				mat.set_shader_parameter("tex_sand", grv["albedo"])
+				mat.set_shader_parameter("normal_sand", grv["normal"])
 		mat.set_shader_parameter("path_style", clamped_style)
 		_ultra_cart_path_mats[clamped_style] = mat
 		if clamped_style == 0:
@@ -980,14 +1125,76 @@ static func _get_ultra_cart_path_material(path_style: int = 0) -> ShaderMaterial
 	return null
 
 
+static func get_ultra_building_material() -> ShaderMaterial:
+	return _get_ultra_building_material()
+
+
 static func _get_ultra_building_material() -> ShaderMaterial:
 	if _ultra_building_mat != null:
 		return _ultra_building_mat
 	if ResourceLoader.exists("res://Courses/Environments/shaders/building_ultra.gdshader"):
 		var mat := ShaderMaterial.new()
 		mat.shader = load("res://Courses/Environments/shaders/building_ultra.gdshader") as Shader
+		if not is_mobile():
+			var arch_slots := {
+				"brick": "res://UltraAssets/materials/arch_brick_wall",
+				"stone": "res://UltraAssets/materials/arch_stone_wall",
+				"siding": "res://UltraAssets/materials/arch_wood_siding",
+				"stucco": "res://UltraAssets/materials/arch_stucco",
+				"roof": "res://UltraAssets/materials/arch_roof_slates",
+				"clay_roof": "res://UltraAssets/materials/arch_clay_roof",
+				"concrete": "res://UltraAssets/materials/cart_path_concrete",
+			}
+			var loaded_slots := 0
+			for slot in arch_slots.keys():
+				var base_dir: String = arch_slots[slot]
+				var alb_p := base_dir + "/albedo.png"
+				var nrm_p := base_dir + "/normal.png"
+				var orm_p := base_dir + "/orm.png"
+				if ResourceLoader.exists(alb_p) and ResourceLoader.exists(nrm_p) and ResourceLoader.exists(orm_p):
+					var alb_t := load(alb_p) as Texture2D
+					var nrm_t := load(nrm_p) as Texture2D
+					var orm_t := load(orm_p) as Texture2D
+					if alb_t != null and nrm_t != null and orm_t != null:
+						mat.set_shader_parameter("tex_" + slot, alb_t)
+						mat.set_shader_parameter("normal_" + slot, nrm_t)
+						mat.set_shader_parameter("orm_" + slot, orm_t)
+						loaded_slots += 1
+			mat.set_shader_parameter("has_arch_pack", loaded_slots >= 5)
 		_ultra_building_mat = mat
 	return _ultra_building_mat
+
+
+static func _apply_ultra_building_instance_params(mi: MeshInstance3D) -> void:
+	if mi == null:
+		return
+	var n_lower := mi.name.to_lower()
+	var parent := mi.get_parent()
+	var btype := str(mi.get_meta("building_type", parent.get_meta("building_type", "") if parent != null else "")).to_lower()
+	var kind := 0.0
+	if mi.is_in_group("clubhouses") or (parent != null and parent.is_in_group("clubhouses")) or n_lower.begins_with("clubhouse_") or btype == "clubhouse":
+		kind = 3.0
+	elif mi.is_in_group("hilltop_buildings") or bool(mi.get_meta("is_hilltop_building", false)):
+		kind = 4.0
+	elif mi.is_in_group("houses") or (parent != null and parent.is_in_group("houses")) or n_lower.begins_with("house_") or btype == "house":
+		kind = 1.0
+	elif mi.is_in_group("business_buildings") or (parent != null and parent.is_in_group("business_buildings")) or n_lower.begins_with("building_") or n_lower.begins_with("business_") or n_lower.begins_with("commercial_") or btype == "building":
+		kind = 2.0
+
+	var w_center := mi.global_position if mi.is_inside_tree() else mi.position
+	var b_size := Vector3(12.0, 6.0, 12.0)
+	if mi.mesh != null:
+		var aabb := mi.mesh.get_aabb()
+		var xf := mi.global_transform if mi.is_inside_tree() else mi.transform
+		w_center = xf * (aabb.position + aabb.size * 0.5)
+		b_size = Vector3(maxf(aabb.size.x, 1.0), maxf(aabb.size.y, 1.0), maxf(aabb.size.z, 1.0))
+
+	var seed_raw := sin(w_center.x * 12.9898 + w_center.z * 78.233 + b_size.x * 37.719 + b_size.z * 17.13) * 43758.5453
+	var bld_seed := fposmod(absf(seed_raw), 1.0)
+	mi.set_instance_shader_parameter("inst_bld_seed", bld_seed)
+	mi.set_instance_shader_parameter("inst_bld_kind", kind)
+	mi.set_instance_shader_parameter("inst_bld_center", w_center)
+	mi.set_instance_shader_parameter("inst_bld_size", b_size)
 
 
 static func _create_ultra_road_material(orig_mat: Material) -> ShaderMaterial:
@@ -1264,16 +1471,364 @@ static func _create_ultra_range_turf() -> ShaderMaterial:
 
 
 static var _ultra_terrain_shader: Shader = null
+static var _ultra_lut_macro: Texture2D = null
+static var _ultra_lut_detail: Texture2D = null
+static var _ultra_lut_hex: Texture2D = null
+
+
+static func bind_ultra_noise_luts(mat: ShaderMaterial) -> void:
+	if mat == null:
+		return
+	if _ultra_lut_macro == null and ResourceLoader.exists("res://Courses/Environments/ultra/luts/noise_macro_lut.png"):
+		_ultra_lut_macro = load("res://Courses/Environments/ultra/luts/noise_macro_lut.png") as Texture2D
+	if _ultra_lut_detail == null and ResourceLoader.exists("res://Courses/Environments/ultra/luts/noise_detail_lut.png"):
+		_ultra_lut_detail = load("res://Courses/Environments/ultra/luts/noise_detail_lut.png") as Texture2D
+	if _ultra_lut_hex == null and ResourceLoader.exists("res://Courses/Environments/ultra/luts/hex_noise_lut.png"):
+		_ultra_lut_hex = load("res://Courses/Environments/ultra/luts/hex_noise_lut.png") as Texture2D
+	if _ultra_lut_macro != null:
+		mat.set_shader_parameter("noise_macro_lut", _ultra_lut_macro)
+	if _ultra_lut_detail != null:
+		mat.set_shader_parameter("noise_detail_lut", _ultra_lut_detail)
+	if _ultra_lut_hex != null:
+		mat.set_shader_parameter("noise_hex_lut", _ultra_lut_hex)
+		mat.set_shader_parameter("hex_noise_lut", _ultra_lut_hex)
+
+
+static var _v2_sand_set_cache: Dictionary = {}
+
+
+static func is_hyperreal_turf_sand_requested() -> bool:
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree and (ml as SceneTree).root != null:
+		var gs: Node = (ml as SceneTree).root.get_node_or_null("GlobalSettings")
+		if gs != null and gs.get("range_settings") != null:
+			var rs = gs.range_settings
+			if rs.settings.has("ultra_turf_sand_tier"):
+				var val := str(rs.settings["ultra_turf_sand_tier"].value).to_lower()
+				if val.contains("v1") or val.contains("classic"):
+					return false
+				return true
+	return true
+
+
+static func _load_v2_texture(res_path: String) -> Texture2D:
+	if res_path.is_empty():
+		return null
+	if ResourceLoader.exists(res_path):
+		var loaded := load(res_path) as Texture2D
+		if loaded != null:
+			return loaded
+	var file_path := res_path
+	if not FileAccess.file_exists(file_path):
+		file_path = ProjectSettings.globalize_path(res_path)
+	if FileAccess.file_exists(file_path):
+		var img := Image.load_from_file(file_path)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			return ImageTexture.create_from_image(img)
+	return null
+
+
+static func _load_v2_sand_set() -> Dictionary:
+	if not _v2_sand_set_cache.is_empty():
+		return _v2_sand_set_cache
+	var base := "res://UltraAssets/materials_v2/bunker_raked_silica/"
+	var alb := _load_v2_texture(base + "albedo.png")
+	var nrm := _load_v2_texture(base + "normal.png")
+	var orm := _load_v2_texture(base + "orm.png")
+	if alb == null or nrm == null or orm == null:
+		return {}
+	_v2_sand_set_cache = {
+		"albedo": alb,
+		"normal": nrm,
+		"orm": orm,
+		"tile_size_m": 2.0,
+		"pom_depth": 0.030,
+	}
+	return _v2_sand_set_cache
+
+
+static func _multimesh_stride(mm: MultiMesh) -> int:
+	return 12 + (4 if mm.use_colors else 0) + (4 if mm.use_custom_data else 0)
+
+
+static func _multimesh_read_xf(mm: MultiMesh, buf: PackedFloat32Array, stride: int, idx: int) -> Transform3D:
+	if buf.size() >= (idx + 1) * stride and stride >= 12:
+		var bi := idx * stride
+		var b := Basis(
+			Vector3(buf[bi + 0], buf[bi + 4], buf[bi + 8]),
+			Vector3(buf[bi + 1], buf[bi + 5], buf[bi + 9]),
+			Vector3(buf[bi + 2], buf[bi + 6], buf[bi + 10])
+		)
+		return Transform3D(b, Vector3(buf[bi + 3], buf[bi + 7], buf[bi + 11]))
+	return mm.get_instance_transform(idx)
+
+
+static func _multimesh_write_xf(buf: PackedFloat32Array, stride: int, idx: int, xf: Transform3D) -> void:
+	var bi := idx * stride
+	buf[bi + 0] = xf.basis.x.x; buf[bi + 1] = xf.basis.y.x; buf[bi + 2] = xf.basis.z.x; buf[bi + 3] = xf.origin.x
+	buf[bi + 4] = xf.basis.x.y; buf[bi + 5] = xf.basis.y.y; buf[bi + 6] = xf.basis.z.y; buf[bi + 7] = xf.origin.y
+	buf[bi + 8] = xf.basis.x.z; buf[bi + 9] = xf.basis.y.z; buf[bi + 10] = xf.basis.z.z; buf[bi + 11] = xf.origin.z
+
+
+static func _apply_desert_bush_tint(scene_root: Node) -> void:
+	if scene_root == null:
+		return
+	var trb := scene_root.get_node_or_null("ThickRoughBushes")
+	if trb == null or bool(trb.get_meta("desert_bush_tinted_v1", false)):
+		return
+	for ch in trb.get_children():
+		if ch is MultiMeshInstance3D and (ch as MultiMeshInstance3D).multimesh != null:
+			var m := (ch as MultiMeshInstance3D).multimesh.mesh
+			if m == null:
+				continue
+			for s in range(m.get_surface_count()):
+				var sm := m.surface_get_material(s)
+				if sm is StandardMaterial3D and not bool(sm.get_meta("desert_tinted", false)):
+					var dm := sm.duplicate() as StandardMaterial3D
+					var ac := dm.albedo_color
+					dm.albedo_color = Color(clampf(ac.r * 0.72, 0.0, 1.0), clampf(ac.g * 0.68, 0.0, 1.0), clampf(ac.b * 0.44, 0.0, 1.0), ac.a)
+					dm.set_meta("desert_tinted", true)
+					m.surface_set_material(s, dm)
+	trb.set_meta("desert_bush_tinted_v1", true)
+
+
+static func _apply_desert_course_tree_thinning_and_scale(scene_root: Node, _is_ultra: bool) -> void:
+	if scene_root == null or _get_desert_biome_weight(scene_root) <= 0.5:
+		return
+	var mm_container := scene_root.get_node_or_null("MultiMeshFoliageContainer")
+	if mm_container == null or bool(mm_container.get_meta("desert_trees_thinned_v1", false)):
+		return
+
+	var raw_tree_total := 0
+	for child in mm_container.get_children():
+		if child is MultiMeshInstance3D and child.name.to_lower().begins_with("treechunk") and (child as MultiMeshInstance3D).multimesh != null:
+			if not child.name.to_lower().contains("willow"):
+				raw_tree_total += (child as MultiMeshInstance3D).multimesh.instance_count
+	if raw_tree_total <= 2600:
+		mm_container.set_meta("desert_trees_thinned_v1", true)
+		return
+
+	var kept_cells := {}
+	var thinned_any := false
+	for child in mm_container.get_children():
+		if not (child is MultiMeshInstance3D):
+			continue
+		var mmi := child as MultiMeshInstance3D
+		if not mmi.name.to_lower().begins_with("treechunk") or mmi.multimesh == null or mmi.multimesh.instance_count <= 0:
+			continue
+		if mmi.name.to_lower().contains("willow"):
+			continue
+		var mm := mmi.multimesh
+		var stride := _multimesh_stride(mm)
+		var buf := mm.buffer
+		var has_buf := buf.size() >= mm.instance_count * stride
+		var kept_indices: Array[int] = []
+		for ti in range(mm.instance_count):
+			var xf := _multimesh_read_xf(mm, buf, stride, ti)
+			var cell := Vector2i(int(floor(xf.origin.x / 24.0)), int(floor(xf.origin.z / 24.0)))
+			var h := fposmod(sin(xf.origin.x * 12.9898 + xf.origin.z * 78.233) * 43758.5453, 1.0)
+			if not kept_cells.has(cell) and h < 0.36:
+				kept_cells[cell] = true
+				kept_indices.append(ti)
+
+		if kept_indices.size() == mm.instance_count:
+			continue
+		thinned_any = true
+		if kept_indices.is_empty():
+			mm.instance_count = 0
+			mmi.visible = false
+		else:
+			if has_buf:
+				var new_buf := PackedFloat32Array()
+				new_buf.resize(kept_indices.size() * stride)
+				for ki in range(kept_indices.size()):
+					var src_off := kept_indices[ki] * stride
+					var dst_off := ki * stride
+					for fi in range(stride):
+						new_buf[dst_off + fi] = buf[src_off + fi]
+				mm.instance_count = kept_indices.size()
+				mm.buffer = new_buf
+			else:
+				var kept_xforms: Array[Transform3D] = []
+				var kept_colors: Array[Color] = []
+				var kept_customs: Array[Color] = []
+				for ti in kept_indices:
+					kept_xforms.append(mm.get_instance_transform(ti))
+					if mm.use_colors: kept_colors.append(mm.get_instance_color(ti))
+					if mm.use_custom_data: kept_customs.append(mm.get_instance_custom_data(ti))
+				mm.instance_count = kept_xforms.size()
+				for ki in range(kept_xforms.size()):
+					mm.set_instance_transform(ki, kept_xforms[ki])
+					if mm.use_colors: mm.set_instance_color(ki, kept_colors[ki])
+					if mm.use_custom_data: mm.set_instance_custom_data(ki, kept_customs[ki])
+			mmi.visible = true
+
+	mm_container.set_meta("desert_trees_thinned_v1", true)
+	if thinned_any and ResourceLoader.exists("res://HighFidelity/Foliage/procedural_tree_generator.gd"):
+		var col_body := scene_root.get_node_or_null("ConsolidatedFoliageCollision")
+		if col_body != null:
+			col_body.set_meta("trunk_collision_version", 0)
+		var ptg = load("res://HighFidelity/Foliage/procedural_tree_generator.gd")
+		if ptg != null and ptg.has_method("sync_consolidated_foliage_collision"):
+			ptg.sync_consolidated_foliage_collision(scene_root, mm_container, false)
+
+
+static func _get_desert_biome_weight(scene_root: Node, n: Node = null) -> float:
+	var target := scene_root if scene_root != null else n
+	while target != null and not target.has_meta("course_biome") and target.scene_file_path == "" and target.get_parent() != null and not (target.get_parent() is Window):
+		target = target.get_parent()
+	if target != null and ResourceLoader.exists("res://HighFidelity/Foliage/biome_classifier.gd"):
+		var bc = load("res://HighFidelity/Foliage/biome_classifier.gd")
+		if bc != null and bc.has_method("detect_course_biome"):
+			if str(bc.detect_course_biome(target)) == "desert_canyon":
+				return 1.0
+	return 0.0
+
+
+static func _get_biome_sand_tint(scene_root: Node) -> Color:
+	var biome_id := "pnw_alpine"
+	if scene_root != null and ResourceLoader.exists("res://HighFidelity/Foliage/biome_classifier.gd"):
+		var bc = load("res://HighFidelity/Foliage/biome_classifier.gd")
+		if bc != null and bc.has_method("detect_course_biome"):
+			biome_id = str(bc.detect_course_biome(scene_root))
+	match biome_id:
+		"coastal_links":
+			return Color(0.92, 0.85, 0.72)
+		"desert_canyon":
+			return Color(0.95, 0.82, 0.66)
+		"boreal_nordic":
+			return Color(0.96, 0.96, 0.94)
+		_:
+			return Color(1.00, 0.97, 0.91)
+
+
+static func _bind_ultra_pbr_pack(mat: ShaderMaterial, scene_root: Node) -> void:
+	if mat == null or is_mobile():
+		return
+	var use_v2 := is_hyperreal_turf_sand_requested()
+	var sand_tint := _get_biome_sand_tint(scene_root)
+	var desert_w := _get_desert_biome_weight(scene_root)
+	mat.set_shader_parameter("hyperreal_turf_v2", 1.0 if use_v2 else 0.0)
+	mat.set_shader_parameter("biome_sand_tint", sand_tint)
+	mat.set_shader_parameter("desert_biome_weight", desert_w)
+
+	var pack_script = load("res://Utils/DLC/ultra_pack_manager.gd")
+	var pack_mounted := false
+	if pack_script != null:
+		pack_script.ensure_mounted_if_present()
+		pack_mounted = bool(pack_script.is_pack_mounted())
+	if not pack_mounted:
+		mat.set_shader_parameter("has_orm_pack", false)
+		mat.set_shader_parameter("has_collar_pack", false)
+		mat.set_shader_parameter("has_fescue_pack", false)
+		mat.set_shader_parameter("has_shoreline_pack", false)
+	else:
+		var core_map := {
+			"green": "green_bentgrass",
+			"fairway": "green_bentgrass" if use_v2 else "fairway_ryegrass",
+			"rough": "deep_meadow_grass" if use_v2 else "collar_fringe",
+			"bunker": "bunker_silica_white",
+			"mulch": "pine_straw_duff",
+		}
+		var core_loaded := 0
+		for slot in core_map.keys():
+			var pset: Dictionary = {}
+			if slot == "bunker" and use_v2:
+				pset = _load_v2_sand_set()
+			if pset.is_empty():
+				pset = pack_script.load_pbr_material_set(core_map[slot])
+			if pset.is_empty() and slot == "rough" and use_v2:
+				pset = pack_script.load_pbr_material_set("collar_fringe")
+			if pset.is_empty():
+				continue
+			mat.set_shader_parameter("tex_" + slot, pset["albedo"])
+			mat.set_shader_parameter("normal_" + slot, pset["normal"])
+			mat.set_shader_parameter("orm_" + slot, pset["orm"])
+			var tile_m := maxf(float(pset["tile_size_m"]), 0.5)
+			if slot == "fairway" and use_v2:
+				mat.set_shader_parameter("uv_scale_fairway", clampf(1.0 / 2.1, 0.05, 1.0))
+			else:
+				mat.set_shader_parameter("uv_scale_" + slot, clampf(1.0 / tile_m, 0.05, 1.0))
+			if slot == "bunker":
+				mat.set_shader_parameter("pom_depth_bunker", float(pset["pom_depth"]))
+			elif slot == "mulch":
+				mat.set_shader_parameter("pom_depth_mulch", float(pset["pom_depth"]))
+			core_loaded += 1
+		mat.set_shader_parameter("has_orm_pack", core_loaded >= 4)
+
+		for extra in [
+			["collar", "collar_fringe"],
+			["fescue", "native_fescue"],
+			["shoreline", "wet_pond_silt"],
+		]:
+			var slot: String = extra[0]
+			var sid: String = extra[1]
+			var ep: Dictionary = pack_script.load_pbr_material_set(sid)
+			if not ep.is_empty():
+				mat.set_shader_parameter("tex_" + slot, ep["albedo"])
+				mat.set_shader_parameter("normal_" + slot, ep["normal"])
+				mat.set_shader_parameter("orm_" + slot, ep["orm"])
+				mat.set_shader_parameter("uv_scale_" + slot, clampf(1.0 / maxf(float(ep["tile_size_m"]), 0.5), 0.05, 1.0))
+				mat.set_shader_parameter("has_%s_pack" % slot, true)
+			else:
+				mat.set_shader_parameter("has_%s_pack" % slot, false)
+
+		var rock_p: Dictionary = pack_script.load_pbr_material_set("riprap_cliff_rock")
+		if not rock_p.is_empty():
+			mat.set_shader_parameter("tex_rock", rock_p["albedo"])
+			mat.set_shader_parameter("normal_rock", rock_p["normal"])
+			mat.set_shader_parameter("has_rock_tex", true)
+
+	# Upgrade any Phase 1 BunkerLipStrips in the scene with smooth 360° SDF-locked v2 geometry, LUTs & 4K PBR
+	if scene_root != null:
+		if ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_enhancer.gd"):
+			var uce_lip = load("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+			if uce_lip != null and uce_lip.has_method("upgrade_bunker_lip_strips_v2"):
+				uce_lip.call("upgrade_bunker_lip_strips_v2", scene_root, use_v2)
+		var loam: Dictionary = pack_script.load_pbr_material_set("bunker_lip_loam") if pack_mounted else {}
+		var turf: Dictionary = pack_script.load_pbr_material_set("deep_meadow_grass" if use_v2 else "collar_fringe") if pack_mounted else {}
+		var lips_root := scene_root.get_node_or_null("BunkerLipStrips")
+		if lips_root != null:
+			for ch in lips_root.get_children():
+				var mi := ch as MeshInstance3D
+				if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+					continue
+				var lm := (mi.material_override if mi.material_override is ShaderMaterial else mi.mesh.surface_get_material(0)) as ShaderMaterial
+				if lm == null or lm.shader == null or not lm.shader.resource_path.ends_with("bunker_lip_ultra.gdshader"):
+					continue
+				bind_ultra_noise_luts(lm)
+				lm.set_shader_parameter("hyperreal_turf_v2", 1.0 if use_v2 else 0.0)
+				lm.set_shader_parameter("biome_sand_tint", sand_tint)
+				if not loam.is_empty():
+					lm.set_shader_parameter("tex_soil", loam["albedo"])
+					lm.set_shader_parameter("normal_soil", loam["normal"])
+					lm.set_shader_parameter("orm_soil", loam["orm"])
+					lm.set_shader_parameter("has_orm_soil", true)
+					lm.set_shader_parameter("pom_depth_soil", float(loam["pom_depth"]))
+				if not turf.is_empty():
+					lm.set_shader_parameter("tex_turf", turf["albedo"])
+					lm.set_shader_parameter("normal_turf", turf["normal"])
 
 static func _create_ultra_terrain_material(base_m: ShaderMaterial, n: MeshInstance3D = null, scene_root: Node = null) -> ShaderMaterial:
 	if _ultra_terrain_shader == null and ResourceLoader.exists("res://Courses/Environments/shaders/terrain_splat_ultra.gdshader"):
 		_ultra_terrain_shader = load("res://Courses/Environments/shaders/terrain_splat_ultra.gdshader") as Shader
 	if _ultra_terrain_shader == null:
-		return _create_realistic_terrain_material(base_m, n)
+		return _create_realistic_terrain_material(base_m, n, scene_root)
 
-	var base_copy := _create_realistic_terrain_material(base_m, n)
+	var base_copy := _create_realistic_terrain_material(base_m, n, scene_root)
 	var mat := ShaderMaterial.new()
 	mat.shader = _ultra_terrain_shader
+	var desert_w := _get_desert_biome_weight(scene_root, n)
+	mat.set_shader_parameter("desert_biome_weight", desert_w)
+	if desert_w > 0.5 and ResourceLoader.exists("res://HighFidelity/Foliage/biome_classifier.gd"):
+		var bc_u = load("res://HighFidelity/Foliage/biome_classifier.gd")
+		if bc_u != null and bc_u.has_method("get_profile"):
+			var dbp: Dictionary = bc_u.get_profile("desert_canyon")
+			if dbp.has("dem_forest_dark"):
+				mat.set_shader_parameter("edge_forest_dark", dbp["dem_forest_dark"])
+				mat.set_shader_parameter("edge_forest_mid", dbp["dem_forest_mid"])
+				mat.set_shader_parameter("edge_meadow_col", dbp["dem_meadow"])
 	if base_copy != null:
 		var transfer_keys := [
 			"splat_map", "terrain_ao_map", "deep_rough_map", "has_deep_rough_map",
@@ -1312,12 +1867,130 @@ static func _create_ultra_terrain_material(base_m: ShaderMaterial, n: MeshInstan
 	if ResourceLoader.exists("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png"):
 		mat.set_shader_parameter("normal_rock", load("res://Courses/Environments/dry-rocky-ground-bl/dry-rocky-ground_normal-ogl.png"))
 	mat.set_shader_parameter("enable_ultra_fescue_wildflowers", is_ultra_fescue_enabled_for_quality(scene_root, "Ultra"))
+	bind_ultra_noise_luts(mat)
+	_bind_ultra_pbr_pack(mat, scene_root)
+	_bind_phase1_sdf_sidecars(mat, n, scene_root)
+	if n != null and n.has_meta("preserve_ultra_sdf"):
+		var preserve_keys := [
+			"has_sdf_agronomy", "sdf_agronomy_a", "sdf_agronomy_b",
+			"course_edge_bounds", "has_regional_edge_blend", "hole_mow_direction",
+			"has_range_markings", "range_numbers_tex", "range_numbers_bounds",
+		]
+		for k in preserve_keys:
+			var pv = base_m.get_shader_parameter(k) if base_m != null else null
+			if pv != null:
+				n.set_meta("ultra_" + k, pv)
+			elif n.has_meta("ultra_" + k):
+				pv = n.get_meta("ultra_" + k)
+			if pv != null:
+				mat.set_shader_parameter(k, pv)
 	return mat
+
+
+static func _load_sidecar_image_texture(node: MeshInstance3D, scene_root: Node, meta_key: String, cache_key: String, generate_mips: bool = false) -> Texture2D:
+	if node == null or not node.has_meta(meta_key):
+		return null
+	if node.has_meta(cache_key):
+		var cached := node.get_meta(cache_key) as Texture2D
+		if cached != null:
+			return cached
+	var rel_file := str(node.get_meta(meta_key))
+	if rel_file == "":
+		return null
+	var base_dir := ""
+	if node.has_meta("course_dir_path"):
+		base_dir = str(node.get_meta("course_dir_path"))
+	if base_dir == "":
+		var walk: Node = node
+		while walk != null:
+			if walk.scene_file_path != "" and (walk.scene_file_path.ends_with(".scn") or walk.scene_file_path.ends_with("course.tscn")):
+				base_dir = walk.scene_file_path.get_base_dir()
+				break
+			walk = walk.get_parent()
+	if base_dir == "" and node.owner != null and node.owner.scene_file_path != "":
+		base_dir = node.owner.scene_file_path.get_base_dir()
+	if base_dir == "" and scene_root != null and scene_root.scene_file_path != "":
+		base_dir = scene_root.scene_file_path.get_base_dir()
+	if base_dir == "":
+		return null
+	var full_path := ProjectSettings.globalize_path(base_dir.path_join(rel_file))
+	if not FileAccess.file_exists(full_path):
+		return null
+	var img := Image.load_from_file(full_path)
+	if img == null or img.is_empty():
+		return null
+	if generate_mips:
+		img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	node.set_meta(cache_key, tex)
+	return tex
+
+
+static func _bind_phase1_sdf_sidecars(mat: ShaderMaterial, n: MeshInstance3D, scene_root: Node) -> void:
+	if mat == null or n == null:
+		return
+	var sdf_a := _load_sidecar_image_texture(n, scene_root, "sdf_agronomy_a_file", "_sdf_a_tex_cache", false)
+	var sdf_b := _load_sidecar_image_texture(n, scene_root, "sdf_agronomy_b_file", "_sdf_b_tex_cache", false)
+	if sdf_a != null and sdf_b != null:
+		mat.set_shader_parameter("sdf_agronomy_a", sdf_a)
+		mat.set_shader_parameter("sdf_agronomy_b", sdf_b)
+		mat.set_shader_parameter("has_sdf_agronomy", true)
+	else:
+		mat.set_shader_parameter("has_sdf_agronomy", false)
+
+	var clip_a := _load_sidecar_image_texture(n, scene_root, "sdf_clipmap_a_file", "_sdf_clip_a_tex_cache", false)
+	var clip_b := _load_sidecar_image_texture(n, scene_root, "sdf_clipmap_b_file", "_sdf_clip_b_tex_cache", false)
+	if clip_a != null and clip_b != null and n.has_meta("sdf_clipmap_bounds"):
+		var b: Variant = n.get_meta("sdf_clipmap_bounds")
+		if b is Vector4:
+			var bv: Vector4 = b
+			mat.set_shader_parameter("sdf_clipmap_a", clip_a)
+			mat.set_shader_parameter("sdf_clipmap_b", clip_b)
+			mat.set_shader_parameter("sdf_clipmap_bounds", bv)
+			mat.set_shader_parameter("has_sdf_clipmap", true)
+		else:
+			mat.set_shader_parameter("has_sdf_clipmap", false)
+	else:
+		mat.set_shader_parameter("has_sdf_clipmap", false)
+
+	var macro_tex := _load_sidecar_image_texture(n, scene_root, "aerial_macro_tint_file", "_aerial_macro_tex_cache", true)
+	if macro_tex != null:
+		mat.set_shader_parameter("aerial_macro_tint", macro_tex)
+		mat.set_shader_parameter("has_aerial_macro_tint", true)
+	else:
+		mat.set_shader_parameter("has_aerial_macro_tint", false)
+
+	# Phase 2 Change 2.4: Per-hole 1024x1024 RG8 Mower-Lay Direction Field (sidecar or cached-course fallback)
+	var mower_tex := _load_sidecar_image_texture(n, scene_root, "mower_lay_clipmap_file", "_mower_lay_tex_cache", true)
+	var mower_bounds: Variant = n.get_meta("mower_lay_clipmap_bounds") if n.has_meta("mower_lay_clipmap_bounds") else (n.get_meta("sdf_clipmap_bounds") if n.has_meta("sdf_clipmap_bounds") else null)
+	if mower_tex == null and clip_a != null and clip_b != null and mower_bounds is Vector4:
+		var base_dir := ""
+		if n.has_meta("course_dir_path"):
+			base_dir = str(n.get_meta("course_dir_path"))
+		if base_dir == "":
+			var walk: Node = n
+			while walk != null:
+				if walk.scene_file_path != "" and (walk.scene_file_path.ends_with(".scn") or walk.scene_file_path.ends_with("course.tscn")):
+					base_dir = walk.scene_file_path.get_base_dir()
+					break
+				walk = walk.get_parent()
+		if base_dir != "" and ResourceLoader.exists("res://HighFidelity/Terrain/mower_lay_generator.gd"):
+			var ml_gen = load("res://HighFidelity/Terrain/mower_lay_generator.gd")
+			if ml_gen != null:
+				mower_tex = ml_gen.ensure_clipmap_mower_lay(base_dir, mower_bounds as Vector4, clip_a, clip_b)
+				if mower_tex != null:
+					n.set_meta("_mower_lay_tex_cache", mower_tex)
+	if mower_tex != null and mower_bounds is Vector4:
+		mat.set_shader_parameter("mower_lay_field", mower_tex)
+		mat.set_shader_parameter("mower_lay_bounds", mower_bounds as Vector4)
+		mat.set_shader_parameter("has_mower_lay_field", true)
+	else:
+		mat.set_shader_parameter("has_mower_lay_field", false)
 
 
 static var _realistic_terrain_shader: Shader = null
 
-static func _create_realistic_terrain_material(base_m: ShaderMaterial, n: MeshInstance3D = null) -> ShaderMaterial:
+static func _create_realistic_terrain_material(base_m: ShaderMaterial, n: MeshInstance3D = null, scene_root: Node = null) -> ShaderMaterial:
 	if _realistic_terrain_shader == null:
 		if ResourceLoader.exists("res://Courses/Environments/shaders/terrain_splat_realistic.gdshader"):
 			_realistic_terrain_shader = load("res://Courses/Environments/shaders/terrain_splat_realistic.gdshader") as Shader
@@ -1327,6 +2000,7 @@ static func _create_realistic_terrain_material(base_m: ShaderMaterial, n: MeshIn
 		
 	var mat = ShaderMaterial.new()
 	mat.shader = _realistic_terrain_shader
+	mat.set_shader_parameter("desert_biome_weight", _get_desert_biome_weight(scene_root, n))
 	
 	# Transfer parameters from base_m
 	if base_m != null:
@@ -1479,19 +2153,42 @@ static func _get_realistic_bark_material(orig_mat: Material) -> Material:
 
 static var _wind_listener_connected: bool = false
 
+static func get_effective_wind_speed_mph() -> float:
+	var main_loop = Engine.get_main_loop()
+	if main_loop is SceneTree and (main_loop as SceneTree).root != null:
+		var gs = (main_loop as SceneTree).root.get_node_or_null("GlobalSettings")
+		if gs != null:
+			if gs.has_method("is_wind_enabled") and not bool(gs.is_wind_enabled()):
+				return 0.0
+			if "current_wind_speed_mph" in gs:
+				return maxf(float(gs.current_wind_speed_mph), 0.0)
+	return 0.0
+
+static func register_ultra_foliage_material(cache_key: String, mat: ShaderMaterial) -> void:
+	if mat != null:
+		_ultra_tree_materials[cache_key] = mat
+		_ensure_wind_listener()
+
 static func get_foliage_wind_params(speed_mph: float) -> Dictionary:
+	if speed_mph <= 0.01:
+		return {
+			"strength": 0.0,
+			"speed": 0.0,
+			"flutter": 0.0,
+			"flutter_spd": 0.0
+		}
 	var strength := 0.035
 	var speed := 0.75
 	var flutter := 0.003
 	var flutter_spd := 3.0
 
 	if speed_mph <= 6.0:
-		# ~6 MPH or less: Gentle subtle breeze (exact current sway user liked)
-		var t = clampf(speed_mph / 6.0, 0.2, 1.0)
-		strength = lerpf(0.022, 0.035, t)
-		speed = lerpf(0.55, 0.75, t)
-		flutter = lerpf(0.002, 0.003, t)
-		flutter_spd = 2.8
+		# ~6 MPH or less: Gentle subtle breeze scaled cleanly down to 0
+		var t = clampf(speed_mph / 6.0, 0.0, 1.0)
+		strength = lerpf(0.0, 0.030, t)
+		speed = lerpf(0.35, 0.72, t)
+		flutter = lerpf(0.0, 0.0025, t)
+		flutter_spd = 2.6
 	elif speed_mph <= 12.0:
 		# 6-12 MPH: Sway a bit more than <=6
 		var t = clampf((speed_mph - 6.0) / 6.0, 0.0, 1.0)
@@ -1592,16 +2289,13 @@ static func _get_realistic_foliage_material(orig_mat: Material, surface_name: St
 
 	_ensure_wind_listener()
 
-	var cur_mph := 6.0
+	var cur_mph := get_effective_wind_speed_mph()
 	var cur_rad := 0.0
 	var main_loop = Engine.get_main_loop()
 	if main_loop is SceneTree and (main_loop as SceneTree).root != null:
 		var gs = (main_loop as SceneTree).root.get_node_or_null("GlobalSettings")
-		if gs != null:
-			if "current_wind_speed_mph" in gs:
-				cur_mph = float(gs.current_wind_speed_mph)
-			if "current_wind_direction_rad" in gs:
-				cur_rad = float(gs.current_wind_direction_rad)
+		if gs != null and "current_wind_direction_rad" in gs:
+			cur_rad = float(gs.current_wind_direction_rad)
 
 	var wind_params = get_foliage_wind_params(cur_mph)
 	var dir_2d = Vector2(cos(cur_rad), sin(cur_rad))
@@ -1665,8 +2359,8 @@ static func _get_ultra_tree_material(orig_mat: Material, surface_name: String, s
 	mat.set_shader_parameter("sun_direction", Vector3(-0.45, -0.75, -0.45).normalized())
 	mat.set_shader_parameter("backlight_color", Color(0.32, 0.52, 0.17) if conifer_flag > 0.5 else Color(0.48, 0.70, 0.17))
 	mat.set_shader_parameter("backlight_strength", 0.56 if conifer_flag > 0.5 else 0.82)
-	mat.set_shader_parameter("aerial_haze_color", Color(0.64, 0.77, 0.92))
 	mat.set_shader_parameter("canopy_depth_ao", 0.62)
+	bind_ultra_noise_luts(mat)
 	mat.set_shader_parameter("sun_top_boost", 0.28)
 	mat.set_shader_parameter("spherical_normal_blend", 0.65)
 	mat.set_shader_parameter("alpha_scissor_threshold", 0.42 if conifer_flag > 0.5 else 0.40)
@@ -1675,16 +2369,13 @@ static func _get_ultra_tree_material(orig_mat: Material, surface_name: String, s
 	mat.set_shader_parameter("specular", 0.04 if conifer_flag > 0.5 else 0.055)
 
 	_ensure_wind_listener()
-	var cur_mph := 6.0
+	var cur_mph := get_effective_wind_speed_mph()
 	var cur_rad := 0.0
 	var main_loop = Engine.get_main_loop()
 	if main_loop is SceneTree and (main_loop as SceneTree).root != null:
 		var gs = (main_loop as SceneTree).root.get_node_or_null("GlobalSettings")
-		if gs != null:
-			if "current_wind_speed_mph" in gs:
-				cur_mph = float(gs.current_wind_speed_mph)
-			if "current_wind_direction_rad" in gs:
-				cur_rad = float(gs.current_wind_direction_rad)
+		if gs != null and "current_wind_direction_rad" in gs:
+			cur_rad = float(gs.current_wind_direction_rad)
 	var wind_params = get_foliage_wind_params(cur_mph)
 	var dir_2d = Vector2(cos(cur_rad), sin(cur_rad))
 	if dir_2d.length_squared() < 0.01:

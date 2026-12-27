@@ -119,7 +119,8 @@ Full copyright notices and the verbatim SIL Open Font License 1.1 text are locat
 ## 6. Textures, 3D Models & Audio Assets
 
 ### PBR Textures & 3D Foliage
-- **ambientCG** (https://ambientcg.com/) — Creative Commons CC0 1.0 Universal (Public Domain)
+- **ambientCG** (https://ambientcg.com/) — Creative Commons CC0 1.0 Universal (Public Domain) — includes 4K ground PBR sets and Phase 3 botanical bark/leaf sets (`Bark006/007/012/014`, `LeafSet014/016/024`).
+- **Poly Haven** (https://polyhaven.com/) — Creative Commons CC0 1.0 Universal (Public Domain) — includes 4K ground PBR sets, HDRIs, and Phase 3 photo-scanned botanical glTF models (`quiver_tree_01/02`, `shrub_01–04`, `fern_02`, `wild_rooibos_bush`, `pachira_aquatica_01`, `dead_tree_trunk`, `tree_stump_01`, `rock_moss_set_01`, `namaqualand_boulder_02`).
 - **Shapespark Low-Poly Exterior Plants** (`addons/shapespark-low-poly-exterior-plants/LICENSE.txt`) — Creative Commons CC0 1.0 Universal (Public Domain)
 
 ### Sound Effects & Music

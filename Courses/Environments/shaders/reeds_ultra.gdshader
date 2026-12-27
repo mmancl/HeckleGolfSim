@@ -30,8 +30,7 @@ uniform float head_ratio : hint_range(0.0, 1.0) = 0.36;
 uniform vec3 head_color : source_color = vec3(0.26, 0.14, 0.075);
 uniform vec3 head_fuzz_color : source_color = vec3(0.62, 0.50, 0.34);
 uniform vec3 sheath_color : source_color = vec3(0.24, 0.28, 0.14);
-uniform vec3 aerial_haze_color : source_color = vec3(0.64, 0.77, 0.92);
-uniform float cloud_shadow_strength : hint_range(0.0, 0.5) = 0.14;
+uniform sampler2D noise_macro_lut : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 // Optional course splat map masking (R=green, G=fairway, B=bunker, A=mulch)
 uniform bool use_splat_mask = false;
@@ -143,13 +142,6 @@ void fragment() {
 		discard;
 	}
 
-	// Synchronized drifting cloud shadow (0.0028 matching terrain)
-	vec2 cloud_uv = v_world_xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	float cloud_shade = mix(1.0, 1.0 - cloud_shadow_strength, smoothstep(0.08, 0.58, cloud_n));
-
-	float aerial = smoothstep(95.0, 500.0, v_cam_dist) * 0.30;
-
 	if (head_ratio > 0.001 && v_vert_color.r > 0.75) {
 		// 3D Cylindrical Velvety Brown Cattail Seed Head ("cigar")
 		float head_v = clamp(v_vert_color.b, 0.0, 1.0);
@@ -163,10 +155,8 @@ void fragment() {
 		vec3 cat_col = mix(dark_cigar, warm_cigar, end_taper * (0.65 + 0.35 * velvet_band));
 		cat_col *= (0.90 + 0.20 * fuzzy_grain);
 		cat_col = mix(cat_col, head_fuzz_color, mature_burst * 0.55);
-		cat_col *= cloud_shade;
-		cat_col = mix(cat_col, aerial_haze_color, aerial);
 
-		ALBEDO = clamp(cat_col, 0.0, 1.0);
+		ALBEDO = clamp(cat_col, vec3(0.025), vec3(0.80));
 		ROUGHNESS = 0.95;
 		SPECULAR = 0.03;
 		AO = mix(0.68, 1.0, end_taper);
@@ -187,9 +177,7 @@ void fragment() {
 			BACKLIGHT = backlight_color * 0.32;
 			ROUGHNESS = 0.72;
 		}
-		stalk_col *= cloud_shade;
-		stalk_col = mix(stalk_col, aerial_haze_color, aerial);
-		ALBEDO = clamp(stalk_col, 0.0, 1.0);
+		ALBEDO = clamp(stalk_col, vec3(0.025), vec3(0.80));
 		SPECULAR = 0.04;
 		AO = mix(0.44, 1.0, smoothstep(0.0, 0.45, v_height_pct));
 		AO_LIGHT_AFFECT = 0.35;
@@ -225,26 +213,23 @@ void fragment() {
 		blade_col *= blade_tint * (0.90 + 0.20 * blade_noise) * (0.96 + 0.08 * vein);
 
 		// Macro marsh-stand variation across shoreline
-		float macro_patch = gnoise(v_world_xz * 0.14) * 0.5 + 0.5;
+		float macro_patch = texture(noise_macro_lut, v_world_xz * 0.018).r;
 		blade_col *= mix(0.88, 1.14, macro_patch);
 
 		// Center midrib relief highlight
 		float rib = 1.0 - smoothstep(0.0, 0.42, blade_center_dist);
 		blade_col *= (0.96 + 0.08 * rib);
 
-		blade_col *= cloud_shade;
-		blade_col = mix(blade_col, aerial_haze_color, aerial);
-
 		vec3 blade_norm = normalize(vec3((UV.x - 0.5) * 0.32, (vein - 0.5) * 0.10, 1.0));
 
-		ALBEDO = clamp(blade_col, 0.0, 1.0);
+		ALBEDO = clamp(blade_col, vec3(0.025), vec3(0.80));
 		NORMAL_MAP = blade_norm * 0.5 + 0.5;
 		NORMAL_MAP_DEPTH = 0.28;
-		// Matte organic marsh grass (>= 0.62 roughness eliminates plastic sheen)
-		ROUGHNESS = clamp(mix(roughness + 0.08, roughness - 0.06, v_height_pct) + dry_seed * 0.08, 0.62, 0.94);
+		// Matte organic marsh grass (>= 0.72 roughness eliminates plastic sheen)
+		ROUGHNESS = clamp(mix(roughness + 0.08, roughness - 0.04, v_height_pct) + dry_seed * 0.08, 0.72, 0.94);
 		SPECULAR = specular * (0.35 + 0.65 * v_height_pct);
 		AO = mix(0.42, 1.0, smoothstep(0.0, 0.45, v_height_pct));
 		AO_LIGHT_AFFECT = 0.35;
-		BACKLIGHT = mix(backlight_color, dry_tip_color * 0.95, clamp(dry_seed - 0.40, 0.0, 0.60)) * backlight_strength * (0.38 + 0.62 * v_height_pct) * (1.0 - aerial * 0.85);
+		BACKLIGHT = mix(backlight_color, dry_tip_color * 0.95, clamp(dry_seed - 0.40, 0.0, 0.60)) * backlight_strength * (0.38 + 0.62 * v_height_pct);
 	}
 }

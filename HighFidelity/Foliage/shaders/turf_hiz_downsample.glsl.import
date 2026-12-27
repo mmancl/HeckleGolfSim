@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://cl7edabcpfak6"
+path="res://.godot/imported/turf_hiz_downsample.glsl-0ab25e22fc57fa86786758132301ddbc.res"
+
+[deps]
+
+source_file="res://HighFidelity/Foliage/shaders/turf_hiz_downsample.glsl"
+dest_files=["res://.godot/imported/turf_hiz_downsample.glsl-0ab25e22fc57fa86786758132301ddbc.res"]
+
+[params]
+

@@ -9,7 +9,7 @@ var color : Color = Color(0.6, 0.0, 0.0, 1.0)  # Darker red
 var dark_red : Color = Color(0.6, 0.0, 0.0, 1.0)
 var orange : Color = Color(1.0, 0.4, 0.0, 1.0)
 var yellow : Color = Color(1.0, 0.9, 0.0, 1.0)
-var line_width : float = 0.08
+var line_width : float = 0.22
 var material : StandardMaterial3D = StandardMaterial3D.new()
 
 var _mesh_dirty: bool = false
@@ -84,125 +84,129 @@ func _get_point_color(i: int, total_points: int, peak_idx: int) -> Color:
 	return Color(point_color.r * 1.5, point_color.g * 1.5, point_color.b * 1.5, alpha)
 
 
+var _landing_ring: MeshInstance3D = null
+
+
+func _hide_landing_ring() -> void:
+	if _landing_ring != null and is_instance_valid(_landing_ring):
+		_landing_ring.visible = false
+
+
+func _update_landing_ring(pos: Vector3) -> void:
+	if _landing_ring == null or not is_instance_valid(_landing_ring):
+		_landing_ring = MeshInstance3D.new()
+		_landing_ring.name = "ShotTracerLandingRing"
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.55
+		torus.outer_radius = 0.82
+		torus.rings = 24
+		torus.ring_segments = 8
+		_landing_ring.mesh = torus
+		_landing_ring.scale = Vector3(1.0, 0.16, 1.0)
+		var ring_mat := StandardMaterial3D.new()
+		ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_mat.albedo_color = Color(0.98, 0.88, 0.35, 0.82)
+		ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_mat.no_depth_test = false
+		_landing_ring.material_override = ring_mat
+		add_child(_landing_ring)
+	_landing_ring.top_level = true
+	_landing_ring.global_position = pos + Vector3(0.0, 0.03, 0.0)
+	_landing_ring.visible = true
+
+
+static func _resample_catmull_rom(raw_pts: Array, subdiv: int = 3) -> Array:
+	var n := raw_pts.size()
+	if n < 3 or subdiv <= 1:
+		return raw_pts
+	var smoothed: Array = []
+	for i in range(n - 1):
+		var p0: Vector3 = raw_pts[maxi(0, i - 1)]
+		var p1: Vector3 = raw_pts[i]
+		var p2: Vector3 = raw_pts[mini(n - 1, i + 1)]
+		var p3: Vector3 = raw_pts[mini(n - 1, i + 2)]
+		for s in range(subdiv):
+			var t := float(s) / float(subdiv)
+			var t2 := t * t
+			var t3 := t2 * t
+			var pt := 0.5 * (
+				(2.0 * p1)
+				+ (-p0 + p2) * t
+				+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+				+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+			)
+			smoothed.append(pt)
+	smoothed.append(raw_pts[n - 1])
+	return smoothed
+
+
 func create_ribbon_mesh():
 	var arr_mesh := mesh as ArrayMesh
-	if arr_mesh == null or points.size() < 2:
+	if arr_mesh == null:
 		return
-
-	var total_points := points.size()
+	var smoothed_pts := _resample_catmull_rom(points, 3)
+	var total_points := smoothed_pts.size()
+	if total_points < 2:
+		return
 	var half_width : float = line_width * 0.5
-	var prev_right := Vector3.ZERO
-	var prev_up := Vector3.ZERO
+	var orig_total := points.size()
+	var smooth_peak := int(round(float(peak_index) / float(maxi(1, orig_total - 1)) * float(total_points - 1)))
 
-	var num_verts := total_points * 4
-	var num_indices := (total_points - 1) * 12
-
-	var verts := PackedVector3Array()
-	verts.resize(num_verts)
+	var vertices := PackedVector3Array()
 	var colors := PackedColorArray()
-	colors.resize(num_verts)
-	var uvs := PackedVector2Array()
-	uvs.resize(num_verts)
 	var indices := PackedInt32Array()
-	indices.resize(num_indices)
 
-	var idx_ptr := 0
+	var cam_dir := Vector3.UP
+	var vp := get_viewport()
+	if vp != null and vp.get_camera_3d() != null:
+		cam_dir = (vp.get_camera_3d().global_position - smoothed_pts[total_points / 2]).normalized()
 
 	for i in range(total_points):
-		var point : Vector3 = points[i]
-
-		# Tangent / forward direction along path using central difference
-		var forward := Vector3.ZERO
-		if i < total_points - 1 and i > 0:
-			forward = (points[i + 1] - points[i - 1]).normalized()
-		elif i < total_points - 1:
-			forward = (points[i + 1] - point).normalized()
-		elif i > 0:
-			forward = (point - points[i - 1]).normalized()
+		var p: Vector3 = smoothed_pts[i]
+		var tangent: Vector3
+		if i == 0:
+			tangent = (smoothed_pts[1] - p).normalized()
+		elif i == total_points - 1:
+			tangent = (p - smoothed_pts[i - 1]).normalized()
 		else:
-			forward = Vector3.FORWARD
-		if forward.length_squared() < 0.0001:
-			forward = Vector3.FORWARD
+			tangent = (smoothed_pts[i + 1] - smoothed_pts[i - 1]).normalized()
 
-		# Horizontal perpendicular vector
-		var world_up := Vector3.UP
-		var right := forward.cross(world_up)
-		if right.length_squared() < 0.001:
-			right = Vector3.RIGHT if absf(forward.dot(Vector3.RIGHT)) < 0.9 else Vector3.FORWARD
-		else:
-			right = right.normalized()
+		var side := tangent.cross(cam_dir)
+		if side.length_squared() < 0.0001:
+			side = tangent.cross(Vector3.UP)
+		if side.length_squared() < 0.0001:
+			side = Vector3.RIGHT
+		side = side.normalized()
 
-		if prev_right.length_squared() > 0.01 and right.dot(prev_right) < 0.0:
-			right = -right
-		prev_right = right
+		# Graceful broadcast taper: slim at clubface launch, confident mid-arc, feather-taper at drop
+		var t_arc := float(i) / float(maxi(1, total_points - 1))
+		var taper := clampf(smoothstep(0.0, 0.10, t_arc) * (1.0 - smoothstep(0.86, 1.0, t_arc) * 0.65), 0.25, 1.15)
+		var hw := half_width * taper
+		vertices.append(p - side * hw)
+		vertices.append(p + side * hw)
+		var c := _get_point_color(i, total_points, smooth_peak)
+		colors.append(c)
+		colors.append(c)
 
-		# Vertical perpendicular vector
-		var up := right.cross(forward)
-		if up.length_squared() < 0.001:
-			up = world_up
-		else:
-			up = up.normalized()
-
-		if prev_up.length_squared() > 0.01 and up.dot(prev_up) < 0.0:
-			up = -up
-		prev_up = up
-
-		var t := float(i) / float(total_points - 1)
-		var curr_col := _get_point_color(i, total_points, peak_index)
-
-		var base_vert := i * 4
-		# 0: Horizontal Left, 1: Horizontal Right, 2: Vertical Bottom, 3: Vertical Top
-		verts[base_vert + 0] = point - right * half_width
-		verts[base_vert + 1] = point + right * half_width
-		verts[base_vert + 2] = point - up * half_width
-		verts[base_vert + 3] = point + up * half_width
-
-		colors[base_vert + 0] = curr_col
-		colors[base_vert + 1] = curr_col
-		colors[base_vert + 2] = curr_col
-		colors[base_vert + 3] = curr_col
-
-		uvs[base_vert + 0] = Vector2(0.0, t)
-		uvs[base_vert + 1] = Vector2(1.0, t)
-		uvs[base_vert + 2] = Vector2(0.0, t)
-		uvs[base_vert + 3] = Vector2(1.0, t)
-
-		if i > 0:
-			var prev_base := (i - 1) * 4
-			var curr_base := base_vert
-
-			# Ribbon 1 (Horizontal)
-			indices[idx_ptr + 0] = curr_base + 0
-			indices[idx_ptr + 1] = prev_base + 0
-			indices[idx_ptr + 2] = prev_base + 1
-
-			indices[idx_ptr + 3] = prev_base + 1
-			indices[idx_ptr + 4] = curr_base + 1
-			indices[idx_ptr + 5] = curr_base + 0
-
-			# Ribbon 2 (Vertical)
-			indices[idx_ptr + 6] = curr_base + 2
-			indices[idx_ptr + 7] = prev_base + 2
-			indices[idx_ptr + 8] = prev_base + 3
-
-			indices[idx_ptr + 9] = prev_base + 3
-			indices[idx_ptr + 10] = curr_base + 3
-			indices[idx_ptr + 11] = curr_base + 2
-
-			idx_ptr += 12
+	for i in range(total_points - 1):
+		var b := i * 2
+		indices.append(b); indices.append(b + 1); indices.append(b + 2)
+		indices.append(b + 1); indices.append(b + 3); indices.append(b + 2)
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_VERTEX] = vertices
 	arrays[Mesh.ARRAY_COLOR] = colors
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
 	arrays[Mesh.ARRAY_INDEX] = indices
-
+	arr_mesh.clear_surfaces()
 	arr_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if material != null:
+		material_override = material
 
 
 func start_trail(start_pos: Vector3) -> void:
 	clear_points()
+	_hide_landing_ring()
 	points.append(start_pos)
 	is_active = true
 	max_peak_y = start_pos.y
@@ -248,6 +252,8 @@ func finalize_trail() -> void:
 	if _mesh_dirty:
 		draw()
 		_mesh_dirty = false
+	if points.size() >= 2:
+		_update_landing_ring(points[points.size() - 1])
 
 
 func add_point(point: Vector3) -> void:
@@ -258,6 +264,7 @@ func clear_points() -> void:
 	points.clear()
 	peak_index = 0
 	max_peak_y = -999999.0
+	_hide_landing_ring()
 	is_active = false
 	if mesh != null:
 		var arr_mesh := mesh as ArrayMesh

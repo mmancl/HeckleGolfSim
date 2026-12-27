@@ -104,6 +104,27 @@ param(
     [string]$OutputDir = "captures",
 
     [Parameter()]
+    [string]$PerfJson = "",
+
+    [Parameter()]
+    [string]$GraphicsQuality = "",
+
+    [Parameter()]
+    [string]$FsrMode = "",
+
+    [Parameter()]
+    [double]$SunHour = -1.0,
+
+    [Parameter()]
+    [string]$CameraPos = "",
+
+    [Parameter()]
+    [string]$CameraLook = "",
+
+    [Parameter()]
+    [int]$MaxWaitSecondsOverride = 0,
+
+    [Parameter()]
     [string]$ExtraArgs = "",
 
     [Parameter()]
@@ -231,6 +252,25 @@ if ($Shot) {
 if ($WaitForRest -or $Shot) {
     $userArgs += "--wait-for-rest"
 }
+if ($PerfJson) {
+    $perfFull = Resolve-CapturePath $PerfJson "perf" "json"
+    $userArgs += "--perf-json=$perfFull"
+}
+if ($GraphicsQuality) {
+    $userArgs += "--graphics-quality=$GraphicsQuality"
+}
+if ($FsrMode) {
+    $userArgs += "--fsr-mode=$FsrMode"
+}
+if ($SunHour -ge 0.0) {
+    $userArgs += "--sun-hour=$SunHour"
+}
+if ($CameraPos) {
+    $userArgs += "--camera-pos=$CameraPos"
+}
+if ($CameraLook) {
+    $userArgs += "--camera-look=$CameraLook"
+}
 if ($ExtraArgs) {
     $userArgs += $ExtraArgs.Split(" ")
 }
@@ -252,6 +292,9 @@ if ($Click) { Write-Host "  Click:      $Click" -ForegroundColor Gray }
 $maxWaitSeconds = [math]::Max(35, [int]($DelaySeconds + $DurationSeconds + 25))
 if ($recordingRequired -and ($Shot -or $WaitForRest)) {
     $maxWaitSeconds = [math]::Max(180, [int]($DelaySeconds + $DurationSeconds + 150))
+}
+if ($MaxWaitSecondsOverride -gt 0) {
+    $maxWaitSeconds = $MaxWaitSecondsOverride
 }
 Write-Host "  Watchdog:   Max timeout ${maxWaitSeconds}s" -ForegroundColor Gray
 

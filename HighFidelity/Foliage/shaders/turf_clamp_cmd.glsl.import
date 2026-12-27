@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c1l0lpg0b6esb"
+path="res://.godot/imported/turf_clamp_cmd.glsl-591914897abee4d6025b0e5fd8d867ed.res"
+
+[deps]
+
+source_file="res://HighFidelity/Foliage/shaders/turf_clamp_cmd.glsl"
+dest_files=["res://.godot/imported/turf_clamp_cmd.glsl-591914897abee4d6025b0e5fd8d867ed.res"]
+
+[params]
+

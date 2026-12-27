@@ -78,6 +78,8 @@ uniform vec2 hole_mow_direction = vec2(0.707, 0.707);
 uniform vec3 active_tee_pos = vec3(0.0, -9999.0, 0.0);
 uniform vec3 active_hole_pos = vec3(0.0, -9999.0, 0.0);
 uniform float active_hole_radius = 0.054;
+uniform float desert_biome_weight : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 native_sand_waste_col : source_color = vec3(0.64, 0.53, 0.39);
 
 const float BASE_UV_SCALE = 0.1;
 
@@ -269,9 +271,14 @@ void fragment() {
 		float ao_r = clamp(0.78 + luma_r * 0.42, 0.70, 1.0);
 		float rough_r = clamp(roughness_rough - clump_patch * 0.05, 0.80, 0.98);
 
-		// Elevated Thick Rough Grass Texture wherever ball lie resistance >= 25%
-		if (has_deep_rough_map) {
-			float raw_dr = texture(deep_rough_map, UV2).r;
+		// Elevated Thick Rough Grass Texture wherever ball lie resistance >= 25% (suppressed on open desert sand)
+		float desert_rough_w = 0.0;
+		if (desert_biome_weight > 0.005) {
+			float desert_n = gnoise(v_world_pos.xz * 0.16) * 0.14;
+			desert_rough_w = clamp(desert_biome_weight * smoothstep(0.22, 0.62, rough_w + desert_n), 0.0, 1.0);
+		}
+		if (has_deep_rough_map && desert_rough_w < 0.85) {
+			float raw_dr = texture(deep_rough_map, UV2).r * (1.0 - desert_rough_w);
 			if (raw_dr > 0.01) {
 				// Feathered grassy cut-edge border between <25% intermediate rough and >=25% deep rough
 				float edge_tuft = gnoise(v_world_pos.xz * 2.8) * 0.5 + gnoise(v_world_pos.xz * 7.5) * 0.5;
@@ -325,6 +332,21 @@ void fragment() {
 				ao_r = mix(ao_r, ao_deep, deep_rough_w);
 				rough_r = mix(rough_r, 0.92, deep_rough_w);
 			}
+		}
+
+		if (desert_rough_w > 0.005) {
+			float wash = gnoise(v_world_pos.xz * 0.045) * 0.5 + 0.5;
+			float grit = gnoise(v_world_pos.xz * 0.45) * 0.5 + 0.5;
+			float pebble = gnoise(v_world_pos.xz * 1.85) * 0.5 + 0.5;
+			vec3 col_desert = mix(native_sand_waste_col * vec3(0.94, 0.90, 0.82), native_sand_waste_col * vec3(1.16, 1.12, 1.05), wash);
+			col_desert *= mix(0.91, 1.09, grit) * mix(0.93, 1.07, pebble);
+			float ds_nx = gnoise((v_world_pos.xz + vec2(0.08, 0.0)) * 3.8) - gnoise((v_world_pos.xz - vec2(0.08, 0.0)) * 3.8);
+			float ds_nz = gnoise((v_world_pos.xz + vec2(0.0, 0.08)) * 3.8) - gnoise((v_world_pos.xz - vec2(0.0, 0.08)) * 3.8);
+			vec3 nr_desert = normalize(vec3(ds_nx * 0.22, ds_nz * 0.22, 1.0));
+			col_rough = mix(col_rough, col_desert, desert_rough_w);
+			nr_rough = normalize(mix(nr_rough, nr_desert, desert_rough_w));
+			ao_r = mix(ao_r, mix(0.84, 0.98, pebble), desert_rough_w);
+			rough_r = mix(rough_r, 0.95, desert_rough_w);
 		}
 
 		blended_albedo += col_rough * rough_w;

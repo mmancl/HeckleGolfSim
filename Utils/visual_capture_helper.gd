@@ -29,6 +29,16 @@ var _shot_preset: String = ""
 var _surface_override: String = ""
 var _wait_for_rest: bool = false
 var _should_quit: bool = true
+var _perf_json_path: String = ""
+var _graphics_quality_override: String = ""
+var _fsr_mode_override: String = ""
+var _camera_pos_override: Vector3 = Vector3.ZERO
+var _has_camera_pos_override: bool = false
+var _camera_look_override: Vector3 = Vector3.ZERO
+var _has_camera_look_override: bool = false
+var _sun_hour_override: float = -1.0
+var _frame_times_ms: Array[float] = []
+var _perf_sampling_active: bool = false
 
 func _ready() -> void:
 	_parse_arguments()
@@ -82,6 +92,30 @@ func _parse_arguments() -> void:
 			_click_delay = _get_arg_val(clean_arg).to_float()
 		elif clean_arg == "--no-quit" or clean_arg == "--capture-no-quit":
 			_should_quit = false
+		elif clean_arg.begins_with("--perf-json="):
+			_perf_json_path = _get_arg_val(clean_arg)
+			_is_capture_active = true
+		elif clean_arg.begins_with("--graphics-quality="):
+			_graphics_quality_override = _get_arg_val(clean_arg)
+			_is_capture_active = true
+		elif clean_arg.begins_with("--fsr-mode="):
+			_fsr_mode_override = _get_arg_val(clean_arg)
+			_is_capture_active = true
+		elif clean_arg.begins_with("--camera-pos="):
+			var p := _parse_vec3(_get_arg_val(clean_arg))
+			if p["ok"]:
+				_camera_pos_override = p["vec"]
+				_has_camera_pos_override = true
+				_is_capture_active = true
+		elif clean_arg.begins_with("--camera-look="):
+			var l := _parse_vec3(_get_arg_val(clean_arg))
+			if l["ok"]:
+				_camera_look_override = l["vec"]
+				_has_camera_look_override = true
+				_is_capture_active = true
+		elif clean_arg.begins_with("--sun-hour="):
+			_sun_hour_override = _get_arg_val(clean_arg).to_float()
+			_is_capture_active = true
 		elif clean_arg == "--capture":
 			_is_capture_active = true
 
@@ -103,6 +137,147 @@ func _resolve_path(path_str: String) -> String:
 	# Relative path: resolve relative to project root
 	return ProjectSettings.globalize_path("res://" + normalized)
 
+func _process(delta: float) -> void:
+	if _perf_sampling_active and delta > 0.0:
+		_frame_times_ms.append(delta * 1000.0)
+
+
+func _parse_vec3(raw: String) -> Dictionary:
+	var parts := raw.split(",")
+	if parts.size() != 3:
+		return {"ok": false, "vec": Vector3.ZERO}
+	return {
+		"ok": true,
+		"vec": Vector3(parts[0].strip_edges().to_float(), parts[1].strip_edges().to_float(), parts[2].strip_edges().to_float())
+	}
+
+
+func _apply_benchmark_overrides() -> void:
+	var cur := get_tree().current_scene
+	if cur == null:
+		return
+
+	if not _fsr_mode_override.is_empty():
+		var hfl_script = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		if hfl_script != null:
+			hfl_script.set_benchmark_fsr_mode_override(_fsr_mode_override)
+
+	if not _graphics_quality_override.is_empty():
+		var gs := get_node_or_null("/root/GlobalSettings")
+		if gs != null and gs.range_settings != null and gs.range_settings.settings.has("graphics_quality"):
+			# In-memory override only (do not call save_settings during automated captures)
+			gs.range_settings.settings["graphics_quality"].value = _graphics_quality_override
+		MobilePerformance.apply_graphics_quality(cur, _graphics_quality_override)
+		print(LOG_PREFIX, " Applied benchmark graphics quality override: '", _graphics_quality_override, "'")
+	elif not _fsr_mode_override.is_empty():
+		var hfl_script = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		if hfl_script != null:
+			hfl_script.apply_fsr2_to_viewport(get_viewport(), _fsr_mode_override)
+
+	if _sun_hour_override >= 0.0:
+		var wlc := cur.find_child("WeatherLightingController", true, false)
+		var mapped_ratio := clampf(_sun_hour_override / 13.25, 0.0, 1.0)
+		if wlc != null and wlc.has_method("set_lighting_time"):
+			wlc.call("set_lighting_time", mapped_ratio)
+		var tod := cur.find_child("TimeOfDay", true, false)
+		if tod != null and "total_hours" in tod:
+			tod.set("total_hours", _sun_hour_override)
+			if tod.has_method("_update_celestial_coords"):
+				tod.call("_update_celestial_coords")
+		var hfl_sun = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		var sun_l := cur.find_child("SunLight", true, false) as DirectionalLight3D
+		if hfl_sun != null and sun_l != null and sun_l.is_inside_tree():
+			hfl_sun._sync_ultra_sun_direction(cur, -sun_l.global_transform.basis.z.normalized())
+			var is_rain_now := bool(wlc.call("is_rain_mode")) if (wlc != null and wlc.has_method("is_rain_mode")) else false
+			hfl_sun.sync_ultra_sky_for_weather(cur, mapped_ratio, is_rain_now, _sun_hour_override)
+		print(LOG_PREFIX, " Applied benchmark sun hour override via WeatherLightingController: ", _sun_hour_override)
+
+	if _has_camera_pos_override:
+		var src_cam := get_viewport().get_camera_3d()
+		var ov_cam := Camera3D.new()
+		ov_cam.name = "_BenchmarkOverrideCam"
+		ov_cam.fov = src_cam.fov if src_cam != null else 55.0
+		ov_cam.near = src_cam.near if src_cam != null else 0.05
+		ov_cam.far = maxf(src_cam.far if src_cam != null else 28000.0, 28000.0)
+		if src_cam != null and src_cam.attributes != null:
+			ov_cam.attributes = src_cam.attributes
+		cur.add_child(ov_cam)
+		ov_cam.global_position = _camera_pos_override
+		if _has_camera_look_override:
+			ov_cam.look_at(_camera_look_override, Vector3.UP)
+		ov_cam.make_current()
+		print(LOG_PREFIX, " Applied benchmark camera override: pos=", _camera_pos_override, " look=", _camera_look_override)
+
+
+func _write_perf_json() -> void:
+	if _perf_json_path.is_empty():
+		return
+	var full_path := _resolve_path(_perf_json_path)
+	var dir := full_path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(dir):
+		DirAccess.make_dir_recursive_absolute(dir)
+
+	var avg_ms := 0.0
+	var p95_ms := 0.0
+	if not _frame_times_ms.is_empty():
+		var sorted := _frame_times_ms.duplicate()
+		sorted.sort()
+		var sum := 0.0
+		for v in sorted:
+			sum += v
+		avg_ms = sum / float(sorted.size())
+		var p95_idx := clampi(int(floor(float(sorted.size() - 1) * 0.95)), 0, sorted.size() - 1)
+		p95_ms = sorted[p95_idx]
+
+	var vp := get_viewport()
+	var cam := vp.get_camera_3d() if vp != null else null
+	var cur := get_tree().current_scene
+	var gs: Node = get_node_or_null("/root/GlobalSettings")
+	var quality_str: String = str(gs.get_graphics_quality()) if (gs != null and gs.has_method("get_graphics_quality")) else _graphics_quality_override
+	var win_size := DisplayServer.window_get_size()
+	var vram_bytes := Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED)
+	var tex_mem_bytes := Performance.get_monitor(Performance.RENDER_TEXTURE_MEM_USED)
+	var buf_mem_bytes := Performance.get_monitor(Performance.RENDER_BUFFER_MEM_USED)
+	var static_mem_bytes := Performance.get_monitor(Performance.MEMORY_STATIC)
+
+	var metrics := {
+		"timestamp_utc": Time.get_datetime_string_from_system(true),
+		"scene": cur.scene_file_path if cur != null else "",
+		"scene_name": cur.name if cur != null else "",
+		"graphics_quality": quality_str,
+		"rendering_driver": RenderingServer.get_current_rendering_driver_name(),
+		"gpu_name": RenderingServer.get_video_adapter_name(),
+		"window_width": win_size.x,
+		"window_height": win_size.y,
+		"scaling_3d_mode": int(vp.scaling_3d_mode) if vp != null else -1,
+		"scaling_3d_scale": float(vp.scaling_3d_scale) if vp != null else 1.0,
+		"fsr_sharpness": float(vp.fsr_sharpness) if (vp != null and "fsr_sharpness" in vp) else -1.0,
+		"use_taa": bool(vp.use_taa) if (vp != null and "use_taa" in vp) else false,
+		"msaa_3d": int(vp.msaa_3d) if (vp != null and "msaa_3d" in vp) else 0,
+		"fps_monitor": Performance.get_monitor(Performance.TIME_FPS),
+		"frame_time_samples": _frame_times_ms.size(),
+		"avg_frame_ms": snappedf(avg_ms, 0.01),
+		"p95_frame_ms": snappedf(p95_ms, 0.01),
+		"draw_calls": int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"primitives": int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"objects_in_frame": int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME)),
+		"video_mem_mb": snappedf(vram_bytes / 1048576.0, 0.1),
+		"texture_mem_mb": snappedf(tex_mem_bytes / 1048576.0, 0.1),
+		"buffer_mem_mb": snappedf(buf_mem_bytes / 1048576.0, 0.1),
+		"static_mem_mb": snappedf(static_mem_bytes / 1048576.0, 0.1),
+		"camera_pos": [cam.global_position.x, cam.global_position.y, cam.global_position.z] if cam != null else [],
+		"ultra_pack_mounted": MobilePerformance.has_ultra_photoreal_pack(),
+	}
+
+	var f := FileAccess.open(full_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(metrics, "\t"))
+		f.close()
+		print(LOG_PREFIX, " SUCCESS: Perf JSON written: ", full_path)
+	else:
+		printerr(LOG_PREFIX, " ERROR: Failed to write perf JSON: ", full_path)
+
+
 func _run_capture_sequence() -> void:
 	var start_time := Time.get_ticks_msec()
 	_arm_safety_watchdog()
@@ -110,6 +285,16 @@ func _run_capture_sequence() -> void:
 	# Wait initial delay before any clicks or screenshot
 	if _delay_seconds > 0.0:
 		await get_tree().create_timer(_delay_seconds).timeout
+
+	_apply_benchmark_overrides()
+	_perf_sampling_active = not _perf_json_path.is_empty()
+	if _perf_sampling_active:
+		# Allow shaders/pipelines to settle before capturing steady-state avg/p95 frame times
+		for _i in range(4):
+			await get_tree().process_frame
+		_frame_times_ms.clear()
+		for _i in range(20):
+			await get_tree().process_frame
 
 	# Perform simulated clicks if requested
 	for target in _click_targets:
@@ -136,7 +321,13 @@ func _run_capture_sequence() -> void:
 		# Allow landing, rollout, and stats HUD to settle visually before reset timer fires
 		await get_tree().create_timer(0.6).timeout
 
-	# Settle frame
+	# Settle frame (and re-assert benchmark override camera in case PhantomCamera ticked)
+	if _has_camera_pos_override:
+		var ov := get_tree().current_scene.get_node_or_null("_BenchmarkOverrideCam") as Camera3D if get_tree().current_scene != null else null
+		if ov != null:
+			ov.make_current()
+			for _f in range(6):
+				await get_tree().process_frame
 	await get_tree().process_frame
 	await RenderingServer.frame_post_draw
 
@@ -163,6 +354,9 @@ func _run_capture_sequence() -> void:
 		var remaining := _duration_seconds - elapsed_sec
 		if remaining > 0.0:
 			await get_tree().create_timer(remaining).timeout
+
+	_perf_sampling_active = false
+	_write_perf_json()
 
 	if _should_quit:
 		print(LOG_PREFIX, " Sequence finished. Quitting engine cleanly.")

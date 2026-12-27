@@ -72,6 +72,9 @@ func _run_tests() -> void:
 			"UltraWildflowersAndCrests must not spawn on Range (%s)" % q)
 		_check(range_scene.get_node_or_null("ThickRoughGrassMultiMesh") == null,
 			"ThickRoughGrassMultiMesh must not spawn on Range (%s)" % q)
+		if q == "Ultra":
+			_check(range_scene.get_node_or_null("UltraFlagshipRange") != null,
+				"Phase 6 Flagship 3D Driving Range must mount on Range (Ultra)")
 		var trees := range_scene.get_node_or_null("DrivingRangeTrees")
 		if trees != null:
 			_check(trees.get_node_or_null("HighFidelityBuilder") == null,

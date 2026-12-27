@@ -5,6 +5,8 @@ signal flyover_finished
 signal flyover_cancelled
 
 const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const BroadcastCameraControllerGD = preload("res://HighFidelity/Cameras/broadcast_camera_controller.gd")
+const HighFidelityLightingGD = preload("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
 
 @export var min_height_above_ground: float = 4.0
 @export var green_orbit_duration: float = 3.6
@@ -106,11 +108,31 @@ func start_flyover(
 		near = 0.1
 		far = 2500.0
 
-	# Ensure crisp infinite focus during aerial flyover (never inherit far/near DOF blur)
-	var fly_attrs := CameraAttributesPractical.new()
-	fly_attrs.dof_blur_far_enabled = false
-	fly_attrs.dof_blur_near_enabled = false
-	attributes = fly_attrs
+	# Keep Hole 2..18 flyovers identical in clarity and exposure to Hole 1:
+	# - Respect the user's dof_enabled setting (default false).
+	# - On Ultra without explicit DoF enabled, share the Ultra CameraAttributesPhysical so the entire hole
+	#   stays tack-sharp from tee to horizon with zero short-range bokeh blur.
+	var is_ultra_fly := false
+	var dof_setting_on := false
+	var tree_fly := get_tree()
+	if tree_fly != null and tree_fly.root != null:
+		var gs_fly := tree_fly.root.get_node_or_null("GlobalSettings")
+		if gs_fly != null:
+			if gs_fly.has_method("get_graphics_quality"):
+				is_ultra_fly = (str(gs_fly.get_graphics_quality()) == "Ultra")
+			if gs_fly.get("range_settings") != null and "dof_enabled" in gs_fly.range_settings:
+				dof_setting_on = bool(gs_fly.range_settings.dof_enabled.value)
+	if is_ultra_fly and not dof_setting_on:
+		attributes = HighFidelityLightingGD.get_ultra_physical_camera_attributes()
+	else:
+		var fly_attrs := CameraAttributesPractical.new()
+		if dof_setting_on:
+			var hole_focus_dist := maxf(320.0, _hole_path_length * 0.95 + 120.0)
+			BroadcastCameraControllerGD.apply_optical_dof(fly_attrs, BroadcastCameraControllerGD.CameraMode.MODE_FLYOVER, hole_focus_dist, is_ultra_fly)
+		else:
+			fly_attrs.dof_blur_far_enabled = false
+			fly_attrs.dof_blur_near_enabled = false
+		attributes = fly_attrs
 
 	# Temporarily switch off TAA during high-speed flyover motion (Godot 4 Forward+ TAA smears
 	# fast aerial camera sweeps over foliage/turf); use crisp 4x MSAA and restore cleanly on exit.
@@ -617,6 +639,11 @@ func _apply_flyover_pose(t_sec: float, delta: float) -> void:
 	var look_vec := _smoothed_look_target - global_position
 	if look_vec.length_squared() > 0.01 and absf(look_vec.normalized().dot(Vector3.UP)) < 0.99:
 		look_at(_smoothed_look_target, Vector3.UP)
+	if attributes is CameraAttributesPractical and (attributes as CameraAttributesPractical).dof_blur_far_enabled:
+		var fly_focus := maxf(320.0, maxf(_hole_path_length * 0.95 + 120.0, look_vec.length()))
+		BroadcastCameraControllerGD.apply_optical_dof(attributes, BroadcastCameraControllerGD.CameraMode.MODE_FLYOVER, fly_focus, true)
+	var base_fly_fov := _previous_camera.fov if (_previous_camera != null and is_instance_valid(_previous_camera)) else 60.0
+	fov = lerpf(fov, BroadcastCameraControllerGD.compute_telephoto_fov(base_fly_fov, look_vec.length(), 18.0, BroadcastCameraControllerGD.CameraMode.MODE_FLYOVER), clampf(delta * 2.5, 0.02, 0.35))
 
 
 func _create_hud() -> void:

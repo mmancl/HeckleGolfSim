@@ -52,6 +52,23 @@ var fsx_csv_path := Setting.new("")
 var fsx_poll_interval := Setting.new(0.25, 0.05, 2.0)
 var gspro_selected_device := Setting.new("mlm2pro")
 var graphics_quality := Setting.new(MobilePerformance.get_default_graphics_quality())
+var fsr_mode := Setting.new("Off (4x MSAA)")
+var fsr_sharpness := Setting.new(0.32, 0.0, 2.0)
+var projector_mode_enabled := Setting.new(false)
+var projector_black_lift := Setting.new(0.0, 0.0, 0.20)
+var projector_gamma := Setting.new(1.0, 0.75, 1.45)
+var projector_contrast := Setting.new(1.0, 0.85, 1.30)
+var ultra_sdfgi_enabled := Setting.new(false)
+var ultra_volumetric_clouds_enabled := Setting.new(true)
+var ultra_planar_water_enabled := Setting.new(true)
+var ultra_grass_density := Setting.new("High (Full)")
+var ultra_contact_shadows_enabled := Setting.new(true)
+var ultra_voxel_gi_enabled := Setting.new(true)
+var ultra_adaptive_density_enabled := Setting.new(false)
+var ultra_tree_tier := Setting.new("Classic (v3)")
+var ultra_turf_sand_tier := Setting.new("Hyperreal (v2)")
+var ultra_ambient_life_enabled := Setting.new(true)
+var range_covered_bay_enabled := Setting.new(false)
 var wind_enabled := Setting.new(false)
 var wind_speed := Setting.new(10.0, 0.0, 35.0)
 var tee_shot_view_enabled := Setting.new(false)
@@ -158,6 +175,23 @@ func _init():
 		"fsx_poll_interval": fsx_poll_interval,
 		"gspro_selected_device": gspro_selected_device,
 		"graphics_quality": graphics_quality,
+		"fsr_mode": fsr_mode,
+		"fsr_sharpness": fsr_sharpness,
+		"projector_mode_enabled": projector_mode_enabled,
+		"projector_black_lift": projector_black_lift,
+		"projector_gamma": projector_gamma,
+		"projector_contrast": projector_contrast,
+		"ultra_sdfgi_enabled": ultra_sdfgi_enabled,
+		"ultra_volumetric_clouds_enabled": ultra_volumetric_clouds_enabled,
+		"ultra_planar_water_enabled": ultra_planar_water_enabled,
+		"ultra_grass_density": ultra_grass_density,
+		"ultra_contact_shadows_enabled": ultra_contact_shadows_enabled,
+		"ultra_voxel_gi_enabled": ultra_voxel_gi_enabled,
+		"ultra_adaptive_density_enabled": ultra_adaptive_density_enabled,
+		"ultra_tree_tier": ultra_tree_tier,
+		"ultra_turf_sand_tier": ultra_turf_sand_tier,
+		"ultra_ambient_life_enabled": ultra_ambient_life_enabled,
+		"range_covered_bay_enabled": range_covered_bay_enabled,
 		"wind_enabled": wind_enabled,
 		"wind_speed": wind_speed,
 		"tee_shot_view_enabled": tee_shot_view_enabled,

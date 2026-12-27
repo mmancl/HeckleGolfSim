@@ -12,8 +12,8 @@ uniform sampler2D tex_ground : source_color, filter_linear_mipmap_anisotropic, r
 uniform vec3 meadow_col : source_color = vec3(0.16, 0.25, 0.11);
 uniform vec3 woodland_col : source_color = vec3(0.10, 0.18, 0.09);
 uniform vec3 horizon_haze_col : source_color = vec3(0.22, 0.31, 0.34);
-uniform float haze_start : hint_range(50.0, 800.0) = 210.0;
-uniform float haze_end : hint_range(300.0, 2500.0) = 1150.0;
+uniform float haze_start : hint_range(50.0, 3000.0) = 1300.0;
+uniform float haze_end : hint_range(300.0, 8000.0) = 4200.0;
 
 varying vec3 v_world_pos;
 varying float v_cam_dist;

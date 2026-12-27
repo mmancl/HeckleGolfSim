@@ -342,8 +342,11 @@ func _test_course_enhancers_and_switching() -> void:
 		"Ultra mode must switch water to water_ultra.gdshader")
 	var wz: Color = water_mat.get_shader_parameter("sky_zenith_color")
 	var wh: Color = water_mat.get_shader_parameter("sky_horizon_color")
-	_check(wh.is_equal_approx(Color(0.66, 0.79, 0.94)),
-		"water_ultra sky_horizon_color must match Ultra lighting fog_light_color (got %s)" % str(wh))
+	var we_list := course.find_children("*", "WorldEnvironment", true, false)
+	var we := (we_list[0] as WorldEnvironment) if not we_list.is_empty() else null
+	var expected_fog: Color = we.environment.fog_light_color if (we != null and we.environment != null) else Color(0.68, 0.82, 0.96)
+	_check(wh.is_equal_approx(expected_fog),
+		"water_ultra sky_horizon_color must match Ultra lighting fog_light_color (got %s vs %s)" % [str(wh), str(expected_fog)])
 	_check(wz.b > wz.r, "water_ultra sky_zenith_color must be sky-blue calibrated (got %s)" % str(wz))
 	var expected_sun := -sun.global_transform.basis.z.normalized()
 	_check(bool(water_mat.get_shader_parameter("has_sky_panorama")) == true,

@@ -78,6 +78,8 @@ uniform float slope_shading_strength : hint_range(0.0, 1.0) = 0.25;
 uniform float height_blend_contrast : hint_range(0.0, 1.0) = 0.20;
 uniform vec3 active_hole_pos = vec3(0.0, -9999.0, 0.0);
 uniform float active_hole_radius = 0.054;
+uniform float desert_biome_weight : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 native_sand_waste_col : source_color = vec3(0.64, 0.53, 0.39);
 
 // Base UV scale applied by the mesh generator.
 const float BASE_UV_SCALE = 0.1;
@@ -185,8 +187,9 @@ void fragment() {
 		vec3 nr_rough = mix(vec3(0.0, 0.0, 1.0), texture(normal_rough, uv_rough).rgb * 2.0 - 1.0, 0.42);
 		float luma_r = dot(col_rough, vec3(0.299, 0.587, 0.114));
 		float ao_r = clamp(0.84 + luma_r * 0.35, 0.75, 1.0);
-		if (has_deep_rough_map) {
-			float dr = smoothstep(0.25, 0.75, texture(deep_rough_map, UV2).r) * smoothstep(0.04, 0.28, rough_w);
+		float desert_rough_w = desert_biome_weight * smoothstep(0.22, 0.60, rough_w);
+		if (has_deep_rough_map && desert_rough_w < 0.85) {
+			float dr = smoothstep(0.25, 0.75, texture(deep_rough_map, UV2).r) * smoothstep(0.04, 0.28, rough_w) * (1.0 - desert_rough_w);
 			if (dr > 0.01) {
 				vec3 r_layer2 = texture(tex_rough, uv_rough * 1.9 + vec2(0.27, 0.43)).rgb;
 				float tuft = sin(v_world_pos.x * 11.0 + v_world_pos.z * 7.0) * cos(v_world_pos.x * 8.0 - v_world_pos.z * 13.0) * 0.5 + 0.5;
@@ -198,9 +201,20 @@ void fragment() {
 				ao_r = mix(ao_r, mix(0.75, 0.98, tuft) * mix(1.0, 0.88, cut_lip), dr);
 			}
 		}
+		float rough_r = clamp(roughness_rough - (luma_r - 0.35) * 0.08, 0.78, 0.98);
+		if (desert_rough_w > 0.005) {
+			float wash = sin(v_world_pos.x * 0.07 + v_world_pos.z * 0.05) * 0.5 + 0.5;
+			float grain = sin(v_world_pos.x * 1.7 + sin(v_world_pos.z * 2.3)) * cos(v_world_pos.z * 1.9) * 0.5 + 0.5;
+			vec3 col_desert = mix(native_sand_waste_col * vec3(0.94, 0.90, 0.82), native_sand_waste_col * vec3(1.16, 1.12, 1.04), wash) * mix(0.92, 1.08, grain);
+			vec3 nr_desert = vec3(0.0, 0.0, 1.0);
+			col_rough = mix(col_rough, col_desert, desert_rough_w);
+			nr_rough = normalize(mix(nr_rough, nr_desert, desert_rough_w));
+			ao_r = mix(ao_r, 0.90, desert_rough_w);
+			rough_r = mix(rough_r, 0.96, desert_rough_w);
+		}
 		blended_albedo += col_rough * rough_w;
 		blended_normal += nr_rough * rough_w;
-		blended_roughness += clamp(roughness_rough - (luma_r - 0.35) * 0.08, 0.78, 0.98) * rough_w;
+		blended_roughness += rough_r * rough_w;
 		blended_ao += ao_r * rough_w;
 	}
 

@@ -22,6 +22,7 @@ func _run_tests() -> void:
 	test_svg_and_audio_assets_exist()
 	test_weather_lighting_controller_standalone()
 	test_weather_lighting_in_range_scene()
+	await test_ready_hud_does_not_block_weather_bar()
 
 	print("\n=======================================================")
 	print("   ALL WEATHER & LIGHTING TESTS PASSED! 🎉")
@@ -382,3 +383,73 @@ func test_weather_lighting_in_range_scene() -> void:
 
 	inst.queue_free()
 	print("  PASS: Single unified section and weather controls fully verified in range.tscn.")
+
+
+func test_ready_hud_does_not_block_weather_bar() -> void:
+	print("\n--- Test 4: ReadyIndicatorHUD does not block TimeOfDaySlider or WeatherToggleButton ---")
+	var range_scene := ResourceLoader.load("res://Courses/Range/range.tscn") as PackedScene
+	assert(range_scene != null, "range.tscn must load")
+	var inst := range_scene.instantiate()
+	get_root().add_child(inst)
+	current_scene = inst
+
+	for _i in range(10):
+		await process_frame
+
+	var ready_container := get_root().find_child("ReadyHUDContainer", true, false) as Control
+	var ready_vbox := get_root().find_child("ReadyHUDVBox", true, false) as Control
+	var status_badge := get_root().find_child("StatusBadge", true, false) as Control
+	assert(ready_container != null, "ReadyHUDContainer must exist in tree")
+	assert(ready_container.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"ReadyHUDContainer must use MOUSE_FILTER_IGNORE so its top margin does not block lower CanvasLayer controls")
+	assert(ready_vbox != null and ready_vbox.mouse_filter == Control.MOUSE_FILTER_IGNORE,
+		"ReadyHUDVBox must use MOUSE_FILTER_IGNORE")
+	assert(status_badge != null and status_badge.mouse_filter == Control.MOUSE_FILTER_STOP,
+		"StatusBadge must remain interactive (MOUSE_FILTER_STOP)")
+
+	var slider := inst.find_child("TimeOfDaySlider", true, false) as HSlider
+	var toggle := inst.find_child("WeatherToggleButton", true, false) as Button
+	assert(slider != null and toggle != null, "TimeOfDaySlider and WeatherToggleButton must exist")
+
+	var srect := slider.get_global_rect()
+	var click_pt := Vector2(srect.position.x + srect.size.x * 0.25, srect.position.y + srect.size.y * 0.5)
+	var motion := InputEventMouseMotion.new()
+	motion.position = click_pt
+	motion.global_position = click_pt
+	get_root().push_input(motion, true)
+	await process_frame
+	var hovered := get_root().gui_get_hovered_control()
+	assert(hovered == slider, "TimeOfDaySlider must receive hover instead of %s" % [str(hovered.get_path()) if hovered != null else "NONE"])
+
+	var before_val := slider.value
+	var press := InputEventMouseButton.new()
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.pressed = true
+	press.position = click_pt
+	press.global_position = click_pt
+	get_root().push_input(press, true)
+	await process_frame
+	var release := InputEventMouseButton.new()
+	release.button_index = MOUSE_BUTTON_LEFT
+	release.pressed = false
+	release.position = click_pt
+	release.global_position = click_pt
+	get_root().push_input(release, true)
+	await process_frame
+	assert(not is_equal_approx(slider.value, before_val) and is_equal_approx(slider.value, 0.25),
+		"Clicking TimeOfDaySlider at 25%% must change value from %f to 0.25 (got %f)" % [before_val, slider.value])
+
+	var brect := toggle.get_global_rect()
+	var bpt := brect.get_center()
+	var bmotion := InputEventMouseMotion.new()
+	bmotion.position = bpt
+	bmotion.global_position = bpt
+	get_root().push_input(bmotion, true)
+	await process_frame
+	var bhovered := get_root().gui_get_hovered_control()
+	assert(bhovered == toggle, "WeatherToggleButton must receive hover instead of %s" % [str(bhovered.get_path()) if bhovered != null else "NONE"])
+
+	current_scene = null
+	inst.queue_free()
+	await process_frame
+	print("  PASS: ReadyIndicatorHUD leaves TimeOfDaySlider and WeatherToggleButton clickable.")

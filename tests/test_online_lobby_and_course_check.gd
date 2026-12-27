@@ -204,13 +204,13 @@ class MockRtdbClient extends RtdbClientScript:
 func _test_1_course_fingerprint_determinism() -> void:
 	print("\n--- Test 1: Course Fingerprint Determinism & Sensitivity (H12) ---")
 
-	var config_path := "res://Courses/UserCourses/Airways/course.json"
-	assert(FileAccess.file_exists(config_path), "Airways course.json must exist in repository.")
+	var config_path := "res://Courses/UserCourses/DragonFly/course.json"
+	assert(FileAccess.file_exists(config_path), "DragonFly course.json must exist in repository.")
 
 	var info1 := CourseFingerprintScript.inspect_course_config(config_path)
 	assert(info1.get("ok", false), "Course config inspect must succeed.")
-	assert(info1.get("title", "") == "Airways", "Title must be 'Airways'.")
-	assert(info1.get("key", "") == "airways@0.0000,0.0000", "Key must follow slug@lat,lon canonical format.")
+	assert(info1.get("title", "") == "Dragon Fly", "Title must be 'Dragon Fly'.")
+	assert(info1.get("key", "") == "dragon_fly@0.0000,0.0000", "Key must follow slug@lat,lon canonical format.")
 	var fp1: String = info1.get("fingerprint", "")
 	assert(fp1.length() == 40, "Fingerprint must be 40-character SHA-1 hex.")
 
@@ -240,9 +240,9 @@ func _test_1_course_fingerprint_determinism() -> void:
 	var fp_mod_green := CourseFingerprintScript.compute_fingerprint(hole_info_mod_green)
 	assert(fp_mod_green != fp1, "Fingerprint must change when hole/green coordinates change.")
 
-	# Verify find_installed_course locates Airways
-	var found := CourseFingerprintScript.find_installed_course("airways@0.0000,0.0000", 0.0, 0.0, "Airways")
-	assert(not found.is_empty(), "find_installed_course must find Airways in res://Courses/UserCourses.")
+	# Verify find_installed_course locates Dragon Fly
+	var found := CourseFingerprintScript.find_installed_course("dragon_fly@0.0000,0.0000", 0.0, 0.0, "Dragon Fly")
+	assert(not found.is_empty(), "find_installed_course must find Dragon Fly in res://Courses/UserCourses.")
 	assert(found.get("fingerprint", "") == fp1, "Found course fingerprint must match inspected fingerprint.")
 
 	print("  PASS: Course fingerprint determinism, canonical key, and geometry sensitivity verified.")
@@ -767,10 +767,10 @@ func _test_10_installed_course_verification_resilience() -> void:
 	session.is_host = false
 	session.current_match_id = "test_resilience_match"
 
-	# Course that exists on disk: Airways ("airways@0.0000,0.0000", lat 0, lon 0, "Airways")
+	# Course that exists on disk: Dragon Fly ("dragon_fly@0.0000,0.0000", lat 0, lon 0, "Dragon Fly")
 	var installed_course_meta := {
-		"key": "airways@0.0000,0.0000",
-		"title": "Airways",
+		"key": "dragon_fly@0.0000,0.0000",
+		"title": "Dragon Fly",
 		"lat": 0.0,
 		"lon": 0.0,
 		"fingerprint": "different_host_fingerprint_due_to_settings_123456"

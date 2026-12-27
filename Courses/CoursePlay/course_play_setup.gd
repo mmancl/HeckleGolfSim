@@ -1783,7 +1783,10 @@ func _select_quality(q_name: String) -> void:
 		_style_seg_button(quality_ultra_btn, "right", q_name == "Ultra")
 
 	var hw_info := MobilePerformance.get_graphics_quality_hardware_info(q_name)
-	quality_desc_lbl.text = "%s: %s\nRecommended: %s" % [hw_info["title"], hw_info["visuals"], hw_info["short_hw"]]
+	var extra_note := ""
+	if q_name == "Ultra" and not MobilePerformance.is_mobile() and not MobilePerformance.has_ultra_photoreal_pack():
+		extra_note = "\nAsset Pack: Not installed (3.5-5.5 GB) — using built-in Ultra shaders with High fallback for v2 assets."
+	quality_desc_lbl.text = "%s: %s\nRecommended: %s%s" % [hw_info["title"], hw_info["visuals"], hw_info["short_hw"], extra_note]
 
 
 func _create_wind_selector() -> PanelContainer:

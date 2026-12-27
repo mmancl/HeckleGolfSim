@@ -305,6 +305,7 @@ func set_placement_guide_enabled(enabled: bool) -> void:
 func _setup_ui() -> void:
 	_container = MarginContainer.new()
 	_container.name = "ReadyHUDContainer"
+	_container.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_container.anchors_preset = Control.PRESET_CENTER_TOP
 	_container.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_container.grow_horizontal = Control.GROW_DIRECTION_BOTH
@@ -314,6 +315,7 @@ func _setup_ui() -> void:
 
 	_main_vbox = VBoxContainer.new()
 	_main_vbox.name = "ReadyHUDVBox"
+	_main_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_main_vbox.add_theme_constant_override("separation", 6)
 	_container.add_child(_main_vbox)
 	call_deferred("_register_ready_hud_group")

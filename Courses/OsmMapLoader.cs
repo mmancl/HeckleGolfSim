@@ -138,6 +138,15 @@ public partial class OsmMapLoader : Node
     private string _generationMessage = "";
     private ElevationMap? _currentElevationMap;
     private TerrainGridSampler? _unifiedTerrainSampler;
+    private AdaptiveTerrainMeshBuilder.TerrainTriangleSampler? _unifiedTerrainTriSampler;
+    private List<Vector2> _activeGreenCenters = new();
+    private Dictionary<ExclusionPolygon, CourseTerrainFeatures.BunkerProfile> _bunkerProfiles = new();
+    private Dictionary<ExclusionPolygon, float> _waterPolygonAreas = new();
+    private bool _enablePhase1CarvedTerrain = true;
+    private string _activeCourseSlugForPhase1 = "";
+    private string _activeCourseBiome = BiomeClassifier.TemperateParkland;
+    private string _activeCourseDirForPhase1 = "";
+    private Image? _activeSatImageForPhase1;
     private double[]? _downloadedSatelliteImageBounds;
     private byte[]? _downloadedCoursePhotoBytes;
     private string _lastLoadedPrepackagedGeometryPath = "";
@@ -306,17 +315,54 @@ public partial class OsmMapLoader : Node
                 }
             }
 
-            if (cachedAssets?.HasElevation == true && cachedAssets.Elevation != null)
+            bool isMobileForElev = OS.GetName() == "Android" || OS.GetName() == "iOS";
+            string elevUltraSlug = GetCourseGeometryCandidateSlugs(courseName).FirstOrDefault() ?? "";
+            Hgc2ElevationCache.Hgc2Grid? ultraElevCached = null;
+            if (!isMobileForElev && !string.IsNullOrEmpty(elevUltraSlug))
+            {
+                string ultraElevPath = ProjectSettings.GlobalizePath(Hgc2ElevationCache.GetUltraElevPath(elevUltraSlug));
+                if (File.Exists(ultraElevPath))
+                {
+                    ultraElevCached = Hgc2ElevationCache.Decode(File.ReadAllBytes(ultraElevPath));
+                }
+            }
+
+            string elevationPath = Path.Combine(globalCourseDir, "elevation.dat");
+            if (ultraElevCached != null && ultraElevCached.Heights.Length == ultraElevCached.Width * ultraElevCached.Height)
+            {
+                ReportProgress("Loading cached ultra 1m elevation data...");
+                var ultraPayload = new CachedCourseAssets.ElevationPayload
+                {
+                    Width = ultraElevCached.Width,
+                    Height = ultraElevCached.Height,
+                    LeftLon = ultraElevCached.LeftLon,
+                    RightLon = ultraElevCached.RightLon,
+                    TopLat = ultraElevCached.TopLat,
+                    BottomLat = ultraElevCached.BottomLat,
+                    Heights = ultraElevCached.Heights
+                };
+                WriteElevationDatFromGrid(elevationPath, bbox, ultraPayload, ultraElevCached.IsLidar, ultraElevCached.SourceName);
+                GD.Print($"{LogPrefix} Loaded cached HGC2 ultra elevation for '{courseName}' ({ultraPayload.Width}x{ultraPayload.Height}, lidar={ultraElevCached.IsLidar}, src={ultraElevCached.SourceName}).");
+            }
+            else if (!isMobileForElev && File.Exists(elevationPath) && ElevationDatResolutionIsHighRes(elevationPath))
+            {
+                GD.Print($"{LogPrefix} Preserving existing high-res elevation.dat for '{courseName}' (avoiding HGCA v1 128x128 downgrade).");
+            }
+            else if (cachedAssets?.HasElevation == true && cachedAssets.Elevation != null && isMobileForElev)
             {
                 ReportProgress("Loading cached terrain elevation data...");
-                string elevationPath = Path.Combine(globalCourseDir, "elevation.dat");
-                WriteElevationDatFromGrid(elevationPath, bbox, cachedAssets.Elevation);
+                WriteElevationDatFromGrid(elevationPath, bbox, cachedAssets.Elevation, false, "HGCA_v1");
                 GD.Print($"{LogPrefix} Loaded pre-cached elevation data for '{courseName}' ({cachedAssets.Elevation.Width}x{cachedAssets.Elevation.Height}, 0 API calls).");
             }
             else
             {
                 ReportProgress("Downloading terrain elevation data...");
-                downloadedElevForCache = await DownloadElevationDataAsync(bbox, globalCourseDir);
+                downloadedElevForCache = await DownloadElevationDataAsync(bbox, globalCourseDir, elevUltraSlug);
+                if (downloadedElevForCache == null && cachedAssets?.HasElevation == true && cachedAssets.Elevation != null)
+                {
+                    WriteElevationDatFromGrid(elevationPath, bbox, cachedAssets.Elevation, false, "HGCA_v1_fallback");
+                    GD.Print($"{LogPrefix} Falling back to HGCA v1 cached elevation for '{courseName}' ({cachedAssets.Elevation.Width}x{cachedAssets.Elevation.Height}).");
+                }
             }
 
             if (downloadedElevForCache != null || downloadedAerialForCache != null)
@@ -1279,6 +1325,728 @@ public partial class OsmMapLoader : Node
         return result;
     }
 
+    private static bool IsSatellitePointWaterPixel(
+        Vector2 pt,
+        Image? satImage,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ)
+    {
+        if (satImage == null) return false;
+        float wSpan = courseMaxX - courseMinX;
+        float dSpan = courseMaxZ - courseMinZ;
+        if (wSpan <= 1f || dSpan <= 1f) return false;
+        int satW = satImage.GetWidth();
+        int satH = satImage.GetHeight();
+        if (satW <= 0 || satH <= 0) return false;
+        int px = Math.Clamp((int)(((pt.X - courseMinX) / wSpan) * satW), 0, satW - 1);
+        int py = Math.Clamp((int)(((pt.Y - courseMinZ) / dSpan) * satH), 0, satH - 1);
+        Color c = satImage.GetPixel(px, py);
+        return c.B > c.R * 1.08f && c.B > c.G * 0.96f;
+    }
+
+    private static int SynthesizeInfillNeighborhoodBuildings(
+        List<PreparedRoad> preparedRoads,
+        List<PreparedBuilding> preparedBuildings,
+        List<Vector2[]> courseBoundaryPolys,
+        List<Vector2[]> otherCoursePolygons,
+        List<List<Vector2>> lineOfPlayPaths,
+        List<List<Vector2>> cartPaths,
+        List<(OsmWay Way, List<Vector2> Points)> rawParkingWays,
+        List<Vector2[]> drivingRangePolygons,
+        List<Vector2[]> forestPolygons,
+        List<ExclusionPolygon> exclusionPolygons,
+        List<Vector2[]> buildingExclusionPolygons,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ,
+        Func<float, float, float> sampleHeight,
+        Image? satImage = null,
+        int maxInfillHouses = 260)
+    {
+        if (preparedRoads == null || preparedRoads.Count == 0 || maxInfillHouses <= 0) return 0;
+
+        int added = 0;
+        var lotCenters = new List<Vector2>(preparedBuildings.Count + maxInfillHouses);
+        foreach (var b in preparedBuildings)
+        {
+            lotCenters.Add(b.Centroid);
+        }
+
+        // Precompute road endpoint degrees so dangling cul-de-sac ends get neat end-cap lots too
+        var endpointList = new List<(Vector2 Tip, Vector2 Dir, float HalfWidth)>();
+        foreach (var road in preparedRoads)
+        {
+            if (road.Points == null || road.Points.Count < 2) continue;
+            string ht = road.HighwayType ?? "";
+            if (ht != "residential" && ht != "unclassified" && ht != "tertiary") continue;
+
+            for (int endIdx = 0; endIdx < 2; endIdx++)
+            {
+                Vector2 tip = endIdx == 0 ? road.Points[0] : road.Points[^1];
+                Vector2 prev = endIdx == 0 ? road.Points[1] : road.Points[^2];
+                Vector2 outDir = tip - prev;
+                if (outDir.LengthSquared() < 0.25f) continue;
+                outDir = outDir.Normalized();
+
+                bool nearAnotherRoad = false;
+                foreach (var other in preparedRoads)
+                {
+                    if (ReferenceEquals(other, road) || other.Points == null || other.Points.Count < 2) continue;
+                    float checkDist = other.HalfWidth + road.HalfWidth + 14.0f;
+                    for (int j = 0; j < other.Points.Count - 1; j++)
+                    {
+                        if (DistanceToSegment(tip, other.Points[j], other.Points[j + 1]) < checkDist)
+                        {
+                            nearAnotherRoad = true;
+                            break;
+                        }
+                    }
+                    if (nearAnotherRoad) break;
+                }
+                if (!nearAnotherRoad)
+                {
+                    bool tipNearGolf = false;
+                    if (lineOfPlayPaths != null)
+                    {
+                        foreach (var hp in lineOfPlayPaths)
+                        {
+                            for (int j = 0; j < hp.Count - 1; j++)
+                            {
+                                if (DistanceToSegment(tip, hp[j], hp[j + 1]) < 90.0f)
+                                {
+                                    tipNearGolf = true;
+                                    break;
+                                }
+                            }
+                            if (tipNearGolf) break;
+                        }
+                    }
+                    if (!tipNearGolf)
+                    {
+                        foreach (var excl in exclusionPolygons)
+                        {
+                            if (excl.Polygon == null || excl.Polygon.Length < 3) continue;
+                            if (excl.GolfType is "green" or "fairway" or "tee" or "bunker" or "driving_range")
+                            {
+                                if (PointInPolygon(tip, excl.Polygon) || DistanceToPolygon(tip, excl.Polygon) < 90.0f)
+                                {
+                                    tipNearGolf = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!tipNearGolf && cartPaths != null)
+                    {
+                        foreach (var cp in cartPaths)
+                        {
+                            for (int j = 0; j < cp.Count - 1; j++)
+                            {
+                                if (DistanceToSegment(tip, cp[j], cp[j + 1]) < 55.0f)
+                                {
+                                    tipNearGolf = true;
+                                    break;
+                                }
+                            }
+                            if (tipNearGolf) break;
+                        }
+                    }
+                    if (!tipNearGolf)
+                        endpointList.Add((tip, outDir, road.HalfWidth));
+                }
+            }
+        }
+
+        bool IsInfillHouseCandidateValid(Vector2 obbCenter, Vector2 axisU, Vector2 axisV, float halfU, float halfV)
+        {
+            float margin = Math.Max(halfU, halfV) + 5.0f;
+            if (obbCenter.X < courseMinX + margin + 6f || obbCenter.X > courseMaxX - margin - 6f ||
+                obbCenter.Y < courseMinZ + margin + 6f || obbCenter.Y > courseMaxZ - margin - 6f)
+                return false;
+
+            if (otherCoursePolygons != null && otherCoursePolygons.Count > 0)
+            {
+                foreach (var op in otherCoursePolygons)
+                {
+                    if (PointInPolygon(obbCenter, op)) return false;
+                }
+            }
+
+            if (courseBoundaryPolys != null && courseBoundaryPolys.Count > 0)
+            {
+                foreach (var cb in courseBoundaryPolys)
+                {
+                    if (cb != null && cb.Length >= 3 && PointInPolygon(obbCenter, cb))
+                        return false;
+                }
+                if (GetDistanceToCourseBoundary(obbCenter, courseBoundaryPolys, lineOfPlayPaths) < 45.0f)
+                    return false;
+            }
+            else if (lineOfPlayPaths != null && lineOfPlayPaths.Count > 0)
+            {
+                foreach (var path in lineOfPlayPaths)
+                {
+                    for (int i = 0; i < path.Count - 1; i++)
+                    {
+                        if (DistanceToSegment(obbCenter, path[i], path[i + 1]) < 52.0f)
+                            return false;
+                    }
+                }
+            }
+
+            // Corner & center clearance vs golf course surfaces, yards, and existing exclusion polygons
+            Vector2[] checkPts =
+            {
+                obbCenter,
+                obbCenter - axisU * (halfU + 2.5f) - axisV * (halfV + 2.5f),
+                obbCenter + axisU * (halfU + 2.5f) - axisV * (halfV + 2.5f),
+                obbCenter + axisU * (halfU + 2.5f) + axisV * (halfV + 2.5f),
+                obbCenter - axisU * (halfU + 2.5f) + axisV * (halfV + 2.5f)
+            };
+
+            var closestOnSeg = static (Vector2 p, Vector2 a, Vector2 b) =>
+            {
+                Vector2 ab = b - a;
+                float abLenSq = ab.LengthSquared();
+                if (abLenSq < 1e-6f) return a;
+                float proj = Math.Clamp((p - a).Dot(ab) / abLenSq, 0f, 1f);
+                return a + ab * proj;
+            };
+
+            var golfCorridorDirs = new List<Vector2>();
+            if (lineOfPlayPaths != null)
+            {
+                foreach (var path in lineOfPlayPaths)
+                {
+                    float minHoleDist = float.MaxValue;
+                    Vector2 bestHolePt = Vector2.Zero;
+                    for (int i = 0; i < path.Count - 1; i++)
+                    {
+                        Vector2 closestH = closestOnSeg(obbCenter, path[i], path[i + 1]);
+                        float d = obbCenter.DistanceTo(closestH);
+                        if (d < minHoleDist)
+                        {
+                            minHoleDist = d;
+                            bestHolePt = closestH;
+                        }
+                    }
+                    if (minHoleDist < 52.0f)
+                        return false;
+                    if (minHoleDist < 115.0f && minHoleDist > 0.5f)
+                        golfCorridorDirs.Add((bestHolePt - obbCenter).Normalized());
+                }
+            }
+
+            for (int eIdx = 0; eIdx < exclusionPolygons.Count; eIdx++)
+            {
+                var excl = exclusionPolygons[eIdx];
+                if (excl.Polygon == null || excl.Polygon.Length < 3) continue;
+                bool isGolfPlay = excl.GolfType is "green" or "fairway" or "tee" or "bunker" or "driving_range";
+                float pad = isGolfPlay ? 50.0f : (excl.GolfType is "clubhouse" ? 35.0f : (excl.GolfType == "water" ? 16.0f : 4.0f));
+                if (obbCenter.X < excl.MinX - pad - 65.0f || obbCenter.X > excl.MaxX + pad + 65.0f ||
+                    obbCenter.Y < excl.MinY - pad - 65.0f || obbCenter.Y > excl.MaxY + pad + 65.0f)
+                    continue;
+                if (isGolfPlay)
+                {
+                    if (PointInPolygon(obbCenter, excl.Polygon))
+                        return false;
+                    float polyDist = float.MaxValue;
+                    Vector2 closestP = Vector2.Zero;
+                    for (int pi = 0; pi < excl.Polygon.Length; pi++)
+                    {
+                        Vector2 cp = closestOnSeg(obbCenter, excl.Polygon[pi], excl.Polygon[(pi + 1) % excl.Polygon.Length]);
+                        float dp = obbCenter.DistanceTo(cp);
+                        if (dp < polyDist)
+                        {
+                            polyDist = dp;
+                            closestP = cp;
+                        }
+                    }
+                    if (polyDist < pad)
+                        return false;
+                    if (polyDist < 115.0f && polyDist > 0.5f)
+                        golfCorridorDirs.Add((closestP - obbCenter).Normalized());
+                }
+                for (int p = 0; p < checkPts.Length; p++)
+                {
+                    if (PointInPolygon(checkPts[p], excl.Polygon) || (pad > 5f && DistanceToPolygon(checkPts[p], excl.Polygon) < pad))
+                        return false;
+                }
+            }
+
+            // Never place synthetic houses inside interior corridors between holes on opposite sides
+            for (int gi = 0; gi < golfCorridorDirs.Count; gi++)
+            {
+                for (int gj = gi + 1; gj < golfCorridorDirs.Count; gj++)
+                {
+                    if (golfCorridorDirs[gi].Dot(golfCorridorDirs[gj]) < -0.20f)
+                        return false;
+                }
+            }
+
+            if (drivingRangePolygons != null)
+            {
+                foreach (var dr in drivingRangePolygons)
+                {
+                    if (dr.Length >= 3 && (PointInPolygon(obbCenter, dr) || DistanceToPolygon(obbCenter, dr) < 50.0f))
+                        return false;
+                }
+            }
+
+            if (rawParkingWays != null)
+            {
+                foreach (var pk in rawParkingWays)
+                {
+                    if (pk.Points.Count < 3) continue;
+                    var pArr = pk.Points.ToArray();
+                    if (PointInPolygon(obbCenter, pArr) || DistanceToPolygon(obbCenter, pArr) < 35.0f)
+                        return false;
+                }
+            }
+
+            if (forestPolygons != null)
+            {
+                foreach (var fp in forestPolygons)
+                {
+                    if (fp.Length >= 3 && PointInPolygon(obbCenter, fp))
+                        return false;
+                }
+            }
+
+            if (cartPaths != null)
+            {
+                foreach (var cp in cartPaths)
+                {
+                    for (int i = 0; i < cp.Count - 1; i++)
+                    {
+                        if (DistanceToSegment(obbCenter, cp[i], cp[i + 1]) < 36.0f)
+                            return false;
+                    }
+                }
+            }
+
+            for (int rIdx = 0; rIdx < preparedRoads.Count; rIdx++)
+            {
+                var r = preparedRoads[rIdx];
+                float minRd = r.HalfWidth + Math.Max(halfU, halfV) + 5.0f;
+                if (obbCenter.X < r.MinX - minRd || obbCenter.X > r.MaxX + minRd ||
+                    obbCenter.Y < r.MinY - minRd || obbCenter.Y > r.MaxY + minRd)
+                    continue;
+                for (int i = 0; i < r.Points.Count - 1; i++)
+                {
+                    if (DistanceToSegment(obbCenter, r.Points[i], r.Points[i + 1]) < minRd)
+                        return false;
+                }
+            }
+
+            const float minHouseSpacingSq = 22.0f * 22.0f;
+            for (int i = 0; i < lotCenters.Count; i++)
+            {
+                if (lotCenters[i].DistanceSquaredTo(obbCenter) < minHouseSpacingSq)
+                    return false;
+            }
+
+            if (IsSatellitePointWaterPixel(obbCenter, satImage, courseMinX, courseMaxX, courseMinZ, courseMaxZ))
+                return false;
+
+            float hC = sampleHeight(obbCenter.X, obbCenter.Y);
+            float h0 = sampleHeight(obbCenter.X + axisU.X * 6f, obbCenter.Y + axisU.Y * 6f);
+            float h1 = sampleHeight(obbCenter.X - axisU.X * 6f, obbCenter.Y - axisU.Y * 6f);
+            float h2 = sampleHeight(obbCenter.X + axisV.X * 6f, obbCenter.Y + axisV.Y * 6f);
+            float h3 = sampleHeight(obbCenter.X - axisV.X * 6f, obbCenter.Y - axisV.Y * 6f);
+            float minH = Math.Min(hC, Math.Min(Math.Min(h0, h1), Math.Min(h2, h3)));
+            float maxH = Math.Max(hC, Math.Max(Math.Max(h0, h1), Math.Max(h2, h3)));
+            if (maxH - minH > 4.2f)
+                return false;
+
+            return true;
+        }
+
+        void TryAddHouse(Vector2 lotPos, Vector2 roadFrontDir)
+        {
+            if (added >= maxInfillHouses) return;
+            uint hash = (uint)(Math.Abs((int)MathF.Round(lotPos.X * 37f)) * 73856093 ^ Math.Abs((int)MathF.Round(lotPos.Y * 37f)) * 19349663);
+            float halfU = 5.4f + ((hash & 0xFF) / 255.0f) * 2.4f;
+            float halfV = 4.6f + (((hash >> 8) & 0xFF) / 255.0f) * 1.8f;
+
+            Vector2 frontDir = roadFrontDir.Normalized();
+            Vector2 axisV = -frontDir; // BackDir = +axisV, FrontDir = -axisV
+            Vector2 axisU = new Vector2(axisV.Y, -axisV.X);
+
+            if (!IsInfillHouseCandidateValid(lotPos, axisU, axisV, halfU, halfV))
+                return;
+
+            var footprint = new Vector2[]
+            {
+                lotPos - axisU * halfU - axisV * halfV,
+                lotPos + axisU * halfU - axisV * halfV,
+                lotPos + axisU * halfU + axisV * halfV,
+                lotPos - axisU * halfU + axisV * halfV
+            };
+
+            float patioHalfW = Math.Clamp(halfU * 0.65f, 2.4f, 5.2f);
+            float patioDepth = Math.Clamp(halfV * 0.55f, 3.0f, 4.8f);
+            Vector2 backEdgeCenter = lotPos + axisV * halfV;
+            var patioPoly = new Vector2[]
+            {
+                backEdgeCenter - axisU * patioHalfW,
+                backEdgeCenter + axisU * patioHalfW,
+                backEdgeCenter + axisU * patioHalfW + axisV * patioDepth,
+                backEdgeCenter - axisU * patioHalfW + axisV * patioDepth
+            };
+
+            float padU = halfU + 2.8f;
+            float padFront = halfV + 2.5f;
+            float padBack = halfV + patioDepth + 3.2f;
+            var yardExclPoly = new Vector2[]
+            {
+                lotPos - axisU * padU - axisV * padFront,
+                lotPos + axisU * padU - axisV * padFront,
+                lotPos + axisU * padU + axisV * padBack,
+                lotPos - axisU * padU + axisV * padBack
+            };
+
+            var prep = new PreparedBuilding
+            {
+                Footprint = footprint,
+                BuildingType = "house",
+                IsHilltopDistant = false,
+                Tags = new Dictionary<string, string> { { "building", "house" }, { "__synthetic_infill", "1" } },
+                Centroid = lotPos,
+                ObbCenter = lotPos,
+                AxisU = axisU,
+                AxisV = axisV,
+                HalfU = halfU,
+                HalfV = halfV,
+                FrontDir = frontDir,
+                BackDir = axisV,
+                BackyardPatioPolygon = patioPoly,
+                YardExclusionPolygon = yardExclPoly
+            };
+            preparedBuildings.Add(prep);
+            lotCenters.Add(lotPos);
+            buildingExclusionPolygons.Add(footprint);
+            buildingExclusionPolygons.Add(yardExclPoly);
+            buildingExclusionPolygons.Add(patioPoly);
+            exclusionPolygons.Add(new ExclusionPolygon(yardExclPoly, "house"));
+            added++;
+        }
+
+        // Pass 1: Side lots along empty residential / unclassified / tertiary road stretches
+        foreach (var road in preparedRoads)
+        {
+            if (added >= maxInfillHouses) break;
+            if (road.Points == null || road.Points.Count < 2) continue;
+            string ht = road.HighwayType ?? "";
+            if (ht != "residential" && ht != "unclassified" && ht != "tertiary") continue;
+
+            float totalLen = 0f;
+            for (int i = 0; i < road.Points.Count - 1; i++)
+                totalLen += road.Points[i].DistanceTo(road.Points[i + 1]);
+            if (totalLen < 28.0f) continue;
+
+            float setback = road.HalfWidth + 14.5f;
+            float nextDist = 16.0f;
+            float accum = 0f;
+            for (int i = 0; i < road.Points.Count - 1 && added < maxInfillHouses; i++)
+            {
+                Vector2 a = road.Points[i];
+                Vector2 b = road.Points[i + 1];
+                Vector2 seg = b - a;
+                float segLen = seg.Length();
+                if (segLen < 0.5f) continue;
+                Vector2 fwd = seg / segLen;
+                Vector2 perp = new Vector2(-fwd.Y, fwd.X);
+
+                while (nextDist <= accum + segLen && nextDist <= totalLen - 12.0f && added < maxInfillHouses)
+                {
+                    float localT = (nextDist - accum) / segLen;
+                    Vector2 basePt = a + seg * localT;
+                    TryAddHouse(basePt + perp * setback, -perp);
+                    TryAddHouse(basePt - perp * setback, perp);
+                    nextDist += 26.0f;
+                }
+                accum += segLen;
+            }
+        }
+
+        // Pass 2: Cul-de-sac / dead-end head lots beyond dangling residential road ends
+        foreach (var ep in endpointList)
+        {
+            if (added >= maxInfillHouses) break;
+            Vector2 perp = new Vector2(-ep.Dir.Y, ep.Dir.X);
+            float endSetback = ep.HalfWidth + 15.5f;
+            TryAddHouse(ep.Tip + ep.Dir * endSetback, -ep.Dir);
+            TryAddHouse(ep.Tip + (ep.Dir * 0.72f + perp * 0.69f) * endSetback, -(ep.Dir * 0.72f + perp * 0.69f));
+            TryAddHouse(ep.Tip + (ep.Dir * 0.72f - perp * 0.69f) * endSetback, -(ep.Dir * 0.72f - perp * 0.69f));
+        }
+
+        return added;
+    }
+
+    public int SynthesizeInfillBuildingsForTest(
+        Godot.Collections.Array<Vector2[]> roadLines,
+        Vector2[] golfPlayPoly,
+        float minX,
+        float maxX,
+        float minZ,
+        float maxZ)
+    {
+        var preparedRoads = new List<PreparedRoad>();
+        foreach (var rl in roadLines)
+        {
+            if (rl.Length < 2) continue;
+            var pts = rl.ToList();
+            preparedRoads.Add(new PreparedRoad
+            {
+                Points = pts,
+                HalfWidth = 3.5f,
+                HighwayType = "residential",
+                MinX = pts.Min(p => p.X),
+                MaxX = pts.Max(p => p.X),
+                MinY = pts.Min(p => p.Y),
+                MaxY = pts.Max(p => p.Y)
+            });
+        }
+        var coursePolys = golfPlayPoly.Length >= 3 ? new List<Vector2[]> { golfPlayPoly.ToArray() } : new List<Vector2[]>();
+        var excl = golfPlayPoly.Length >= 3 ? new List<ExclusionPolygon> { new ExclusionPolygon(golfPlayPoly.ToArray(), "fairway") } : new List<ExclusionPolygon>();
+        return SynthesizeInfillNeighborhoodBuildings(
+            preparedRoads,
+            new List<PreparedBuilding>(),
+            coursePolys,
+            new List<Vector2[]>(),
+            new List<List<Vector2>>(),
+            new List<List<Vector2>>(),
+            new List<(OsmWay, List<Vector2>)>(),
+            new List<Vector2[]>(),
+            new List<Vector2[]>(),
+            excl,
+            new List<Vector2[]>(),
+            minX, maxX, minZ, maxZ,
+            (_, _) => 0f);
+    }
+
+    private static float EvaluateWoodlandNoise(float x, float z)
+    {
+        float v = MathF.Sin(x * 0.0113f + 0.7f) * MathF.Cos(z * 0.0097f - 1.2f) * 0.45f
+                + MathF.Sin((x * 0.023f + z * 0.019f) + 2.1f) * 0.30f
+                + MathF.Cos((x * 0.037f - z * 0.041f) - 0.5f) * 0.15f
+                + MathF.Sin((x * 0.071f + z * 0.063f) + 1.4f) * 0.10f;
+        return 0.5f + 0.5f * v;
+    }
+
+    private static int PopulateNeighborhoodAndOpenFieldTrees(
+        List<Vector2> placedTreePositions,
+        int effectiveMaxTrees,
+        bool isComputerPlatform,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ,
+        List<PreparedRoad> preparedRoads,
+        List<List<Vector2>> lineOfPlayPaths,
+        List<ExclusionPolygon> exclusionPolygons,
+        TreePlacementValidator.ClearanceContext clearanceCtx,
+        Func<Vector2, bool> isPointInMainCourse,
+        Func<Vector2, bool> isInOtherCourseOnly,
+        Func<Vector2, float, bool> isTooCloseToCartPath,
+        Func<Vector2, bool> isTooCloseToRoad,
+        Func<Vector2, float, bool> isTooCloseToBuilding,
+        Func<Vector2, float, bool> isTooCloseToDrivingRange,
+        Func<Vector2, float, bool> isTooCloseToBunker,
+        Func<Vector2, float, bool> isTooCloseToGreen,
+        Func<Vector2, float> getDistToFairway,
+        Image? satImage)
+    {
+        int remaining = effectiveMaxTrees - placedTreePositions.Count;
+        if (remaining <= 0) return 0;
+
+        int maxInfillTrees = Math.Min(remaining, isComputerPlatform ? Math.Max(450, (int)(effectiveMaxTrees * 0.30f)) : 160);
+        int added = 0;
+
+        const float hashCell = 14.0f;
+        var spatial = new Dictionary<long, List<Vector2>>();
+        long CellKey(float x, float z) => ((long)(int)MathF.Floor(x / hashCell) << 32) ^ (uint)(int)MathF.Floor(z / hashCell);
+
+        void IndexPos(Vector2 p)
+        {
+            long k = CellKey(p.X, p.Y);
+            if (!spatial.TryGetValue(k, out var list))
+            {
+                list = new List<Vector2>(4);
+                spatial[k] = list;
+            }
+            list.Add(p);
+        }
+
+        foreach (var p in placedTreePositions) IndexPos(p);
+
+        bool HasTreeWithin(Vector2 pt, float minDist)
+        {
+            int cx = (int)MathF.Floor(pt.X / hashCell);
+            int cz = (int)MathF.Floor(pt.Y / hashCell);
+            int r = (int)MathF.Ceiling(minDist / hashCell);
+            float minSq = minDist * minDist;
+            for (int dx = -r; dx <= r; dx++)
+            {
+                for (int dz = -r; dz <= r; dz++)
+                {
+                    long k = ((long)(cx + dx) << 32) ^ (uint)(cz + dz);
+                    if (!spatial.TryGetValue(k, out var list)) continue;
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        if (list[i].DistanceSquaredTo(pt) < minSq) return true;
+                    }
+                }
+            }
+            return false;
+        }
+
+        float DistToHoles(Vector2 pt)
+        {
+            float minD = float.MaxValue;
+            for (int i = 0; i < lineOfPlayPaths.Count; i++)
+            {
+                var path = lineOfPlayPaths[i];
+                for (int j = 0; j < path.Count - 1; j++)
+                {
+                    float d = DistanceToSegment(pt, path[j], path[j + 1]);
+                    if (d < minD) minD = d;
+                }
+            }
+            return minD;
+        }
+
+        bool IsSpotClearForOuterTree(Vector2 pt, float minTreeDist)
+        {
+            if (pt.X < courseMinX + 8f || pt.X > courseMaxX - 8f || pt.Y < courseMinZ + 8f || pt.Y > courseMaxZ - 8f)
+                return false;
+            if (isInOtherCourseOnly(pt)) return false;
+            if (!clearanceCtx.IsClear(pt)) return false;
+            if (isTooCloseToCartPath(pt, 2.5f)) return false;
+            if (isTooCloseToRoad(pt)) return false;
+            if (isTooCloseToBuilding(pt, 3.5f)) return false;
+            if (isTooCloseToDrivingRange(pt, 2.5f)) return false;
+            if (isTooCloseToBunker(pt, 6.0f)) return false;
+            if (isTooCloseToGreen(pt, 12.0f)) return false;
+            if (getDistToFairway(pt) < 18.0f) return false;
+            if (DistToHoles(pt) < 28.0f) return false;
+
+            for (int i = 0; i < exclusionPolygons.Count; i++)
+            {
+                var excl = exclusionPolygons[i];
+                if (pt.X >= excl.MinX && pt.X <= excl.MaxX && pt.Y >= excl.MinY && pt.Y <= excl.MaxY)
+                {
+                    if (PointInPolygon(pt, excl.Polygon)) return false;
+                }
+            }
+
+            if (IsSatellitePointWaterPixel(pt, satImage, courseMinX, courseMaxX, courseMinZ, courseMaxZ))
+                return false;
+
+            return !HasTreeWithin(pt, minTreeDist);
+        }
+
+        var rnd = new Random(71923);
+
+        // Pass 1: Street & road-end trees framing neighborhood streets
+        if (preparedRoads != null)
+        {
+            foreach (var road in preparedRoads)
+            {
+                if (added >= maxInfillTrees) break;
+                if (road.Points == null || road.Points.Count < 2) continue;
+                string ht = road.HighwayType ?? "";
+                if (ht != "residential" && ht != "unclassified" && ht != "tertiary") continue;
+
+                float distStep = 22.0f;
+                for (int i = 0; i < road.Points.Count - 1 && added < maxInfillTrees; i++)
+                {
+                    Vector2 a = road.Points[i];
+                    Vector2 b = road.Points[i + 1];
+                    Vector2 seg = b - a;
+                    float segLen = seg.Length();
+                    if (segLen < 2.0f) continue;
+                    Vector2 fwd = seg / segLen;
+                    Vector2 perp = new Vector2(-fwd.Y, fwd.X);
+
+                    for (float d = 10.0f; d < segLen - 4.0f && added < maxInfillTrees; d += distStep)
+                    {
+                        Vector2 basePt = a + fwd * d;
+                        for (int side = -1; side <= 1; side += 2)
+                        {
+                            float offset = road.HalfWidth + 4.8f + (float)(rnd.NextDouble() * 3.5f);
+                            Vector2 cand = basePt + perp * (side * offset) + fwd * (float)(rnd.NextDouble() * 4.0 - 2.0);
+                            if (IsSpotClearForOuterTree(cand, 10.5f))
+                            {
+                                placedTreePositions.Add(cand);
+                                IndexPos(cand);
+                                added++;
+                            }
+                        }
+                    }
+                }
+
+                // Fan soft tree screen behind both road ends so roads don't terminate into empty fields
+                for (int endIdx = 0; endIdx < 2 && added < maxInfillTrees; endIdx++)
+                {
+                    Vector2 tip = endIdx == 0 ? road.Points[0] : road.Points[^1];
+                    Vector2 prev = endIdx == 0 ? road.Points[1] : road.Points[^2];
+                    Vector2 outDir = tip - prev;
+                    if (outDir.LengthSquared() < 0.25f) continue;
+                    outDir = outDir.Normalized();
+                    float baseAngle = MathF.Atan2(outDir.Y, outDir.X);
+                    for (int k = 0; k < 6 && added < maxInfillTrees; k++)
+                    {
+                        float ang = baseAngle + (float)(rnd.NextDouble() * 1.9 - 0.95);
+                        float dist = 9.0f + (float)rnd.NextDouble() * 24.0f;
+                        Vector2 cand = tip + new Vector2(MathF.Cos(ang) * dist, MathF.Sin(ang) * dist);
+                        if (IsSpotClearForOuterTree(cand, 9.5f))
+                        {
+                            placedTreePositions.Add(cand);
+                            IndexPos(cand);
+                            added++;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Pass 2: Natural FBM woodland groves & glade specimen trees across barren off-course fields
+        float stepM = isComputerPlatform ? 16.0f : 22.0f;
+        for (float rx = courseMinX + 16f; rx <= courseMaxX - 16f && added < maxInfillTrees; rx += stepM)
+        {
+            for (float rz = courseMinZ + 16f; rz <= courseMaxZ - 16f && added < maxInfillTrees; rz += stepM)
+            {
+                Vector2 cand = new Vector2(
+                    rx + (float)(rnd.NextDouble() * (stepM * 0.7f) - stepM * 0.35f),
+                    rz + (float)(rnd.NextDouble() * (stepM * 0.7f) - stepM * 0.35f)
+                );
+                if (isPointInMainCourse(cand)) continue;
+                if (getDistToFairway(cand) < 32.0f) continue;
+                if (DistToHoles(cand) < 42.0f) continue;
+
+                float n = EvaluateWoodlandNoise(cand.X, cand.Y);
+                bool inWoodlandGrove = n > 0.50f;
+                bool loneSpecimen = !inWoodlandGrove && (rnd.NextDouble() < 0.14);
+                if (!inWoodlandGrove && !loneSpecimen) continue;
+
+                float minSpacing = inWoodlandGrove ? 9.5f : 18.0f;
+                if (IsSpotClearForOuterTree(cand, minSpacing))
+                {
+                    placedTreePositions.Add(cand);
+                    IndexPos(cand);
+                    added++;
+                }
+            }
+        }
+
+        return added;
+    }
+
     public Godot.Collections.Dictionary InspectCachedAssetsForCourse(string courseName, double lat = 0.0, double lon = 0.0)
     {
         var result = new Godot.Collections.Dictionary();
@@ -1497,7 +2265,7 @@ public partial class OsmMapLoader : Node
         if (minLat <= maxLat && minLon <= maxLon)
         {
             double midLat = (minLat + maxLat) * 0.5;
-            double padMeters = 320.0;
+            double padMeters = 400.0;
             double dLat = padMeters / 111320.0;
             double cosLat = Math.Max(0.2, Math.Cos(midLat * Math.PI / 180.0));
             double dLon = padMeters / (111320.0 * cosLat);
@@ -1542,6 +2310,8 @@ public partial class OsmMapLoader : Node
           way[""highway""~""^(residential|service|unclassified|tertiary|secondary|primary|track)$""]({bboxStr});
           way[""building""]({bboxStr});
           relation[""building""]({bboxStr});
+          way[""amenity""=""parking""]({bboxStr});
+          relation[""amenity""=""parking""]({bboxStr});
         );
         out body;
         >;
@@ -1758,6 +2528,7 @@ public partial class OsmMapLoader : Node
     {
         _generationMessage = "";
         _unifiedTerrainSampler = null;
+        _unifiedTerrainTriSampler = null;
         ReportProgress("Parsing course layout and golf features...");
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
@@ -1784,6 +2555,10 @@ public partial class OsmMapLoader : Node
             }
         }
 
+        _activeCourseSlugForPhase1 = GetCourseGeometryCandidateSlugs(courseName).FirstOrDefault() ?? "";
+        _activeCourseDirForPhase1 = globalCourseDir;
+        _activeSatImageForPhase1 = null;
+
         Image? satImage = null;
         if (satImageBytes != null && satImageBytes.Length > 0)
         {
@@ -1795,6 +2570,7 @@ public partial class OsmMapLoader : Node
             }
             else
             {
+                _activeSatImageForPhase1 = satImage;
                 GD.Print($"{LogPrefix} Successfully loaded satellite image for tree detection ({satImage.GetWidth()}x{satImage.GetHeight()}).");
                 try
                 {
@@ -1938,12 +2714,14 @@ public partial class OsmMapLoader : Node
                 {
                     bool isSurface = rel.Tags.ContainsKey("golf") ||
                                      (rel.Tags.ContainsKey("building") && generateSurroundingsForRelations) ||
+                                     (rel.Tags.TryGetValue("amenity", out var am) && string.Equals(am, "parking", StringComparison.OrdinalIgnoreCase) && generateSurroundingsForRelations) ||
                                      (rel.Tags.TryGetValue("natural", out var n) && (n == "water" || n == "wood")) ||
                                      (rel.Tags.TryGetValue("landuse", out var lu) && lu == "forest");
 
                     if (isSurface)
                     {
-                        var chains = AssembleRelationNodeChains(rel, ways, nodes);
+                        var openChainIndices = new HashSet<int>();
+                        var chains = AssembleRelationNodeChains(rel, ways, nodes, openChainIndices);
                         var synTagsBase = new Dictionary<string, string>(rel.Tags);
                         // Preserve tee/color/ref/name metadata from outer member ways when the multipolygon relation omits them
                         foreach (var member in rel.Members)
@@ -1965,11 +2743,16 @@ public partial class OsmMapLoader : Node
                             }
                         }
 
-                        foreach (var chain in chains)
+                        for (int chainIdx = 0; chainIdx < chains.Count; chainIdx++)
                         {
+                            var chain = chains[chainIdx];
                             if (chain.Count >= 3)
                             {
                                 var synTags = new Dictionary<string, string>(synTagsBase);
+                                if (openChainIndices.Contains(chainIdx))
+                                {
+                                    synTags["__open_boundary_chain"] = "1";
+                                }
                                 syntheticWays.Add(new OsmWay(nextSyntheticWayId--, chain, synTags));
                             }
                         }
@@ -2111,8 +2894,12 @@ public partial class OsmMapLoader : Node
             var cartPaths = new List<List<Vector2>>();
 
             Func<Vector2, bool> isPointInMainCourse = (pt) => IsPointInMainCourse(pt, boundaryInfo, lineOfPlayPaths, exclusionPolygons);
+            Func<Vector2, bool> isInOtherCourseOnly = (pt) =>
+                otherCoursePolygons.Count > 0 &&
+                otherCoursePolygons.Any(p => PointInPolygon(pt, p)) &&
+                !coursePolygons.Any(p => PointInPolygon(pt, p));
 
-            // Build individual tree nodes list from nodeTags and ways
+            // Build individual tree nodes list from nodeTags and ways (filtered to final terrain bounds later)
             var treeNodeIds = new List<long>();
             var additionalTreePositions = new List<Vector2>();
             foreach (var kvp in nodeTags)
@@ -2127,7 +2914,7 @@ public partial class OsmMapLoader : Node
                     {
                         float tx = (float)((coord.Lon - refLon) * metersPerLon);
                         float tz = -(float)((coord.Lat - refLat) * metersPerLat);
-                        if (isPointInMainCourse(new Vector2(tx, tz)))
+                        if (!isInOtherCourseOnly(new Vector2(tx, tz)))
                         {
                             treeNodeIds.Add(kvp.Key);
                         }
@@ -2142,10 +2929,13 @@ public partial class OsmMapLoader : Node
             int parsedGreensCount = 0;
             var waterPolygons = new List<Vector2[]>();
             var forestPolygons = new List<Vector2[]>();
+            var deferredOuterOrOpenWaterWays = new List<(OsmWay Way, List<Vector2> Points, bool IsOpenBoundaryChain)>();
+            var deferredOpenForestWays = new List<(OsmWay Way, List<Vector2> Points)>();
             var holesWithTeePolygons = new HashSet<string>();
             var rawDrivingRangeWays = new List<(OsmWay Way, List<Vector2> Points)>();
             var rawBuildingWays = new List<(OsmWay Way, List<Vector2> Points, string BuildingType)>();
             var rawRoadWays = new List<(OsmWay Way, List<Vector2> Points)>();
+            var rawParkingWays = new List<(OsmWay Way, List<Vector2> Points)>();
 
             // Pre-process hole ways to assign consecutive unique hole keys ("Hole 01", "Hole 02", ...)
             // and support multi-course / sub-course layouts (e.g. golf:course:name="Red", "White", "Blue").
@@ -2280,9 +3070,15 @@ public partial class OsmMapLoader : Node
                     && string.IsNullOrEmpty(buildingType)
                     && golfType != null
                     && golfType.Equals("driving_range", StringComparison.OrdinalIgnoreCase);
+                bool isParking = generateSurroundings
+                    && string.IsNullOrEmpty(buildingType)
+                    && !isDrivingRange
+                    && way.Tags.TryGetValue("amenity", out var amTag)
+                    && amTag.Equals("parking", StringComparison.OrdinalIgnoreCase);
                 bool isRoad = generateSurroundings
                     && string.IsNullOrEmpty(buildingType)
                     && !isDrivingRange
+                    && !isParking
                     && IsRoadWay(way.Tags, isCartPath);
 
                 if (isDrivingRange)
@@ -2298,6 +3094,14 @@ public partial class OsmMapLoader : Node
                     }
                     continue;
                 }
+                if (isParking)
+                {
+                    if (points.Count >= 3)
+                    {
+                        rawParkingWays.Add((way, points));
+                    }
+                    continue;
+                }
                 if (isRoad)
                 {
                     rawRoadWays.Add((way, points));
@@ -2306,6 +3110,15 @@ public partial class OsmMapLoader : Node
 
                 // Check if the way belongs to the main course
                 var wayCenter = new Vector2(points.Average(p => p.X), points.Average(p => p.Y));
+                bool isWaterTag = (way.Tags.TryGetValue("natural", out string? earlyNatType) && earlyNatType == "water") ||
+                                  golfType == "water_hazard" ||
+                                  way.Tags.ContainsKey("water");
+                bool isForestTag = (way.Tags.TryGetValue("natural", out string? earlyNatWood) && earlyNatWood == "wood") ||
+                                   (way.Tags.TryGetValue("landuse", out string? earlyLanduseForest) && earlyLanduseForest == "forest");
+                bool isTreeWayTag = way.Tags.TryGetValue("natural", out string? earlyTreeNat) &&
+                                    (earlyTreeNat == "tree_row" || earlyTreeNat == "tree");
+                bool inMainCourseArea = isPointInMainCourse(wayCenter);
+
                 // If this is a golf=hole way, strictly check whether it was accepted into holeWays
                 if (golfType == "hole")
                 {
@@ -2314,14 +3127,19 @@ public partial class OsmMapLoader : Node
                 }
                 else if (isCartPath)
                 {
-                    if (otherCoursePolygons.Count > 0 &&
-                        otherCoursePolygons.Any(p => PointInPolygon(wayCenter, p)) &&
-                        !coursePolygons.Any(p => PointInPolygon(wayCenter, p)))
+                    if (isInOtherCourseOnly(wayCenter))
                     {
                         continue;
                     }
                 }
-                else if (!isPointInMainCourse(wayCenter))
+                else if (isWaterTag || isForestTag || isTreeWayTag)
+                {
+                    if (isInOtherCourseOnly(wayCenter))
+                    {
+                        continue;
+                    }
+                }
+                else if (!inMainCourseArea)
                 {
                     // Do not skip the main golf course boundary ways/relations themselves
                     bool isMainBoundary = way.Tags.TryGetValue("leisure", out var l) && l == "golf_course";
@@ -2330,7 +3148,7 @@ public partial class OsmMapLoader : Node
                         continue;
                 }
 
-                // Extract tree rows or area-mapped trees
+                // Extract tree rows or area-mapped trees across full surrounding terrain (bounded after courseMinX..courseMaxZ are known)
                 if (way.Tags.TryGetValue("natural", out var wayNat))
                 {
                     if (wayNat == "tree_row")
@@ -2341,7 +3159,7 @@ public partial class OsmMapLoader : Node
                             {
                                 float tx = (float)((coord.Lon - refLon) * metersPerLon);
                                 float tz = -(float)((coord.Lat - refLat) * metersPerLat);
-                                if (isPointInMainCourse(new Vector2(tx, tz)) && !treeNodeIds.Contains(nId))
+                                if (!isInOtherCourseOnly(new Vector2(tx, tz)) && !treeNodeIds.Contains(nId))
                                 {
                                     treeNodeIds.Add(nId);
                                 }
@@ -2361,7 +3179,7 @@ public partial class OsmMapLoader : Node
                         if (wayPoints.Count > 0)
                         {
                             var center = new Vector2(wayPoints.Average(p => p.X), wayPoints.Average(p => p.Y));
-                            if (isPointInMainCourse(center))
+                            if (!isInOtherCourseOnly(center))
                             {
                                 additionalTreePositions.Add(center);
                             }
@@ -2530,6 +3348,7 @@ public partial class OsmMapLoader : Node
                         // Create collision shape for explicit tee box polygon
                         var staticBody = new StaticBody3D { Name = $"tee_Static_explicit_{way.Id}" };
                         staticBody.SetMeta("surface_type", 0); // Fairway physics for tees
+                        staticBody.SetMeta("boundary_polygon", uniquePoints);
                         CreateCollisionForPolygon(staticBody, uniquePoints, rootNode, exclusionPolygons);
                     }
                     continue;
@@ -2538,21 +3357,24 @@ public partial class OsmMapLoader : Node
                 // All remaining features require polygon geometry (3+ points)
                 if (points.Count < 3) continue;
 
-                // Close polygon if not closed
-                if (points.First() != points.Last())
-                {
-                    points.Add(points.First());
-                }
-
-                // Check tags for surface features
+                // Check tags for surface features BEFORE auto-closing open lakes/forests
                 bool isGolfSurface = golfType == "fairway" || golfType == "green" || golfType == "bunker";
-                                     
-                bool isWaterFeature = (way.Tags.TryGetValue("natural", out string? natType) && natType == "water") ||
-                                      golfType == "water_hazard" ||
-                                      way.Tags.ContainsKey("water");
-                                      
-                bool isForestFeature = (way.Tags.TryGetValue("natural", out string? natWood) && natWood == "wood") ||
-                                       (way.Tags.TryGetValue("landuse", out string? landuseForest) && landuseForest == "forest");
+
+                bool isWaterFeature = isWaterTag;
+                bool isForestFeature = isForestTag;
+
+                bool isOpenBoundaryChain = (isWaterFeature || isForestFeature) &&
+                    (way.Tags.ContainsKey("__open_boundary_chain") ||
+                     (way.NodeIds.Count >= 3 && way.NodeIds.First() != way.NodeIds.Last() && points.First().DistanceTo(points.Last()) > 30.0f));
+
+                if (!isOpenBoundaryChain)
+                {
+                    // Close polygon if not closed
+                    if (points.First() != points.Last())
+                    {
+                        points.Add(points.First());
+                    }
+                }
 
                 if (isGolfSurface)
                 {
@@ -2572,57 +3394,38 @@ public partial class OsmMapLoader : Node
 
                     var staticBody = new StaticBody3D { Name = $"{golfType}_Static_{way.Id}" };
                     staticBody.SetMeta("surface_type", surfaceTypeValue);
+                    staticBody.SetMeta("boundary_polygon", uniquePoints);
                     if (golfType == "bunker")
                     {
                         staticBody.SetMeta("is_sand", true);
-                        staticBody.SetMeta("boundary_polygon", uniquePoints);
                     }
                     CreateCollisionForPolygon(staticBody, uniquePoints, rootNode, exclusionPolygons);
                 }
                 else if (isWaterFeature)
                 {
-                    var uniquePoints = points.Take(points.Count - 1).ToArray();
-                    waterPolygons.Add(uniquePoints);
-                    var waterExcl = new ExclusionPolygon(uniquePoints, "water", this);
-                    exclusionPolygons.Add(waterExcl);
-                    var indices = Geometry2D.TriangulatePolygon(uniquePoints);
-                    if (indices.Length > 0)
+                    if (isOpenBoundaryChain || !inMainCourseArea)
                     {
-                        float heightOffset = 0.0f; // Smooth level water surface at waterExcl.WaterLevel
-                        Color color = new Color(0.12f, 0.36f, 0.72f); // Deep blue pond
-
-                        var mesh = Create3DPolygonMesh(uniquePoints, indices, heightOffset, color, "water", exclusionPolygons, waterExcl.WaterLevel);
-                        var meshInstance = new MeshInstance3D
-                        {
-                            Name = $"water_{way.Id}",
-                            Mesh = mesh
-                        };
-                        rootNode.AddChild(meshInstance);
-                        meshInstance.Owner = rootNode;
-
-                        // Add static body for water zone (treat as Rough)
-                        var staticBody = new StaticBody3D { Name = $"water_Static_{way.Id}" };
-                        staticBody.SetMeta("surface_type", 2); // SurfaceType.Rough
-                        staticBody.SetMeta("is_water", true);
-                        staticBody.SetMeta("water_points", uniquePoints);
-
-                        var colShape = new CollisionShape3D();
-                        var concaveShape = new ConcavePolygonShape3D();
-                        concaveShape.Data = mesh.GetFaces();
-                        colShape.Shape = concaveShape;
-
-                        staticBody.AddChild(colShape);
-                        rootNode.AddChild(staticBody);
-                        staticBody.Owner = rootNode;
-                        colShape.Owner = rootNode;
+                        deferredOuterOrOpenWaterWays.Add((way, points.ToList(), isOpenBoundaryChain));
+                    }
+                    else
+                    {
+                        var uniquePoints = points.Take(points.Count - 1).ToArray();
+                        AddWaterPolygonFeature(rootNode, way.Id, uniquePoints, waterPolygons, exclusionPolygons);
                     }
                 }
                 else if (isForestFeature)
                 {
-                    var uniquePoints = points.Take(points.Count - 1).ToArray();
-                    if (uniquePoints.Length >= 3)
+                    if (isOpenBoundaryChain)
                     {
-                        forestPolygons.Add(uniquePoints);
+                        deferredOpenForestWays.Add((way, points.ToList()));
+                    }
+                    else
+                    {
+                        var uniquePoints = points.Take(points.Count - 1).ToArray();
+                        if (uniquePoints.Length >= 3)
+                        {
+                            forestPolygons.Add(uniquePoints);
+                        }
                     }
                 }
 
@@ -3071,11 +3874,109 @@ public partial class OsmMapLoader : Node
             float courseWidth = courseMaxX - courseMinX;
             float courseDepth = courseMaxZ - courseMinZ;
 
-            // Remove any erroneously mapped bunkers that sit inside water hazards
+            // Close and clip deferred open-boundary or outer water & forest polygons against final course bounds
+            // so lakes extending beyond the OSM query radius close cleanly around the non-golf side without chords across fields.
+            if (deferredOuterOrOpenWaterWays.Count > 0 || deferredOpenForestWays.Count > 0)
+            {
+                var golfRefPoints = CollectGolfReferencePoints(exclusionPolygons, lineOfPlayPaths);
+                var courseRectPoly = new Vector2[]
+                {
+                    new Vector2(courseMinX, courseMinZ),
+                    new Vector2(courseMaxX, courseMinZ),
+                    new Vector2(courseMaxX, courseMaxZ),
+                    new Vector2(courseMinX, courseMaxZ)
+                };
+
+                foreach (var dw in deferredOuterOrOpenWaterWays)
+                {
+                    List<Vector2[]> resolvedParts;
+                    if (dw.IsOpenBoundaryChain)
+                    {
+                        resolvedParts = CloseAndClipOpenPolygon(
+                            dw.Points.ToArray(),
+                            courseMinX, courseMaxX, courseMinZ, courseMaxZ,
+                            golfRefPoints,
+                            coursePolygons);
+                    }
+                    else
+                    {
+                        var closedPts = (dw.Points.Count > 1 && dw.Points[0].DistanceSquaredTo(dw.Points[^1]) < 0.01f)
+                            ? dw.Points.Take(dw.Points.Count - 1).ToArray()
+                            : dw.Points.ToArray();
+                        resolvedParts = new List<Vector2[]>();
+                        if (closedPts.Length >= 3)
+                        {
+                            var clipped = Geometry2D.IntersectPolygons(closedPts, courseRectPoly);
+                            if (clipped != null)
+                            {
+                                foreach (var cp in clipped)
+                                {
+                                    if (cp.Length >= 3 && CourseTerrainFeatures.ComputePolygonArea(cp) >= 25f)
+                                        resolvedParts.Add(cp);
+                                }
+                            }
+                        }
+                    }
+
+                    for (int partIdx = 0; partIdx < resolvedParts.Count; partIdx++)
+                    {
+                        long meshId = partIdx == 0 ? dw.Way.Id : -(Math.Abs(dw.Way.Id) * 100L + partIdx);
+                        AddWaterPolygonFeature(rootNode, meshId, resolvedParts[partIdx], waterPolygons, exclusionPolygons);
+                    }
+                }
+
+                foreach (var df in deferredOpenForestWays)
+                {
+                    var resolvedParts = CloseAndClipOpenPolygon(
+                        df.Points.ToArray(),
+                        courseMinX, courseMaxX, courseMinZ, courseMaxZ,
+                        golfRefPoints,
+                        coursePolygons);
+                    foreach (var fp in resolvedParts)
+                    {
+                        if (fp.Length >= 3)
+                        {
+                            forestPolygons.Add(fp);
+                        }
+                    }
+                }
+            }
+
+            // Clip or prune closed forest polygons strictly against [courseMinX..courseMaxX, courseMinZ..courseMaxZ]
+            if (forestPolygons.Count > 0)
+            {
+                var courseRectPoly = new Vector2[]
+                {
+                    new Vector2(courseMinX, courseMinZ),
+                    new Vector2(courseMaxX, courseMinZ),
+                    new Vector2(courseMaxX, courseMaxZ),
+                    new Vector2(courseMinX, courseMaxZ)
+                };
+                var boundedForests = new List<Vector2[]>();
+                foreach (var fp in forestPolygons)
+                {
+                    if (fp.Length < 3) continue;
+                    var clipped = Geometry2D.IntersectPolygons(fp, courseRectPoly);
+                    if (clipped == null) continue;
+                    foreach (var cp in clipped)
+                    {
+                        if (cp.Length >= 3 && CourseTerrainFeatures.ComputePolygonArea(cp) >= 20f)
+                        {
+                            boundedForests.Add(cp);
+                        }
+                    }
+                }
+                forestPolygons = boundedForests;
+            }
+
+            // Remove any erroneously mapped bunkers that sit inside water hazards,
+            // EXCEPT preserve bunkers that belong to an island or peninsula play surface (near a green/fairway/tee).
             if (waterPolygons.Count > 0)
             {
                 var submergedBunkers = exclusionPolygons
-                    .Where(e => e.GolfType == "bunker" && waterPolygons.Any(wp => PointInPolygon(new Vector2((e.MinX + e.MaxX) * 0.5f, (e.MinY + e.MaxY) * 0.5f), wp)))
+                    .Where(e => e.GolfType == "bunker" &&
+                                !IsBunkerPartOfPlaySurface(new Vector2((e.MinX + e.MaxX) * 0.5f, (e.MinY + e.MaxY) * 0.5f), exclusionPolygons) &&
+                                waterPolygons.Any(wp => PointInPolygon(new Vector2((e.MinX + e.MaxX) * 0.5f, (e.MinY + e.MaxY) * 0.5f), wp)))
                     .ToList();
                 foreach (var sb in submergedBunkers)
                 {
@@ -3094,7 +3995,7 @@ public partial class OsmMapLoader : Node
                                 Vector2 c = Vector2.Zero;
                                 for (int i = 0; i < bp.Length; i++) c += bp[i];
                                 c /= bp.Length;
-                                if (waterPolygons.Any(wp => PointInPolygon(c, wp)))
+                                if (!IsBunkerPartOfPlaySurface(c, exclusionPolygons) && waterPolygons.Any(wp => PointInPolygon(c, wp)))
                                 {
                                     bodiesToRemove.Add(child);
                                 }
@@ -3166,87 +4067,7 @@ public partial class OsmMapLoader : Node
             };
             if (fairwayPolys.Count > 0)
             {
-                foreach (var kp in holeInfo)
-                {
-                    var hole = kp.Value;
-                    if (hole.HolePath == null || hole.HolePath.Count < 2) continue;
-
-                    // Par 3 holes are straight from tee to green and do not need dogleg bending
-                    if (hole.Par == 3) continue;
-
-                    var originalPath = new List<Vector2>();
-                    foreach (var pt in hole.HolePath)
-                    {
-                        originalPath.Add(new Vector2(pt[0], pt[1]));
-                    }
-
-                    // Resample to 5 points for a clean straight-line path
-                    var newPoints = ResamplePath(originalPath, 5);
-
-                    for (int i = 1; i < newPoints.Count - 1; i++)
-                    {
-                        Vector2 pt = newPoints[i];
-                        float t = (float)i / (newPoints.Count - 1);
-
-                        // Don't pull tee-off and green approach too aggressively if they are close to the ends
-                        if (t > 0.10f && t < 0.90f)
-                        {
-                            bool insideFairway = false;
-                            foreach (var fw in fairwayPolys)
-                            {
-                                if (Geometry2D.IsPointInPolygon(pt, fw.Polygon))
-                                {
-                                    insideFairway = true;
-                                    break;
-                                }
-                            }
-
-                            if (!insideFairway)
-                            {
-                                // Calculate local path direction to move strictly perpendicularly
-                                Vector2 dir = (newPoints[i + 1] - newPoints[i - 1]).Normalized();
-                                Vector2 normal = new Vector2(-dir.Y, dir.X);
-
-                                float bestOffset = 0f;
-                                bool found = false;
-                                float minOffsetAbs = float.MaxValue;
-
-                                // Search for the closest offset along the normal that lands inside a fairway (capped at 40m)
-                                for (float offset = -40f; offset <= 40f; offset += 2f)
-                                {
-                                    Vector2 testPt = pt + normal * offset;
-                                    foreach (var fw in fairwayPolys)
-                                    {
-                                        if (Geometry2D.IsPointInPolygon(testPt, fw.Polygon))
-                                        {
-                                            float absOffset = Math.Abs(offset);
-                                            if (absOffset < minOffsetAbs)
-                                            {
-                                                minOffsetAbs = absOffset;
-                                                bestOffset = offset;
-                                                found = true;
-                                            }
-                                            break;
-                                        }
-                                    }
-                                }
-
-                                if (found)
-                                {
-                                    float pushSign = bestOffset >= 0 ? 1f : -1f;
-                                    pt = pt + normal * (bestOffset + pushSign * 5.0f); // Push 5 meters inside
-                                }
-                            }
-                        }
-                        newPoints[i] = pt;
-                    }
-
-                    hole.HolePath.Clear();
-                    foreach (var p in newPoints)
-                    {
-                        hole.HolePath.Add(new float[] { p.X, p.Y });
-                    }
-                }
+                AdjustHolePathsToOwnFairways(holeInfo, fairwayPolys);
             }
 
             // 2. Re-populate lineOfPlayPaths from the updated holeInfo
@@ -3300,6 +4121,32 @@ public partial class OsmMapLoader : Node
                 exclusionPolygons,
                 buildingExclusionPolygons);
 
+            if (generateSurroundings && preparedRoads.Count > 0)
+            {
+                int infillAdded = SynthesizeInfillNeighborhoodBuildings(
+                    preparedRoads,
+                    preparedBuildings,
+                    coursePolygons,
+                    otherCoursePolygons,
+                    lineOfPlayPaths,
+                    cartPaths,
+                    rawParkingWays,
+                    drivingRangePolygons,
+                    forestPolygons,
+                    exclusionPolygons,
+                    buildingExclusionPolygons,
+                    courseMinX,
+                    courseMaxX,
+                    courseMinZ,
+                    courseMaxZ,
+                    (hx, hz) => GetHeight(hx, hz),
+                    satImage);
+                if (infillAdded > 0)
+                {
+                    GD.Print($"{LogPrefix} Synthesized {infillAdded} neighborhood infill houses along mapped roads.");
+                }
+            }
+
             Func<Vector2, bool> isTooCloseToRoad = (pt) =>
             {
                 for (int rIdx = 0; rIdx < preparedRoads.Count; rIdx++)
@@ -3330,9 +4177,66 @@ public partial class OsmMapLoader : Node
                 return IsTreeTooCloseToDrivingRange(pt, drivingRangePolygons, minDist);
             };
 
+            // Phase 3 Change 3.1: Automatically classify regional biome before placing trees & regional DEM
+            float approxElevM = _currentElevationMap != null ? Math.Max(0f, _currentElevationMap.Offset) : 200f;
+            _activeCourseBiome = BiomeClassifier.Classify(refLat, refLon, approxElevM, -1.0, null, courseTitle);
+            rootNode.SetMeta("course_biome", _activeCourseBiome);
+            GD.Print($"{LogPrefix} Classified course biome: {_activeCourseBiome} ({refLat:F4}, {refLon:F4}, elev~{approxElevM:F0}m).");
+
+            // Phase 3 Change 3.4: Mandatory Playable-Surface Zero-Tree Clearance Validator
+            var clearanceCtx = new TreePlacementValidator.ClearanceContext();
+            foreach (var excl in exclusionPolygons)
+            {
+                if (excl.Polygon == null || excl.Polygon.Length < 3) continue;
+                switch (excl.GolfType)
+                {
+                    case "tee": clearanceCtx.TeePolygons.Add(excl.Polygon); break;
+                    case "green": clearanceCtx.GreenPolygons.Add(excl.Polygon); break;
+                    case "fairway": clearanceCtx.FairwayPolygons.Add(excl.Polygon); break;
+                    case "bunker": clearanceCtx.BunkerPolygons.Add(excl.Polygon); break;
+                    case "water": clearanceCtx.WaterPolygons.Add(excl.Polygon); break;
+                }
+            }
+            if (cartPaths != null)
+            {
+                foreach (var cp in cartPaths)
+                {
+                    if (cp != null && cp.Count >= 2)
+                        clearanceCtx.CartPaths.Add(cp.ToArray());
+                }
+            }
+            foreach (var kvH in holeInfo)
+            {
+                var h = kvH.Value;
+                Vector2 aimPt = Vector2.Zero;
+                if (h.HolePath != null && h.HolePath.Count >= 2 && h.HolePath[1] != null && h.HolePath[1].Length >= 2)
+                    aimPt = new Vector2(h.HolePath[1][0], h.HolePath[1][1]);
+                else if (h.HoleLocation != null && h.HoleLocation.Length >= 2)
+                    aimPt = new Vector2(h.HoleLocation[0], h.HoleLocation[1]);
+
+                if (h.TeeBoxes != null)
+                {
+                    foreach (var tb in h.TeeBoxes.Values)
+                    {
+                        if (tb == null || tb.Length < 2) continue;
+                        var tp = new Vector2(tb[0], tb[1]);
+                        clearanceCtx.TeeCenters.Add(tp);
+                        if (aimPt != Vector2.Zero && tp.DistanceTo(aimPt) > 5.0f)
+                        {
+                            clearanceCtx.TeeSightlines.Add(new TreePlacementValidator.SightlineCone(
+                                tp, (aimPt - tp).Normalized(),
+                                TreePlacementValidator.TeeSightlineRangeMeters,
+                                TreePlacementValidator.TeeSightlineHalfAngleDeg * 2.0f));
+                        }
+                    }
+                }
+            }
+
             // 1. Gather tree positions directly from OSM course data.
-            // Any tree listed in the OSM course data is placed right where it belongs (even if close to the fairway).
+            // Mandatory zero-tree playable clearance rejects any stray OSM node inside tees (+6m),
+            // 12-deg launch sightlines (0-35m), greens (+4m), fairways/bunkers/water/cart paths (+2m).
             var placedTreePositions = new List<Vector2>();
+            int osmRejected = 0;
             foreach (var tId in treeNodeIds)
             {
                 if (nodes.TryGetValue(tId, out var coord))
@@ -3341,7 +4245,8 @@ public partial class OsmMapLoader : Node
                     float tz = -(float)((coord.Lat - refLat) * metersPerLat);
                     var pt = new Vector2(tx, tz);
 
-                    // Trees must never generate inside or too close to sand traps (< 5.0m), greens (< 8.0m), cart paths (< 2.2m), roads, buildings, or driving ranges
+                    if (pt.X < courseMinX + 4f || pt.X > courseMaxX - 4f || pt.Y < courseMinZ + 4f || pt.Y > courseMaxZ - 4f) continue;
+                    if (!clearanceCtx.IsClear(pt)) { osmRejected++; continue; }
                     if (isTooCloseToCartPath(pt, 2.2f)) continue;
                     if (isTooCloseToRoad(pt)) continue;
                     if (isTooCloseToBuilding(pt, 2.5f)) continue;
@@ -3368,6 +4273,8 @@ public partial class OsmMapLoader : Node
 
             foreach (var pt in additionalTreePositions)
             {
+                if (pt.X < courseMinX + 4f || pt.X > courseMaxX - 4f || pt.Y < courseMinZ + 4f || pt.Y > courseMaxZ - 4f) continue;
+                if (!clearanceCtx.IsClear(pt)) { osmRejected++; continue; }
                 if (isTooCloseToCartPath(pt, 2.2f)) continue;
                 if (isTooCloseToRoad(pt)) continue;
                 if (isTooCloseToBuilding(pt, 2.5f)) continue;
@@ -3390,7 +4297,7 @@ public partial class OsmMapLoader : Node
                 }
             }
 
-            GD.Print($"{LogPrefix} Placed {placedTreePositions.Count} authentic trees directly from OSM course data.");
+            GD.Print($"{LogPrefix} Placed {placedTreePositions.Count} authentic trees directly from OSM course data ({osmRejected} rejected by playable clearance guard).");
 
             // Distance calculation to closest fairway polygon (or hole corridor if no fairways parsed)
             Func<Vector2, float> getDistToFairway = (pt) =>
@@ -3456,6 +4363,13 @@ public partial class OsmMapLoader : Node
             Func<Vector2, bool> isBetweenTeeAndFairway = isPointInHolePath;
 
             int effectiveMaxTrees = MaxTrees;
+            bool isDesertBiome = _activeCourseBiome == BiomeClassifier.DesertCanyon;
+            if (isDesertBiome && effectiveMaxTrees > 0)
+            {
+                // Desert courses keep sparse specimen saguaros and scrub trees along corridors and rough.
+                int desertCap = isComputerPlatform ? 2000 : 850;
+                effectiveMaxTrees = Math.Min(effectiveMaxTrees, desertCap);
+            }
 
             // Scan satellite imagery for additional trees in the rough and background
             var candidatePoints = new List<Vector2>();
@@ -3467,24 +4381,28 @@ public partial class OsmMapLoader : Node
                 GD.Print($"{LogPrefix} Scanning satellite imagery for tree positions...");
                 int satWidth = satImage.GetWidth();
                 int satHeight = satImage.GetHeight();
-                float spacing = effectiveMaxTrees > 4000
-                    ? (isComputerPlatform ? 5.0f : 6.5f)
-                    : (effectiveMaxTrees > 1800
-                        ? (isComputerPlatform ? 6.5f : (isMobilePlatform ? 9.0f : 8.0f))
-                        : (isComputerPlatform ? 9.0f : 11.0f));
-                float minDistanceBetweenTrees = effectiveMaxTrees > 4000
-                    ? (isComputerPlatform ? 7.5f : 9.0f)
-                    : (effectiveMaxTrees > 1800
-                        ? (isComputerPlatform ? 10.0f : 12.0f)
-                        : (isComputerPlatform ? 14.0f : 16.0f));
+                float spacing = isDesertBiome
+                    ? (isComputerPlatform ? 10.0f : 12.0f)
+                    : (effectiveMaxTrees > 4000
+                        ? (isComputerPlatform ? 5.0f : 6.5f)
+                        : (effectiveMaxTrees > 1800
+                            ? (isComputerPlatform ? 6.5f : (isMobilePlatform ? 9.0f : 8.0f))
+                            : (isComputerPlatform ? 9.0f : 11.0f)));
+                float minDistanceBetweenTrees = isDesertBiome
+                    ? (isComputerPlatform ? 12.0f : 15.0f)
+                    : (effectiveMaxTrees > 4000
+                        ? (isComputerPlatform ? 7.5f : 9.0f)
+                        : (effectiveMaxTrees > 1800
+                            ? (isComputerPlatform ? 10.0f : 12.0f)
+                            : (isComputerPlatform ? 14.0f : 16.0f)));
 
                 var gridPoints = new List<Vector2>();
-                for (float rx = courseMinX; rx <= courseMaxX; rx += spacing)
+                for (float rx = courseMinX + 4f; rx <= courseMaxX - 4f; rx += spacing)
                 {
-                    for (float rz = courseMinZ; rz <= courseMaxZ; rz += spacing)
+                    for (float rz = courseMinZ + 4f; rz <= courseMaxZ - 4f; rz += spacing)
                     {
                         var pt = new Vector2(rx, rz);
-                        if (isPointInMainCourse(pt))
+                        if (!isInOtherCourseOnly(pt))
                         {
                             gridPoints.Add(pt);
                         }
@@ -3515,6 +4433,9 @@ public partial class OsmMapLoader : Node
                             }
                         }
                         if (insideExclusion) return;
+
+                        // Mandatory zero-tree playable clearance check (tees +6m, 12-deg launch sightline, greens +4m, fairway/bunker/water/path +2m)
+                        if (!clearanceCtx.IsClear(pt)) return;
 
                         // Strictly no generated trees on or close to cart paths (< 2.2m), roads, buildings, or driving ranges
                         if (isTooCloseToCartPath(pt, 2.2f)) return;
@@ -3560,9 +4481,9 @@ public partial class OsmMapLoader : Node
                         // Real tree crowns have dark values and pronounced shadow texture variance,
                         // whereas mowed rough turf has low variance and mid-range brightness.
                         bool isTreeCandidate = IsTreeColor(pixelColor) && (
-                            (v <= 0.26f && variance >= 0.0028f) ||
-                            (v > 0.26f && v <= 0.38f && variance >= 0.0042f) ||
-                            (v > 0.40f && variance >= 0.0080f)
+                            (v <= 0.26f && variance >= 0.0024f) ||
+                            (v > 0.26f && v <= 0.42f && variance >= 0.0036f) ||
+                            (v > 0.42f && variance >= 0.0072f)
                         );
 
                         if (isTreeCandidate)
@@ -3668,9 +4589,49 @@ public partial class OsmMapLoader : Node
                             return minDist;
                         }
 
-                        // Keep trees framing hole corridors first, then remaining budget
+                        // Stratified selection: keep ~65% closest to hole corridors, ~35% spatially distributed
+                        // across outer neighborhoods and perimeter woodlands so background vistas look lush.
                         var sortedSatelliteTrees = validSatelliteTrees.OrderBy(pt => GetMinDistanceToHoles(pt)).ToList();
-                        var keptSet = sortedSatelliteTrees.Take(satBudget).ToHashSet();
+                        int corridorBudget = Math.Min(sortedSatelliteTrees.Count, (int)(satBudget * 0.65f));
+                        var keptSet = new HashSet<Vector2>(sortedSatelliteTrees.Take(corridorBudget));
+
+                        int outerBudget = satBudget - keptSet.Count;
+                        if (outerBudget > 0 && corridorBudget < sortedSatelliteTrees.Count)
+                        {
+                            var remaining = sortedSatelliteTrees.Skip(corridorBudget).ToList();
+                            var sectorBuckets = new Dictionary<long, Queue<Vector2>>();
+                            foreach (var rpt in remaining)
+                            {
+                                int sx = (int)Math.Floor(rpt.X / 45.0f);
+                                int sz = (int)Math.Floor(rpt.Y / 45.0f);
+                                long key = ((long)sx << 32) ^ (uint)sz;
+                                if (!sectorBuckets.TryGetValue(key, out var q))
+                                {
+                                    q = new Queue<Vector2>();
+                                    sectorBuckets[key] = q;
+                                }
+                                q.Enqueue(rpt);
+                            }
+
+                            var activeQueues = sectorBuckets.Values.ToList();
+                            int addedOuter = 0;
+                            while (addedOuter < outerBudget && activeQueues.Count > 0)
+                            {
+                                for (int qi = activeQueues.Count - 1; qi >= 0 && addedOuter < outerBudget; qi--)
+                                {
+                                    var q = activeQueues[qi];
+                                    if (q.Count > 0)
+                                    {
+                                        keptSet.Add(q.Dequeue());
+                                        addedOuter++;
+                                    }
+                                    if (q.Count == 0)
+                                    {
+                                        activeQueues.RemoveAt(qi);
+                                    }
+                                }
+                            }
+                        }
 
                         placedTreePositions.Clear();
                         spatialGrid.Clear();
@@ -3685,7 +4646,7 @@ public partial class OsmMapLoader : Node
                                 RegisterTree(pos);
                             }
                         }
-                        GD.Print($"{LogPrefix} Satellite trees capped to {satBudget} with hole-corridor framing prioritized (total placed: {placedTreePositions.Count}).");
+                        GD.Print($"{LogPrefix} Satellite trees capped to {satBudget} (corridor: {corridorBudget}, outer stratified: {satBudget - corridorBudget}; total: {placedTreePositions.Count}).");
                     }
                 }
                 else
@@ -3737,6 +4698,9 @@ public partial class OsmMapLoader : Node
                                 }
                             }
                             if (insideExclusion) continue;
+
+                            // Mandatory zero-tree playable clearance check
+                            if (!clearanceCtx.IsClear(rp)) continue;
 
                             // Strictly no generated trees on or close to cart paths (< 2.2m), roads, buildings, or driving ranges
                             if (isTooCloseToCartPath(rp, 2.2f)) continue;
@@ -3793,7 +4757,7 @@ public partial class OsmMapLoader : Node
             }
 
             // Guaranteed procedural tree placement fallback if tree count is too low or satellite scan yielded few/no trees
-            int targetTreesPerHole = effectiveMaxTrees > 4000 ? 120 : (effectiveMaxTrees > 1800 ? 65 : 35);
+            int targetTreesPerHole = isDesertBiome ? 38 : (effectiveMaxTrees > 4000 ? 120 : (effectiveMaxTrees > 1800 ? 65 : 35));
             int targetTreeCount = isComputerPlatform
                 ? Math.Max(240, Math.Max(lineOfPlayPaths.Count, holeInfo.Count) * targetTreesPerHole)
                 : (isMobilePlatform
@@ -3814,7 +4778,7 @@ public partial class OsmMapLoader : Node
                 GD.Print($"{LogPrefix} Tree count ({placedTreePositions.Count}) is below target ({targetTreeCount}). Generating procedural tree placement fallback...");
                 var procRnd = new Random(54321);
 
-                float minProcTreeDist = isComputerPlatform ? 10.0f : 12.0f;
+                float minProcTreeDist = isDesertBiome ? (isComputerPlatform ? 12.0f : 15.0f) : (isComputerPlatform ? 10.0f : 12.0f);
                 Func<Vector2, bool> isProceduralPointValid = (pt) =>
                 {
                     if (placedTreePositions.Count >= effectiveMaxTrees) return false;
@@ -4020,9 +4984,48 @@ public partial class OsmMapLoader : Node
                 GD.Print($"{LogPrefix} Normal tree generation completed. Total trees placed: {placedTreePositions.Count}.");
             }
 
+            if (effectiveMaxTrees > 0 && placedTreePositions.Count < effectiveMaxTrees)
+            {
+                int infillTrees = PopulateNeighborhoodAndOpenFieldTrees(
+                    placedTreePositions,
+                    effectiveMaxTrees,
+                    isComputerPlatform,
+                    courseMinX,
+                    courseMaxX,
+                    courseMinZ,
+                    courseMaxZ,
+                    preparedRoads,
+                    lineOfPlayPaths,
+                    exclusionPolygons,
+                    clearanceCtx,
+                    isPointInMainCourse,
+                    isInOtherCourseOnly,
+                    isTooCloseToCartPath,
+                    isTooCloseToRoad,
+                    isTooCloseToBuilding,
+                    isTooCloseToDrivingRange,
+                    isTooCloseToBunker,
+                    isTooCloseToGreen,
+                    getDistToFairway,
+                    satImage);
+                if (infillTrees > 0)
+                {
+                    GD.Print($"{LogPrefix} Populated {infillTrees} neighborhood & open-field woodland trees (total trees: {placedTreePositions.Count}).");
+                }
+            }
+
             if (effectiveMaxTrees <= 0)
             {
                 placedTreePositions.Clear();
+            }
+
+            if (GenerateCartPaths)
+            {
+                cartPaths = MergeCartPaths(cartPaths, 5.5f, 2.2f);
+                cartPaths = SnapCartPathTJunctions(cartPaths, waterPolygons, 5.5f);
+                // Join path pieces that end at one shore and resume on the opposite shore so a bridge can span the water.
+                cartPaths = BridgeCartPathWaterGaps(cartPaths, waterPolygons);
+                cartPaths = DetourCartPathsAroundTees(cartPaths, exclusionPolygons, holeInfo);
             }
 
             float cellSize = isMobilePlatform ? 5.0f : 2.0f;
@@ -4034,18 +5037,21 @@ public partial class OsmMapLoader : Node
             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
 
             // Generate unified terrain with mulch mapped around all tree positions!
-            await CreateUnifiedTerrainAsync(courseMinX, courseMaxX, courseMinZ, courseMaxZ, subdivisionsX, subdivisionsZ, rootNode, exclusionPolygons, placedTreePositions);
+            await CreateUnifiedTerrainAsync(courseMinX, courseMaxX, courseMinZ, courseMaxZ, subdivisionsX, subdivisionsZ, rootNode, exclusionPolygons, placedTreePositions, cartPaths, preparedRoads, preparedBuildings);
 
             if (GenerateCartPaths)
             {
-                cartPaths = MergeCartPaths(cartPaths, 5.5f, 2.2f);
-                cartPaths = SnapCartPathTJunctions(cartPaths, waterPolygons, 5.5f);
-                // Join path pieces that end at one shore and resume on the opposite shore so a bridge can span the water.
-                cartPaths = BridgeCartPathWaterGaps(cartPaths, waterPolygons);
                 for (int pathIndex = 0; pathIndex < cartPaths.Count; pathIndex++)
                 {
                     CreateCartPath(rootNode, cartPaths[pathIndex], pathIndex, exclusionPolygons);
                 }
+            }
+
+            if (!isMobilePlatform && _enablePhase1CarvedTerrain)
+            {
+                await BuildPhase1UltraSidecarsAsync(
+                    rootNode, courseMinX, courseMaxX, courseMinZ, courseMaxZ,
+                    exclusionPolygons, waterPolygons, cartPaths, placedTreePositions, holeInfo);
             }
 
             if (preparedRoads.Count > 0)
@@ -4057,13 +5063,34 @@ public partial class OsmMapLoader : Node
                 GD.Print($"{LogPrefix} Generated {preparedRoads.Count} gray concrete roads inside and surrounding the course ({roadJunctions.Count} smooth junctions).");
             }
 
+            var preparedParkingLots = PrepareParkingLots(rawParkingWays, courseMinX, courseMaxX, courseMinZ, courseMaxZ, exclusionPolygons);
+            if (preparedParkingLots.Count > 0)
+            {
+                CreateParkingLots(rootNode, preparedParkingLots, exclusionPolygons);
+                GD.Print($"{LogPrefix} Generated {preparedParkingLots.Count} 3D paved parking lots with painted stall markings and curbing.");
+            }
+
             if (preparedBuildings.Count > 0)
             {
+                int localCount = 0;
+                var hilltopBuildings = new List<PreparedBuilding>();
                 for (int bldIndex = 0; bldIndex < preparedBuildings.Count; bldIndex++)
                 {
-                    CreateBuildingFeature(rootNode, preparedBuildings[bldIndex], bldIndex, exclusionPolygons);
+                    if (preparedBuildings[bldIndex].IsHilltopDistant)
+                    {
+                        hilltopBuildings.Add(preparedBuildings[bldIndex]);
+                    }
+                    else
+                    {
+                        CreateBuildingFeature(rootNode, preparedBuildings[bldIndex], bldIndex, exclusionPolygons);
+                        localCount++;
+                    }
                 }
-                GD.Print($"{LogPrefix} Generated {preparedBuildings.Count} 3D buildings (clubhouses, commercial buildings, and houses with yards).");
+                if (hilltopBuildings.Count > 0)
+                {
+                    CreateHilltopBuildingsBatch(rootNode, hilltopBuildings);
+                }
+                GD.Print($"{LogPrefix} Generated {localCount} 3D course/residential buildings + {hilltopBuildings.Count} distant hilltop silhouettes.");
             }
 
             ReportProgress("Placing trees, greens, and course objects...");
@@ -4147,7 +5174,7 @@ public partial class OsmMapLoader : Node
             int placedWillowCount = 0;
             foreach (var pt in placedTreePositions)
             {
-                float height = GetHeight(pt.X, pt.Y);
+                float height = SampleTerrainHeight(pt.X, pt.Y, exclusionPolygons);
                 bool isWillow = willowTreePositions.Contains(pt);
                 if (isWillow) placedWillowCount++;
                 AddTreeAt(rootNode, new Vector3(pt.X, height, pt.Y), isWillow);
@@ -4188,7 +5215,7 @@ public partial class OsmMapLoader : Node
                         float bz = treePos.Y + (float)Math.Sin(angle) * distance;
                         var pt = new Vector2(bx, bz);
 
-                        if (!isPointInMainCourse(pt)) continue;
+                        if (pt.X < courseMinX + 4f || pt.X > courseMaxX - 4f || pt.Y < courseMinZ + 4f || pt.Y > courseMaxZ - 4f || isInOtherCourseOnly(pt)) continue;
 
                         bool insideExclusion = false;
                         foreach (var excl in exclusionPolygons)
@@ -4237,7 +5264,7 @@ public partial class OsmMapLoader : Node
                         }
                         if (tooCloseToBush) continue;
 
-                        float bh = GetHeight(bx, bz);
+                        float bh = SampleTerrainHeight(bx, bz, exclusionPolygons);
                         AddBushAt(rootNode, new Vector3(bx, bh, bz));
                         placedBushPositions.Add(pt);
                         bushCount++;
@@ -4623,6 +5650,62 @@ public partial class OsmMapLoader : Node
                 }
             }
 
+            if (preparedBuildings.Count > 0)
+            {
+                var clubArr = new Godot.Collections.Array();
+                foreach (var bld in preparedBuildings)
+                {
+                    if (!string.Equals(bld.BuildingType, "clubhouse", StringComparison.OrdinalIgnoreCase)) continue;
+                    var dict = new Godot.Collections.Dictionary
+                    {
+                        ["center"] = bld.Centroid,
+                        ["obb_center"] = bld.ObbCenter,
+                        ["axis_u"] = bld.AxisU,
+                        ["axis_v"] = bld.AxisV,
+                        ["half_u"] = bld.HalfU,
+                        ["half_v"] = bld.HalfV,
+                        ["base_y"] = GetHeight(bld.ObbCenter.X, bld.ObbCenter.Y),
+                        ["footprint"] = bld.Footprint
+                    };
+                    clubArr.Add(dict);
+                }
+                if (clubArr.Count > 0)
+                {
+                    rootNode.SetMeta("clubhouse_footprints", clubArr);
+                }
+            }
+
+            if (preparedParkingLots.Count > 0)
+            {
+                var parkArr = new Godot.Collections.Array();
+                foreach (var lot in preparedParkingLots)
+                {
+                    parkArr.Add(new Godot.Collections.Dictionary
+                    {
+                        ["points"] = lot.Polygon,
+                        ["center"] = lot.Center,
+                        ["center_y"] = lot.CenterY,
+                        ["axis_u"] = lot.AxisU,
+                        ["axis_v"] = lot.AxisV,
+                        ["half_u"] = lot.HalfU,
+                        ["half_v"] = lot.HalfV
+                    });
+                }
+                rootNode.SetMeta("parking_polygons", parkArr);
+            }
+
+            if (coursePolygons != null && coursePolygons.Count > 0)
+            {
+                var cbArr = new Godot.Collections.Array();
+                foreach (var cbPoly in coursePolygons)
+                {
+                    if (cbPoly != null && cbPoly.Length >= 3)
+                        cbArr.Add(cbPoly);
+                }
+                if (cbArr.Count > 0)
+                    rootNode.SetMeta("course_boundary_polygons", cbArr);
+            }
+
             if (drivingRangePolygons.Count > 0)
             {
                 var drPolys = new Godot.Collections.Array();
@@ -4669,6 +5752,7 @@ public partial class OsmMapLoader : Node
 
             var detailEnhancerScript = GD.Load<Script>("res://HighFidelity/Terrain/course_detail_enhancer.gd");
             detailEnhancerScript?.Call("enhance_course_scene", rootNode, true);
+            rootNode.SetMeta("grounding_v2_conformed", true);
 
             // Set main scene script
             rootNode.SetScript(GD.Load<Script>("res://Courses/Range/range.gd"));
@@ -4783,6 +5867,7 @@ public partial class OsmMapLoader : Node
                 Latitude = lat,
                 Longitude = lon,
                 Location = location,
+                Biome = _activeCourseBiome,
                 IsCached = IsCachedCourse,
                 GraphicSettings = serializableGraphicSettings,
                 CourseInfo = new CourseInfoConfig
@@ -6393,6 +7478,8 @@ public partial class OsmMapLoader : Node
         public double BottomLat { get; set; }
         public float[] Data { get; set; } = Array.Empty<float>();
         public float Offset { get; set; }
+        public bool IsLidar { get; set; }
+        public string SourceName { get; set; } = "";
     }
 
     private int LonToTileX(double lon, int zoom)
@@ -6582,116 +7669,62 @@ public partial class OsmMapLoader : Node
         }
     }
 
-    private async Task<CachedCourseAssets.ElevationPayload?> DownloadElevationDataAsync(BBox bbox, string globalCourseDir)
+    private static bool ElevationDatResolutionIsHighRes(string elevationPath)
+    {
+        try
+        {
+            using var fs = File.OpenRead(elevationPath);
+            using var br = new BinaryReader(fs);
+            int ver = br.ReadInt32();
+            if (ver != 2 && ver != 3) return false;
+            int w = br.ReadInt32();
+            int h = br.ReadInt32();
+            return w >= 512 && h >= 512;
+        }
+        catch { return false; }
+    }
+
+    private async Task<CachedCourseAssets.ElevationPayload?> DownloadElevationDataAsync(BBox bbox, string globalCourseDir, string courseSlug = "")
     {
         string elevationPath = Path.Combine(globalCourseDir, "elevation.dat");
-        GD.Print($"{LogPrefix} Downloading elevation data for bbox: Lon[{bbox.LonMin}, {bbox.LonMax}], Lat[{bbox.LatMin}, {bbox.LatMax}]");
+        bool isMobile = OS.GetName() == "Android" || OS.GetName() == "iOS";
+        GD.Print($"{LogPrefix} Downloading elevation data (Phase 1 provider chain) for bbox: Lon[{bbox.LonMin}, {bbox.LonMax}], Lat[{bbox.LatMin}, {bbox.LatMax}]");
 
+        // Align bbox cleanly to z15 envelope so aerial & elevation match cleanly across regions
         int z = 15;
         int minTileX = LonToTileX(bbox.LonMin, z);
         int maxTileX = LonToTileX(bbox.LonMax, z);
         int minTileY = LatToTileY(bbox.LatMax, z);
         int maxTileY = LatToTileY(bbox.LatMin, z);
 
-        int numTilesX = maxTileX - minTileX + 1;
-        int numTilesY = maxTileY - minTileY + 1;
-
-        if (numTilesX > 10 || numTilesY > 10)
-        {
-            GD.PrintErr($"{LogPrefix} Elevation bbox spans too many tiles ({numTilesX}x{numTilesY}). Aborting.");
-            return null;
-        }
-
-        int widthPixels = numTilesX * 256;
-        int heightPixels = numTilesY * 256;
-
         double leftLon = TileXToLon(minTileX, z);
         double rightLon = TileXToLon(maxTileX + 1, z);
         double topLat = TileYToLat(minTileY, z);
         double bottomLat = TileYToLat(maxTileY + 1, z);
 
-        float[]? elevationData = await DownloadUsgsElevationAsync(bbox, leftLon, rightLon, topLat, bottomLat, widthPixels, heightPixels);
+        var (targetW, targetH) = ElevationProviders.ComputeTargetResolution(leftLon, rightLon, topLat, bottomLat, isMobile);
+        var fetched = await ElevationProviders.FetchBestElevationAsync(
+            HttpClient, leftLon, rightLon, topLat, bottomLat, targetW, targetH);
 
-        if (elevationData == null)
+        float[] elevationData;
+        int widthPixels;
+        int heightPixels;
+        bool usedRealElevation = fetched != null;
+        bool isLidar = fetched?.IsLidar ?? false;
+        string sourceName = fetched?.SourceName ?? "ProceduralFallback";
+
+        if (fetched != null)
         {
-            elevationData = await DownloadOpenMeteoElevationAsync(bbox, leftLon, rightLon, topLat, bottomLat, widthPixels, heightPixels);
+            elevationData = fetched.Heights;
+            widthPixels = fetched.Width;
+            heightPixels = fetched.Height;
         }
-
-        if (elevationData == null)
+        else
         {
-            GD.Print($"{LogPrefix} USGS 3DEP and Open-Meteo not available or failed. Falling back to S3 Terrain Tiles.");
+            GD.Print($"{LogPrefix} All real elevation providers unavailable. Generating procedural golf course elevation.");
+            widthPixels = isMobile ? 256 : 512;
+            heightPixels = isMobile ? 256 : 512;
             elevationData = new float[widthPixels * heightPixels];
-            bool networkUnreachable = false;
-
-            for (int ty = minTileY; ty <= maxTileY && !networkUnreachable; ty++)
-            {
-                for (int tx = minTileX; tx <= maxTileX; tx++)
-                {
-                    string url = $"https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{tx}/{ty}.png";
-                    try
-                    {
-                        var response = await HttpClient.GetAsync(url);
-                        if (!response.IsSuccessStatusCode)
-                        {
-                            GD.PrintErr($"{LogPrefix} Failed to download elevation tile {tx},{ty}: {response.StatusCode}");
-                            continue;
-                        }
-
-                        byte[] pngBytes = await response.Content.ReadAsByteArrayAsync();
-                        var img = new Image();
-                        var err = img.LoadPngFromBuffer(pngBytes);
-                        if (err != Error.Ok)
-                        {
-                            GD.PrintErr($"{LogPrefix} Failed to parse elevation tile PNG {tx},{ty}: {err}");
-                            continue;
-                        }
-
-                        int startX = (tx - minTileX) * 256;
-                        int startY = (ty - minTileY) * 256;
-
-                        for (int py = 0; py < 256; py++)
-                        {
-                            for (int px = 0; px < 256; px++)
-                            {
-                                Color c = img.GetPixel(px, py);
-                                float r = c.R * 255.0f;
-                                float g = c.G * 255.0f;
-                                float b = c.B * 255.0f;
-                                float h = (r * 256.0f) + g + (b / 256.0f) - 32768.0f;
-
-                                int destX = startX + px;
-                                int destY = startY + py;
-                                elevationData[destY * widthPixels + destX] = h;
-                            }
-                        }
-                    }
-                    catch (HttpRequestException ex)
-                    {
-                        GD.PrintErr($"{LogPrefix} Network error downloading elevation tile {tx},{ty}: {ex.Message}. Falling back to procedural elevation.");
-                        networkUnreachable = true;
-                        break;
-                    }
-                    catch (Exception ex)
-                    {
-                        GD.PrintErr($"{LogPrefix} Exception downloading elevation tile {tx},{ty}: {ex.Message}");
-                    }
-                }
-            }
-        }
-
-        // Validate elevationData across the board: if flat or invalid, synthesize procedural golf course topography
-        float minVal = float.MaxValue;
-        float maxVal = float.MinValue;
-        for (int i = 0; i < elevationData.Length; i++)
-        {
-            if (elevationData[i] < minVal) minVal = elevationData[i];
-            if (elevationData[i] > maxVal) maxVal = elevationData[i];
-        }
-
-        bool usedRealElevation = maxVal - minVal >= 0.5f;
-        if (!usedRealElevation)
-        {
-            GD.Print($"{LogPrefix} Downloaded elevation data is flat (range: {maxVal - minVal:F2}m). Generating procedural golf course elevation.");
             for (int destY = 0; destY < heightPixels; destY++)
             {
                 double lat = topLat - (destY / (double)(heightPixels - 1)) * (topLat - bottomLat);
@@ -6716,18 +7749,49 @@ public partial class OsmMapLoader : Node
             Heights = elevationData
         };
 
-        WriteElevationDatFromGrid(elevationPath, bbox, payload);
+        WriteElevationDatFromGrid(elevationPath, bbox, payload, isLidar, sourceName);
+
+        // Save native 1m (1-2cm precision) HGC2 sidecar for desktop Ultra while mobile retains compact HGCA v1 128x128!
+        if (usedRealElevation && !isMobile && !string.IsNullOrEmpty(courseSlug))
+        {
+            try
+            {
+                var hgc2 = new Hgc2ElevationCache.Hgc2Grid
+                {
+                    SectionType = Hgc2ElevationCache.SectionElevUltra,
+                    Width = widthPixels,
+                    Height = heightPixels,
+                    LeftLon = leftLon,
+                    RightLon = rightLon,
+                    TopLat = topLat,
+                    BottomLat = bottomLat,
+                    IsLidar = isLidar,
+                    SourceName = sourceName,
+                    Heights = elevationData
+                };
+                byte[] encoded = Hgc2ElevationCache.Encode(hgc2, Hgc2ElevationCache.DefaultUltraScaleMeters);
+                string ultraPath = ProjectSettings.GlobalizePath(Hgc2ElevationCache.GetUltraElevPath(courseSlug));
+                string? ultraDir = Path.GetDirectoryName(ultraPath);
+                if (!string.IsNullOrEmpty(ultraDir)) Directory.CreateDirectory(ultraDir);
+                File.WriteAllBytes(ultraPath, encoded);
+                GD.Print($"{LogPrefix} Saved HGC2 ultra elevation cache ({widthPixels}x{heightPixels}, {encoded.Length / 1024.0:F1} KB, scale={Hgc2ElevationCache.DefaultUltraScaleMeters * 100f:F0}cm, src={sourceName}).");
+            }
+            catch (Exception ex)
+            {
+                GD.PrintErr($"{LogPrefix} Failed to save HGC2 ultra elevation cache: {ex.Message}");
+            }
+        }
         return usedRealElevation ? payload : null;
     }
 
-    private void WriteElevationDatFromGrid(string elevationPath, BBox bbox, CachedCourseAssets.ElevationPayload payload)
+    private void WriteElevationDatFromGrid(string elevationPath, BBox bbox, CachedCourseAssets.ElevationPayload payload, bool isLidar = false, string sourceName = "")
     {
         try
         {
             using (var stream = File.Open(elevationPath, FileMode.Create, System.IO.FileAccess.Write))
             using (var writer = new BinaryWriter(stream))
             {
-                writer.Write(2); // Version 2
+                writer.Write(3); // Version 3 (adds isLidar + sourceName trailer; v2 remains readable)
                 writer.Write(payload.Width);
                 writer.Write(payload.Height);
                 writer.Write(payload.LeftLon);
@@ -6749,8 +7813,10 @@ public partial class OsmMapLoader : Node
                 {
                     writer.Write(payload.Heights[i]);
                 }
+                writer.Write((byte)(isLidar ? 1 : 0));
+                writer.Write(sourceName ?? "");
             }
-            GD.Print($"{LogPrefix} Successfully saved elevation data to: {elevationPath}");
+            GD.Print($"{LogPrefix} Successfully saved elevation data to: {elevationPath} (v3, {payload.Width}x{payload.Height}, lidar={isLidar}, src={sourceName})");
         }
         catch (Exception ex)
         {
@@ -6773,7 +7839,7 @@ public partial class OsmMapLoader : Node
             using (var reader = new BinaryReader(stream))
             {
                 int version = reader.ReadInt32();
-                if (version != 2)
+                if (version != 2 && version != 3)
                 {
                     GD.PrintErr($"{LogPrefix} Unsupported elevation file version: {version}");
                     return;
@@ -6797,6 +7863,21 @@ public partial class OsmMapLoader : Node
                     data[i] = reader.ReadSingle();
                 }
 
+                bool isLidar = false;
+                string sourceName = "";
+                if (version >= 3 && stream.Position < stream.Length)
+                {
+                    isLidar = reader.ReadByte() != 0;
+                    if (stream.Position < stream.Length)
+                        sourceName = reader.ReadString();
+                }
+                else if (w >= 512 && h >= 512)
+                {
+                    // Legacy v2 high-res grids came from USGS 3DEP 1m
+                    isLidar = true;
+                    sourceName = "Legacy_v2_HighRes";
+                }
+
                 _currentElevationMap = new ElevationMap
                 {
                     Width = w,
@@ -6806,10 +7887,12 @@ public partial class OsmMapLoader : Node
                     TopLat = topLat,
                     BottomLat = bottomLat,
                     Data = data,
-                    Offset = offset
+                    Offset = offset,
+                    IsLidar = isLidar,
+                    SourceName = sourceName
                 };
 
-                GD.Print($"{LogPrefix} Loaded elevation map: {w}x{h}, center offset subtracted: {offset} meters.");
+                GD.Print($"{LogPrefix} Loaded elevation map: {w}x{h} (v{version}, lidar={isLidar}, src={sourceName}), center offset subtracted: {offset} meters.");
             }
         }
         catch (Exception ex)
@@ -6910,7 +7993,260 @@ public partial class OsmMapLoader : Node
         return BicubicSample(data, w, h, sampleX, sampleY);
     }
 
-    private List<Vector2> ResamplePath(List<Vector2> path, int numPoints)
+    public static void AdjustHolePathsToOwnFairways(
+        Dictionary<string, HoleConfig> holeInfo,
+        List<ExclusionPolygon> fairwayPolys)
+    {
+        if (holeInfo == null || holeInfo.Count == 0 || fairwayPolys == null || fairwayPolys.Count == 0)
+        {
+            return;
+        }
+
+        // Snapshot all original paths first so fairway ownership is independent of iteration order.
+        var originalPaths = new Dictionary<string, List<Vector2>>(holeInfo.Count);
+        foreach (var kp in holeInfo)
+        {
+            var path = kp.Value?.HolePath;
+            if (path == null || path.Count < 2) continue;
+
+            var pts = new List<Vector2>(path.Count);
+            foreach (var pt in path)
+            {
+                if (pt != null && pt.Length >= 2)
+                {
+                    pts.Add(new Vector2(pt[0], pt[1]));
+                }
+            }
+            if (pts.Count >= 2)
+            {
+                originalPaths[kp.Key] = pts;
+            }
+        }
+
+        // Determine which hole(s) own each fairway polygon based on original path overlap.
+        var fairwayOwners = new List<HashSet<string>>(fairwayPolys.Count);
+        for (int fwIdx = 0; fwIdx < fairwayPolys.Count; fwIdx++)
+        {
+            var fw = fairwayPolys[fwIdx];
+            var owners = new HashSet<string>();
+            if (fw?.Polygon == null || fw.Polygon.Length < 3)
+            {
+                fairwayOwners.Add(owners);
+                continue;
+            }
+
+            var sampleCounts = new Dictionary<string, int>();
+            var segHits = new HashSet<string>();
+            int maxSamples = 0;
+
+            foreach (var kp in originalPaths)
+            {
+                var origPts = kp.Value;
+                var samples = ResamplePath(origPts, 21);
+                int count = 0;
+                for (int s = 0; s < samples.Count; s++)
+                {
+                    var sp = samples[s];
+                    if (sp.X >= fw.MinX && sp.X <= fw.MaxX && sp.Y >= fw.MinY && sp.Y <= fw.MaxY &&
+                        PointInPolygon(sp, fw.Polygon))
+                    {
+                        count++;
+                    }
+                }
+                if (count > 0)
+                {
+                    sampleCounts[kp.Key] = count;
+                    if (count > maxSamples) maxSamples = count;
+                }
+                else if (DoesPolylineIntersectPolygon(origPts, fw.Polygon))
+                {
+                    segHits.Add(kp.Key);
+                }
+            }
+
+            if (sampleCounts.Count > 0)
+            {
+                foreach (var sc in sampleCounts)
+                {
+                    // Require >=2 sample hits (or tied for highest) so a glancing edge touch doesn't claim another hole's fairway.
+                    // Shared double fairways naturally keep all holes with >=2 hits.
+                    if (sc.Value >= 2 || sc.Value == maxSamples)
+                    {
+                        owners.Add(sc.Key);
+                    }
+                }
+            }
+            else
+            {
+                owners.UnionWith(segHits);
+            }
+
+            fairwayOwners.Add(owners);
+        }
+
+        // Adjust each non-Par-3 hole path strictly using its own fairway(s), or unowned fairways only if none are owned.
+        foreach (var kp in holeInfo)
+        {
+            var holeKey = kp.Key;
+            var hole = kp.Value;
+            if (hole == null || hole.Par == 3) continue;
+            if (!originalPaths.TryGetValue(holeKey, out var originalPath)) continue;
+
+            var ownFairways = new List<int>();
+            var unownedFairways = new List<int>();
+            for (int fwIdx = 0; fwIdx < fairwayPolys.Count; fwIdx++)
+            {
+                var fw = fairwayPolys[fwIdx];
+                if (fw?.Polygon == null || fw.Polygon.Length < 3) continue;
+                var owners = fairwayOwners[fwIdx];
+                if (owners.Contains(holeKey))
+                {
+                    ownFairways.Add(fwIdx);
+                }
+                else if (owners.Count == 0)
+                {
+                    unownedFairways.Add(fwIdx);
+                }
+            }
+
+            var candidateFairways = ownFairways.Count > 0 ? ownFairways : unownedFairways;
+            bool usingUnownedFallback = ownFairways.Count == 0;
+
+            var newPoints = ResamplePath(originalPath, 5);
+            if (candidateFairways.Count > 0)
+            {
+                for (int i = 1; i < newPoints.Count - 1; i++)
+                {
+                    Vector2 pt = newPoints[i];
+                    float t = (float)i / (newPoints.Count - 1);
+
+                    // Don't pull tee-off and green approach too aggressively if they are close to the ends
+                    if (t > 0.10f && t < 0.90f)
+                    {
+                        bool insideCandidateFairway = false;
+                        for (int c = 0; c < candidateFairways.Count; c++)
+                        {
+                            var fw = fairwayPolys[candidateFairways[c]];
+                            if (pt.X >= fw.MinX && pt.X <= fw.MaxX && pt.Y >= fw.MinY && pt.Y <= fw.MaxY &&
+                                PointInPolygon(pt, fw.Polygon))
+                            {
+                                insideCandidateFairway = true;
+                                break;
+                            }
+                        }
+
+                        if (!insideCandidateFairway)
+                        {
+                            Vector2 dirVec = newPoints[i + 1] - newPoints[i - 1];
+                            if (dirVec.LengthSquared() < 0.0001f) continue;
+                            Vector2 dir = dirVec.Normalized();
+                            Vector2 normal = new Vector2(-dir.Y, dir.X);
+
+                            float bestOffset = 0f;
+                            ExclusionPolygon? bestFw = null;
+                            float minOffsetAbs = float.MaxValue;
+
+                            // Search for the closest offset along the normal that lands inside a candidate fairway (capped at 40m)
+                            for (float offset = -40f; offset <= 40f; offset += 2f)
+                            {
+                                float absOffset = Math.Abs(offset);
+                                if (absOffset >= minOffsetAbs) continue;
+
+                                Vector2 testPt = pt + normal * offset;
+                                if (usingUnownedFallback && IsPointCloserToAnotherHole(testPt, holeKey, originalPaths, absOffset))
+                                {
+                                    continue;
+                                }
+
+                                for (int c = 0; c < candidateFairways.Count; c++)
+                                {
+                                    var fw = fairwayPolys[candidateFairways[c]];
+                                    if (testPt.X >= fw.MinX && testPt.X <= fw.MaxX && testPt.Y >= fw.MinY && testPt.Y <= fw.MaxY &&
+                                        PointInPolygon(testPt, fw.Polygon))
+                                    {
+                                        minOffsetAbs = absOffset;
+                                        bestOffset = offset;
+                                        bestFw = fw;
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if (bestFw != null)
+                            {
+                                float pushSign = bestOffset >= 0f ? 1f : -1f;
+                                Vector2 pushed5 = pt + normal * (bestOffset + pushSign * 5.0f);
+                                Vector2 pushed2 = pt + normal * (bestOffset + pushSign * 2.0f);
+                                if (PointInPolygon(pushed5, bestFw.Polygon))
+                                {
+                                    pt = pushed5;
+                                }
+                                else if (PointInPolygon(pushed2, bestFw.Polygon))
+                                {
+                                    pt = pushed2;
+                                }
+                                else
+                                {
+                                    pt = pt + normal * bestOffset;
+                                }
+                            }
+                        }
+                    }
+                    newPoints[i] = pt;
+                }
+            }
+
+            hole.HolePath.Clear();
+            foreach (var p in newPoints)
+            {
+                hole.HolePath.Add(new float[] { p.X, p.Y });
+            }
+        }
+    }
+
+    private static bool IsPointCloserToAnotherHole(
+        Vector2 pt,
+        string selfHoleKey,
+        Dictionary<string, List<Vector2>> originalPaths,
+        float selfDist)
+    {
+        foreach (var kp in originalPaths)
+        {
+            if (kp.Key == selfHoleKey) continue;
+            var otherPath = kp.Value;
+            for (int s = 0; s < otherPath.Count - 1; s++)
+            {
+                if (DistanceToSegment(pt, otherPath[s], otherPath[s + 1]) < selfDist)
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static bool DoesPolylineIntersectPolygon(List<Vector2> path, Vector2[] polygon)
+    {
+        if (path.Count < 2 || polygon == null || polygon.Length < 3) return false;
+        for (int i = 0; i < path.Count; i++)
+        {
+            if (PointInPolygon(path[i], polygon)) return true;
+        }
+        for (int i = 0; i < path.Count - 1; i++)
+        {
+            Vector2 a = path[i];
+            Vector2 b = path[i + 1];
+            for (int j = 0; j < polygon.Length; j++)
+            {
+                Vector2 c = polygon[j];
+                Vector2 d = polygon[(j + 1) % polygon.Length];
+                if (TrySegmentIntersection2D(a, b, c, d, out _)) return true;
+            }
+        }
+        return false;
+    }
+
+    public static List<Vector2> ResamplePath(List<Vector2> path, int numPoints)
     {
         if (path.Count < 2) return path;
         
@@ -7245,6 +8581,9 @@ public partial class OsmMapLoader : Node
         double roll = random.NextDouble();
         bool isPine = false;
         bool isBirch = false;
+        string pickedSpecies = BiomeClassifier.PickSpecies(_activeCourseBiome, roll, isWillow);
+        bool spIsConifer = pickedSpecies.Contains("pine") || pickedSpecies.Contains("fir") || pickedSpecies.Contains("spruce") || pickedSpecies.Contains("cypress");
+        bool spIsBirch = pickedSpecies.Contains("birch") || pickedSpecies.Contains("aspen");
 
         if (isWillow && _cachedWillowTreeScenes != null && _cachedWillowTreeScenes.Count > 0)
         {
@@ -7253,18 +8592,12 @@ public partial class OsmMapLoader : Node
         else
         {
             isWillow = false;
-            // Standard golf course mix: lush oaks (72%), pines (16%), birches (12%)
-            // Weeping willows are NEVER spawned here (only at designated water feature spots)
-            if (roll < 0.72)
-            {
-                selectedScene = _cachedStandardTreeScenes[random.Next(_cachedStandardTreeScenes.Count)];
-            }
-            else if (roll < 0.88 && _cachedPineTreeScenes != null && _cachedPineTreeScenes.Count > 0)
+            if (spIsConifer && _cachedPineTreeScenes != null && _cachedPineTreeScenes.Count > 0)
             {
                 selectedScene = _cachedPineTreeScenes[random.Next(_cachedPineTreeScenes.Count)];
                 isPine = true;
             }
-            else if (_cachedBirchTreeScenes != null && _cachedBirchTreeScenes.Count > 0)
+            else if (spIsBirch && _cachedBirchTreeScenes != null && _cachedBirchTreeScenes.Count > 0)
             {
                 selectedScene = _cachedBirchTreeScenes[random.Next(_cachedBirchTreeScenes.Count)];
                 isBirch = true;
@@ -7282,8 +8615,11 @@ public partial class OsmMapLoader : Node
             // Slightly sink tree base into ground to bed roots naturally on sloped terrain
             treeInstance.Position = new Vector3(position.X, position.Y - 0.15f, position.Z);
 
-            // Standard tree scaling: halfway between earlier sizes (1.95 to 3.65)
-            float scaleVal = 1.95f + (float)random.NextDouble() * 1.70f; // 1.95 to 3.65
+            // Standard tree scaling: compact arid stature in desert biome vs lush temperate canopy
+            bool isDesertTree = _activeCourseBiome == BiomeClassifier.DesertCanyon;
+            float scaleVal = isDesertTree
+                ? (1.05f + (float)random.NextDouble() * 0.65f)   // 1.05 to 1.70 (~3.5-5.0m desert trees/cacti)
+                : (1.95f + (float)random.NextDouble() * 1.70f);  // 1.95 to 3.65
             if (isWillow)
             {
                 // Weeping willows: mature, balanced scale (~14m - 18m tall/wide) so they feel grand without being overwhelmingly oversized
@@ -7312,6 +8648,8 @@ public partial class OsmMapLoader : Node
             root.AddChild(treeInstance);
             treeInstance.Owner = root;
             treeInstance.SetMeta("is_tree", true);
+            treeInstance.SetMeta("biome", _activeCourseBiome);
+            treeInstance.SetMeta("species", pickedSpecies);
             treeInstance.AddToGroup("trees");
             if (treeInstance is CollisionObject3D colObj)
             {
@@ -8416,6 +9754,9 @@ public partial class OsmMapLoader : Node
         [JsonPropertyName("Location")]
         public string Location { get; set; } = "";
 
+        [JsonPropertyName("Biome")]
+        public string Biome { get; set; } = BiomeClassifier.TemperateParkland;
+
         [JsonPropertyName("is_cached")]
         public bool IsCached { get; set; }
 
@@ -8707,6 +10048,12 @@ public partial class OsmMapLoader : Node
 
         // Reject sand trap / bunker colors (high brightness warm tan/sand tones)
         if (v > 0.52f && r > 0.48f && (r >= b + 0.05f))
+        {
+            return false;
+        }
+
+        // Reject blue-dominant open water pixels so lakes never spawn false trees
+        if (b > r * 1.08f && b > g * 0.96f)
         {
             return false;
         }
@@ -9844,6 +11191,279 @@ public partial class OsmMapLoader : Node
         return result;
     }
 
+    private sealed class TeeKeepOutZone
+    {
+        public Vector2[] Polygon = Array.Empty<Vector2>();
+        public float MinX, MaxX, MinZ, MaxZ;
+        public Vector2 Center;
+        public float CenterRadius;
+    }
+
+    /// <summary>
+    /// Reroutes cart path polylines cleanly around tee box polygons and tee marker spawn points
+    /// so players and tee markers never sit on cart path gravel.
+    /// </summary>
+    public static List<List<Vector2>> DetourCartPathsAroundTees(
+        List<List<Vector2>> paths,
+        List<ExclusionPolygon> exclusions,
+        Dictionary<string, HoleConfig> holeInfo)
+    {
+        if (paths == null || paths.Count == 0) return paths ?? new List<List<Vector2>>();
+
+        const float teePolyPad = 2.6f;
+        const float teeCenterKeepOut = 4.6f;
+
+        var zones = new List<TeeKeepOutZone>();
+        var waterPolys = new List<ExclusionPolygon>();
+        var greenPolys = new List<ExclusionPolygon>();
+        var bunkerPolys = new List<ExclusionPolygon>();
+        var fairwayPolys = new List<ExclusionPolygon>();
+
+        if (exclusions != null)
+        {
+            foreach (var ex in exclusions)
+            {
+                if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+                switch (ex.GolfType)
+                {
+                    case "tee":
+                        zones.Add(new TeeKeepOutZone
+                        {
+                            Polygon = ex.Polygon,
+                            MinX = ex.MinX - teePolyPad - 0.5f,
+                            MaxX = ex.MaxX + teePolyPad + 0.5f,
+                            MinZ = ex.MinY - teePolyPad - 0.5f,
+                            MaxZ = ex.MaxY + teePolyPad + 0.5f,
+                            Center = new Vector2(ex.CenterX, ex.CenterY),
+                            CenterRadius = teeCenterKeepOut
+                        });
+                        break;
+                    case "water": waterPolys.Add(ex); break;
+                    case "green": greenPolys.Add(ex); break;
+                    case "bunker": bunkerPolys.Add(ex); break;
+                    case "fairway": fairwayPolys.Add(ex); break;
+                }
+            }
+        }
+
+        if (holeInfo != null)
+        {
+            foreach (var kv in holeInfo)
+            {
+                if (kv.Value?.TeeBoxes == null) continue;
+                foreach (var tb in kv.Value.TeeBoxes.Values)
+                {
+                    if (tb == null || tb.Length < 2) continue;
+                    var pt = new Vector2(tb[0], tb[1]);
+                    zones.Add(new TeeKeepOutZone
+                    {
+                        Polygon = Array.Empty<Vector2>(),
+                        MinX = pt.X - teeCenterKeepOut - 0.5f,
+                        MaxX = pt.X + teeCenterKeepOut + 0.5f,
+                        MinZ = pt.Y - teeCenterKeepOut - 0.5f,
+                        MaxZ = pt.Y + teeCenterKeepOut + 0.5f,
+                        Center = pt,
+                        CenterRadius = teeCenterKeepOut
+                    });
+                }
+            }
+        }
+
+        if (zones.Count == 0) return paths;
+
+        static bool IsBlocked(Vector2 pt, List<TeeKeepOutZone> localZones, float extraPad)
+        {
+            for (int i = 0; i < localZones.Count; i++)
+            {
+                var z = localZones[i];
+                float r = z.CenterRadius + extraPad;
+                if (pt.DistanceSquaredTo(z.Center) <= r * r) return true;
+                if (z.Polygon.Length >= 3 && pt.X >= z.MinX - extraPad && pt.X <= z.MaxX + extraPad && pt.Y >= z.MinZ - extraPad && pt.Y <= z.MaxZ + extraPad)
+                {
+                    if (PointInPolygon(pt, z.Polygon) || DistanceToPolygon(pt, z.Polygon) <= teePolyPad + extraPad)
+                        return true;
+                }
+            }
+            return false;
+        }
+
+        static bool InAnyExcl(Vector2 pt, List<ExclusionPolygon> list)
+        {
+            for (int i = 0; i < list.Count; i++)
+            {
+                var ex = list[i];
+                if (pt.X >= ex.MinX && pt.X <= ex.MaxX && pt.Y >= ex.MinY && pt.Y <= ex.MaxY && PointInPolygon(pt, ex.Polygon))
+                    return true;
+            }
+            return false;
+        }
+
+        static List<Vector2> Resample(List<Vector2> pts, float maxStep)
+        {
+            var res = new List<Vector2>(pts.Count * 2);
+            if (pts.Count == 0) return res;
+            res.Add(pts[0]);
+            for (int i = 0; i < pts.Count - 1; i++)
+            {
+                Vector2 a = pts[i], b = pts[i + 1];
+                float d = a.DistanceTo(b);
+                if (d < 0.02f) continue;
+                int steps = Math.Max(1, Mathf.CeilToInt(d / maxStep));
+                for (int s = 1; s <= steps; s++)
+                    res.Add(a.Lerp(b, s / (float)steps));
+            }
+            return res;
+        }
+
+        var output = new List<List<Vector2>>(paths.Count);
+        int reroutedCount = 0;
+
+        foreach (var rawPath in paths)
+        {
+            if (rawPath == null || rawPath.Count < 2)
+            {
+                output.Add(rawPath ?? new List<Vector2>());
+                continue;
+            }
+
+            var sampled = Resample(rawPath, 0.75f);
+            bool anyHit = sampled.Any(p => IsBlocked(p, zones, 0f));
+            if (!anyHit)
+            {
+                output.Add(rawPath);
+                continue;
+            }
+
+            for (int pass = 0; pass < 4; pass++)
+            {
+                int n = sampled.Count;
+                var blocked = new bool[n];
+                int firstB = -1;
+                for (int i = 0; i < n; i++)
+                {
+                    blocked[i] = IsBlocked(sampled[i], zones, 0f);
+                    if (blocked[i] && firstB < 0) firstB = i;
+                }
+                if (firstB < 0) break;
+
+                int bStart = firstB, bEnd = firstB;
+                while (true)
+                {
+                    int bridged = -1;
+                    for (int scan = bEnd + 1; scan < n && scan - bEnd <= 14; scan++)
+                    {
+                        if (blocked[scan]) { bridged = scan; break; }
+                    }
+                    if (bridged >= 0)
+                    {
+                        bEnd = bridged;
+                        while (bEnd + 1 < n && blocked[bEnd + 1]) bEnd++;
+                    }
+                    else break;
+                }
+
+                int aStart = Math.Max(0, bStart - 14);
+                int aEnd = Math.Min(n - 1, bEnd + 14);
+                int m = aEnd - aStart + 1;
+                var spanPts = new Vector2[m];
+                float sMinX = float.MaxValue, sMaxX = float.MinValue, sMinZ = float.MaxValue, sMaxZ = float.MinValue;
+                for (int k = 0; k < m; k++)
+                {
+                    var p = sampled[aStart + k];
+                    spanPts[k] = p;
+                    if (p.X < sMinX) sMinX = p.X; if (p.X > sMaxX) sMaxX = p.X;
+                    if (p.Y < sMinZ) sMinZ = p.Y; if (p.Y > sMaxZ) sMaxZ = p.Y;
+                }
+
+                var localTees = zones.Where(z =>
+                    z.MaxX >= sMinX - 28f && z.MinX <= sMaxX + 28f && z.MaxZ >= sMinZ - 28f && z.MinZ <= sMaxZ + 28f).ToList();
+                if (localTees.Count == 0) break;
+
+                Vector2 fwd = spanPts[m - 1] - spanPts[0];
+                if (fwd.LengthSquared() < 1.0f)
+                {
+                    Vector2 tan = sampled[Math.Min(n - 1, bStart + 1)] - sampled[Math.Max(0, bStart - 1)];
+                    fwd = tan.LengthSquared() > 0.01f ? tan : new Vector2(1f, 0f);
+                }
+                fwd = fwd.Normalized();
+                Vector2 perp = new Vector2(-fwd.Y, fwd.X);
+                Vector2 p0 = spanPts[0];
+                var uArr = new float[m];
+                for (int k = 0; k < m; k++) uArr[k] = (spanPts[k] - p0).Dot(fwd);
+
+                float bestScore = float.MaxValue;
+                Vector2[] bestDetour = spanPts;
+
+                foreach (float side in new[] { 1f, -1f })
+                {
+                    Vector2 sideDir = perp * side;
+                    var vOrig = new float[m];
+                    var vReq = new float[m];
+                    for (int k = 0; k < m; k++)
+                    {
+                        float vo = (spanPts[k] - p0).Dot(sideDir);
+                        vOrig[k] = vo;
+                        float push = 0f;
+                        if (IsBlocked(spanPts[k], localTees, 0.35f))
+                        {
+                            while (push < 36f && IsBlocked(spanPts[k] + sideDir * push, localTees, 0.35f))
+                                push += 0.35f;
+                        }
+                        vReq[k] = vo + push;
+                    }
+
+                    var smoothed = (float[])vReq.Clone();
+                    bool pinStart = vReq[0] <= vOrig[0] + 0.001f;
+                    bool pinEnd = vReq[m - 1] <= vOrig[m - 1] + 0.001f;
+                    for (int sm = 0; sm < 10; sm++)
+                    {
+                        var nextSm = (float[])smoothed.Clone();
+                        if (pinStart) nextSm[0] = vOrig[0];
+                        if (pinEnd) nextSm[m - 1] = vOrig[m - 1];
+                        for (int k = 1; k < m - 1; k++)
+                        {
+                            float avg = smoothed[k - 1] * 0.25f + smoothed[k] * 0.50f + smoothed[k + 1] * 0.25f;
+                            nextSm[k] = Math.Max(avg, vReq[k]);
+                        }
+                        smoothed = nextSm;
+                    }
+
+                    var candPts = new Vector2[m];
+                    float score = 0f;
+                    for (int k = 0; k < m; k++)
+                    {
+                        Vector2 wp = p0 + fwd * uArr[k] + sideDir * smoothed[k];
+                        candPts[k] = wp;
+                        score += Math.Abs(smoothed[k] - vOrig[k]);
+                        if (InAnyExcl(wp, waterPolys)) score += 5000f;
+                        else if (InAnyExcl(wp, greenPolys)) score += 2500f;
+                        else if (InAnyExcl(wp, bunkerPolys)) score += 1000f;
+                        else if (InAnyExcl(wp, fairwayPolys)) score += 120f;
+                    }
+
+                    if (score < bestScore)
+                    {
+                        bestScore = score;
+                        bestDetour = candPts;
+                    }
+                }
+
+                var nextSampled = new List<Vector2>(n + 16);
+                for (int i = 0; i < aStart; i++) nextSampled.Add(sampled[i]);
+                nextSampled.AddRange(bestDetour);
+                for (int i = aEnd + 1; i < n; i++) nextSampled.Add(sampled[i]);
+                sampled = Resample(nextSampled, 0.75f);
+            }
+
+            reroutedCount++;
+            output.Add(sampled);
+        }
+
+        if (reroutedCount > 0)
+            GD.Print($"{LogPrefix} Detoured {reroutedCount} cart path(s) cleanly around tee boxes.");
+        return output;
+    }
+
     private static void AddOrientedBox(SurfaceTool st, Vector3 center, Vector3 forward, Vector3 sizeRightUpForward, Color color)
     {
         Vector3 fwd = forward.Normalized();
@@ -9942,6 +11562,10 @@ public partial class OsmMapLoader : Node
 
     private float SampleTerrainHeight(float x, float z, List<ExclusionPolygon> exclusions)
     {
+        if (_unifiedTerrainTriSampler != null && _unifiedTerrainTriSampler.TrySampleHeight(x, z, out float triY))
+        {
+            return triY;
+        }
         if (_unifiedTerrainSampler != null)
         {
             return _unifiedTerrainSampler.SampleHeight(x, z);
@@ -9951,6 +11575,10 @@ public partial class OsmMapLoader : Node
 
     private Vector3 SampleTerrainNormal(float x, float z, List<ExclusionPolygon> exclusions)
     {
+        if (_unifiedTerrainTriSampler != null)
+        {
+            return _unifiedTerrainTriSampler.SampleNormal(x, z);
+        }
         if (_unifiedTerrainSampler != null)
         {
             return _unifiedTerrainSampler.SampleNormal(x, z);
@@ -10461,6 +12089,7 @@ public partial class OsmMapLoader : Node
         exclusionPolygons.Add(new ExclusionPolygon(uniquePoints, "tee", this));
         var staticBody = new StaticBody3D { Name = $"tee_Static_{idSuffix}" };
         staticBody.SetMeta("surface_type", 0); // Fairway physics for tees
+        staticBody.SetMeta("boundary_polygon", uniquePoints);
         CreateCollisionForPolygon(staticBody, uniquePoints, rootNode, exclusionPolygons);
     }
 
@@ -10568,9 +12197,11 @@ public partial class OsmMapLoader : Node
         var point = new Vector2(x, z);
 
         float maxBunkerConcave = 0f;
+        float minCarvedBunkerOffset = float.MaxValue;
         float maxOuterLipFactor = 0f;
         bool inBunker = false;
         float? waterBedHeight = null;
+        float maxWaterLevel = float.MinValue;
         bool inWater = false;
 
         float? overrideHeight = null;
@@ -10597,16 +12228,22 @@ public partial class OsmMapLoader : Node
                 if (inside)
                 {
                     inWater = true;
+                    if (wLevel > maxWaterLevel) maxWaterLevel = wLevel;
                     float dist = DistanceToPolygon(point, excl.Polygon);
-                    // Rapid bank drop-off so water has immediate healthy depth from the shoreline
-                    // Reaches full basin depth within 3.5m of the shore, ensuring narrow channels
-                    // and inlets hold deep, beautiful water without dry terrain poking through.
-                    float bankDepth = 0.15f; // Crisp drop at waterline
-                    float maxDepth = 2.2f;   // Deep basin
-                    float transitionDist = 3.5f;
-                    float t = Math.Clamp(dist / transitionDist, 0f, 1f);
-                    float smoothT = t * t * (3f - 2f * t);
-                    float targetDepth = bankDepth + (maxDepth - bankDepth) * smoothT;
+                    float targetDepth;
+                    if (_enablePhase1CarvedTerrain && _waterPolygonAreas.TryGetValue(excl, out float wArea))
+                    {
+                        targetDepth = CourseTerrainFeatures.EvaluateCarvedPondBedDepth(dist, wArea);
+                    }
+                    else
+                    {
+                        float bankDepth = 0.15f; // Crisp drop at waterline
+                        float maxDepth = 2.2f;   // Deep basin
+                        float transitionDist = 3.5f;
+                        float t = Math.Clamp(dist / transitionDist, 0f, 1f);
+                        float smoothT = t * t * (3f - 2f * t);
+                        targetDepth = bankDepth + (maxDepth - bankDepth) * smoothT;
+                    }
                     float bedH = wLevel - targetDepth;
 
                     // If natural terrain is already deeper than bedH, keep it deep.
@@ -10634,24 +12271,45 @@ public partial class OsmMapLoader : Node
             }
             else if (excl.GolfType == "bunker")
             {
-                const float lipRadius = 3.5f;
-                const float bowlRadius = 3.2f;
-                if (inside)
+                if (_enablePhase1CarvedTerrain && _bunkerProfiles.TryGetValue(excl, out var bProf))
                 {
-                    inBunker = true;
                     float dist = DistanceToPolygon(point, excl.Polygon);
-                    float t = Math.Clamp(dist / bowlRadius, 0f, 1f);
-                    float concave = 1f - MathF.Pow(1f - t, 2.2f);
-                    maxBunkerConcave = Math.Max(maxBunkerConcave, concave);
+                    if (inside)
+                    {
+                        inBunker = true;
+                        float carved = CourseTerrainFeatures.EvaluateCarvedBunkerOffset(
+                            point, true, dist, (excl.MaxX - excl.MinX) * 0.5f, (excl.MaxY - excl.MinY) * 0.5f, bProf, out _);
+                        // Track lowest carved elevation offset across overlapping bunker polygons (positive at rim, negative in bowl)
+                        if (carved < minCarvedBunkerOffset) minCarvedBunkerOffset = carved;
+                    }
+                    else
+                    {
+                        _ = CourseTerrainFeatures.EvaluateCarvedBunkerOffset(
+                            point, false, dist, (excl.MaxX - excl.MinX) * 0.5f, (excl.MaxY - excl.MinY) * 0.5f, bProf, out float lipF);
+                        maxOuterLipFactor = Math.Max(maxOuterLipFactor, lipF);
+                    }
                 }
                 else
                 {
-                    // Raised lush grassy bank outside bunker rim
-                    float dist = DistanceToPolygon(point, excl.Polygon);
-                    if (dist < lipRadius)
+                    const float lipRadius = 3.5f;
+                    const float bowlRadius = 3.2f;
+                    if (inside)
                     {
-                        float u = dist / lipRadius;
-                        maxOuterLipFactor = Math.Max(maxOuterLipFactor, 1f - QuinticSmoothstep(u));
+                        inBunker = true;
+                        float dist = DistanceToPolygon(point, excl.Polygon);
+                        float t = Math.Clamp(dist / bowlRadius, 0f, 1f);
+                        float concave = 1f - MathF.Pow(1f - t, 2.2f);
+                        maxBunkerConcave = Math.Max(maxBunkerConcave, concave);
+                    }
+                    else
+                    {
+                        // Raised lush grassy bank outside bunker rim
+                        float dist = DistanceToPolygon(point, excl.Polygon);
+                        if (dist < lipRadius)
+                        {
+                            float u = dist / lipRadius;
+                            maxOuterLipFactor = Math.Max(maxOuterLipFactor, 1f - QuinticSmoothstep(u));
+                        }
                     }
                 }
             }
@@ -10722,6 +12380,31 @@ public partial class OsmMapLoader : Node
 
         if (inWater && waterBedHeight.HasValue)
         {
+            // Keep island greens, tees, and island bunkers raised safely above the water surface
+            // instead of sinking them into the carved lakebed.
+            if (overrideWeight > 0.15f && overrideHeight.HasValue && maxWaterLevel > float.MinValue)
+            {
+                float islandDryHeight = Math.Max(overrideHeight.Value, maxWaterLevel + 0.65f);
+                if (inBunker && _enablePhase1CarvedTerrain && minCarvedBunkerOffset < float.MaxValue)
+                {
+                    islandDryHeight = Math.Max(maxWaterLevel + 0.25f, islandDryHeight + minCarvedBunkerOffset);
+                }
+                if (overrideWeight >= 0.45f)
+                {
+                    return islandDryHeight;
+                }
+                float islandBlend = (overrideWeight - 0.15f) / 0.30f;
+                return waterBedHeight.Value * (1f - islandBlend) + islandDryHeight * islandBlend;
+            }
+            if (inBunker && maxWaterLevel > float.MinValue)
+            {
+                float islandBunkerBase = Math.Max(baseHeight, maxWaterLevel + 0.65f);
+                if (_enablePhase1CarvedTerrain && minCarvedBunkerOffset < float.MaxValue)
+                {
+                    return Math.Max(maxWaterLevel + 0.22f, islandBunkerBase + minCarvedBunkerOffset);
+                }
+                return islandBunkerBase;
+            }
             // Inside water hazard: return the carved basin bed height beneath the water level
             return waterBedHeight.Value;
         }
@@ -10734,6 +12417,17 @@ public partial class OsmMapLoader : Node
         }
 
         float finalBase = (overrideHeight.HasValue ? overrideHeight.Value : baseHeight) + roughMounds;
+        if (_enablePhase1CarvedTerrain && _bunkerProfiles.Count > 0)
+        {
+            const float carvedLipHeight = 0.28f;
+            float blendW = 1f - Math.Clamp(overrideWeight, 0f, 1f);
+            if (inBunker && minCarvedBunkerOffset < float.MaxValue)
+            {
+                // Matches outer rim (+carvedLipHeight * blendW) EXACTLY at edgeDist == 0 (zero cliff / zero sawtooth!)
+                return finalBase + minCarvedBunkerOffset * blendW;
+            }
+            return finalBase + (carvedLipHeight * blendW) * maxOuterLipFactor;
+        }
         const float bunkerLipHeight = 0.28f;
         const float bunkerMaxDepth = 1.05f;
         float effectiveLipHeight = bunkerLipHeight * (1f - Math.Clamp(overrideWeight, 0f, 1f));
@@ -10947,11 +12641,55 @@ public partial class OsmMapLoader : Node
     /// shader to blend between surface textures (green, fairway, rough, bunker).
     /// Replaces the old separate-mesh approach.
     /// </summary>
-    private async Task CreateUnifiedTerrainAsync(float minX, float maxX, float minZ, float maxZ, int subdivisionsX, int subdivisionsZ, Node3D root, List<ExclusionPolygon> exclusions, List<Vector2> treePositions)
+    private async Task CreateUnifiedTerrainAsync(
+        float minX, float maxX, float minZ, float maxZ,
+        int subdivisionsX, int subdivisionsZ, Node3D root,
+        List<ExclusionPolygon> exclusions, List<Vector2> treePositions,
+        List<List<Vector2>>? cartPaths = null,
+        List<PreparedRoad>? preparedRoads = null,
+        List<PreparedBuilding>? preparedBuildings = null)
     {
         GD.Print($"{LogPrefix} Generating unified terrain mesh ({subdivisionsX}x{subdivisionsZ})...");
 
-        // Generate the splat map texture in background thread
+        // Precompute Phase 1 bunker flashing profiles, green centers, and pond areas
+        _activeGreenCenters = new List<Vector2>();
+        _bunkerProfiles = new Dictionary<ExclusionPolygon, CourseTerrainFeatures.BunkerProfile>();
+        _waterPolygonAreas = new Dictionary<ExclusionPolygon, float>();
+        foreach (var ex in exclusions)
+        {
+            if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+            if (ex.GolfType == "green")
+                _activeGreenCenters.Add(new Vector2(ex.CenterX, ex.CenterY));
+            else if (ex.GolfType == "water")
+                _waterPolygonAreas[ex] = CourseTerrainFeatures.ComputePolygonArea(ex.Polygon);
+        }
+        foreach (var ex in exclusions)
+        {
+            if (ex.GolfType == "bunker" && ex.Polygon != null && ex.Polygon.Length >= 3)
+            {
+                _bunkerProfiles[ex] = CourseTerrainFeatures.ComputeBunkerProfile(
+                    ex.Polygon, ex.MinX, ex.MaxX, ex.MinY, ex.MaxY, _activeGreenCenters);
+            }
+        }
+
+        // Apply edge-preserving smoothing to putting greens on LiDAR elevation maps to eliminate vertical spikes
+        if (_currentElevationMap != null && _currentElevationMap.IsLidar && _activeGreenCenters.Count > 0)
+        {
+            var greenLatLons = new List<Vector2>(_activeGreenCenters.Count);
+            foreach (var gc in _activeGreenCenters)
+            {
+                double gLat = _refLat - gc.Y / _metersPerLat;
+                double gLon = _refLon + gc.X / _metersPerLon;
+                greenLatLons.Add(new Vector2((float)gLat, (float)gLon));
+            }
+            _currentElevationMap.Data = ElevationProviders.ApplyEdgePreservingGreenSmoothing(
+                _currentElevationMap.Data, _currentElevationMap.Width, _currentElevationMap.Height,
+                _currentElevationMap.LeftLon, _currentElevationMap.RightLon,
+                _currentElevationMap.TopLat, _currentElevationMap.BottomLat,
+                greenLatLons);
+        }
+
+        // Generate the splat map texture in background thread (retained for mobile/High fallback)
         GD.Print($"{LogPrefix} Generating splat map...");
         var splatImage = await Task.Run(() => GenerateSplatMap(minX, maxX, minZ, maxZ, exclusions, treePositions));
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -10963,89 +12701,209 @@ public partial class OsmMapLoader : Node
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
         var terrainAoMap = ImageTexture.CreateFromImage(terrainAoImage);
 
-        var arrayMesh = new ArrayMesh();
-        int numVertices = (subdivisionsX + 1) * (subdivisionsZ + 1);
-        var vertices = new Vector3[numVertices];
-        var normals = new Vector3[numVertices];
-        var colors = new Color[numVertices];
-        var uvs = new Vector2[numVertices]; // UV1: world-space tiling for textures
-        var uv2s = new Vector2[numVertices]; // UV2: normalized [0,1] for splat map
-
-        float width = maxX - minX;
-        float depth = maxZ - minZ;
-        float cellWidth = width / subdivisionsX;
-        float cellDepth = depth / subdivisionsZ;
-
-        await Task.Run(() =>
+        bool isMobileForMesh = OS.GetName() == "Android" || OS.GetName() == "iOS";
+        bool useAdaptive = !isMobileForMesh && _enablePhase1CarvedTerrain;
+        ArrayMesh arrayMesh;
+        Vector3[] collisionVertices;
+        if (useAdaptive)
         {
-            Parallel.For(0, subdivisionsZ + 1, z =>
+            var featureBounds = new List<AdaptiveTerrainMeshBuilder.FeatureBounds>(exclusions.Count + (preparedBuildings?.Count ?? 0));
+            foreach (var ex in exclusions)
             {
-                for (int x = 0; x <= subdivisionsX; x++)
+                if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+                if (ex.GolfType is "green" or "tee" or "bunker" or "fairway" or "water")
                 {
-                    int idx = z * (subdivisionsX + 1) + x;
-                    float vx = minX + x * cellWidth;
-                    float vz = minZ + z * cellDepth;
-                    float vy = GetHeightWithFeatures(vx, vz, exclusions);
-
-                    vertices[idx] = new Vector3(vx, vy, vz);
-
-                    // Compute normal from height differences
-                    float hL = GetHeightWithFeatures(vx - 1.0f, vz, exclusions);
-                    float hR = GetHeightWithFeatures(vx + 1.0f, vz, exclusions);
-                    float hD = GetHeightWithFeatures(vx, vz - 1.0f, exclusions);
-                    float hU = GetHeightWithFeatures(vx, vz + 1.0f, exclusions);
-                    normals[idx] = new Vector3(hL - hR, 2.0f, hD - hU).Normalized();
-
-                    colors[idx] = new Color(1f, 1f, 1f); // White — shader handles color
-                    uvs[idx] = new Vector2(vx, vz) * 0.1f; // World-space UV for texture tiling
-                    uv2s[idx] = new Vector2(
-                        (vx - minX) / width,
-                        (vz - minZ) / depth
-                    ); // Normalized UV for splat map
+                    featureBounds.Add(new AdaptiveTerrainMeshBuilder.FeatureBounds
+                    {
+                        Polygon = ex.Polygon,
+                        GolfType = ex.GolfType ?? "",
+                        MinX = ex.MinX,
+                        MaxX = ex.MaxX,
+                        MinZ = ex.MinY,
+                        MaxZ = ex.MaxY
+                    });
                 }
-            });
-        });
-
-        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-
-        var terrainHeights = new float[numVertices];
-        for (int i = 0; i < numVertices; i++)
-        {
-            terrainHeights[i] = vertices[i].Y;
-        }
-        _unifiedTerrainSampler = new TerrainGridSampler(minX, maxX, minZ, maxZ, subdivisionsX + 1, subdivisionsZ + 1, terrainHeights);
-
-        // Build index buffer (two triangles per grid cell)
-        var indicesList = new List<int>(subdivisionsX * subdivisionsZ * 6);
-        for (int z = 0; z < subdivisionsZ; z++)
-        {
-            for (int x = 0; x < subdivisionsX; x++)
+            }
+            if (preparedBuildings != null)
             {
-                int row1 = z * (subdivisionsX + 1);
-                int row2 = (z + 1) * (subdivisionsX + 1);
+                foreach (var bld in preparedBuildings)
+                {
+                    if (bld.IsHilltopDistant || bld.Footprint == null || bld.Footprint.Length < 3) continue;
+                    float bMinX = float.MaxValue, bMaxX = float.MinValue, bMinZ = float.MaxValue, bMaxZ = float.MinValue;
+                    for (int bi = 0; bi < bld.Footprint.Length; bi++)
+                    {
+                        var bp = bld.Footprint[bi];
+                        if (bp.X < bMinX) bMinX = bp.X;
+                        if (bp.X > bMaxX) bMaxX = bp.X;
+                        if (bp.Y < bMinZ) bMinZ = bp.Y;
+                        if (bp.Y > bMaxZ) bMaxZ = bp.Y;
+                    }
+                    featureBounds.Add(new AdaptiveTerrainMeshBuilder.FeatureBounds
+                    {
+                        Polygon = bld.Footprint,
+                        GolfType = "building",
+                        MinX = bMinX,
+                        MaxX = bMaxX,
+                        MinZ = bMinZ,
+                        MaxZ = bMaxZ
+                    });
+                }
+            }
 
-                indicesList.Add(row1 + x);
-                indicesList.Add(row1 + x + 1);
-                indicesList.Add(row2 + x);
+            var corridorPolylines = new List<AdaptiveTerrainMeshBuilder.PolylineFeatureBounds>();
+            if (preparedRoads != null)
+            {
+                foreach (var rd in preparedRoads)
+                {
+                    if (rd.Points == null || rd.Points.Count < 2) continue;
+                    corridorPolylines.Add(new AdaptiveTerrainMeshBuilder.PolylineFeatureBounds
+                    {
+                        Points = rd.Points.ToArray(),
+                        Kind = "road",
+                        HalfWidth = rd.HalfWidth,
+                        MinX = rd.MinX,
+                        MaxX = rd.MaxX,
+                        MinZ = rd.MinY,
+                        MaxZ = rd.MaxY
+                    });
+                }
+            }
+            if (cartPaths != null)
+            {
+                foreach (var cp in cartPaths)
+                {
+                    if (cp == null || cp.Count < 2) continue;
+                    float cMinX = float.MaxValue, cMaxX = float.MinValue, cMinZ = float.MaxValue, cMaxZ = float.MinValue;
+                    for (int ci = 0; ci < cp.Count; ci++)
+                    {
+                        var p = cp[ci];
+                        if (p.X < cMinX) cMinX = p.X;
+                        if (p.X > cMaxX) cMaxX = p.X;
+                        if (p.Y < cMinZ) cMinZ = p.Y;
+                        if (p.Y > cMaxZ) cMaxZ = p.Y;
+                    }
+                    corridorPolylines.Add(new AdaptiveTerrainMeshBuilder.PolylineFeatureBounds
+                    {
+                        Points = cp.ToArray(),
+                        Kind = "cart_path",
+                        HalfWidth = 1.25f,
+                        MinX = cMinX,
+                        MaxX = cMaxX,
+                        MinZ = cMinZ,
+                        MaxZ = cMaxZ
+                    });
+                }
+            }
 
-                indicesList.Add(row1 + x + 1);
-                indicesList.Add(row2 + x + 1);
-                indicesList.Add(row2 + x);
+            int hGridSize = MathF.Max(maxX - minX, maxZ - minZ) > 900.0f ? 1024 : 512;
+            var adaptive = await Task.Run(() => AdaptiveTerrainMeshBuilder.Build(
+                minX, maxX, minZ, maxZ, featureBounds, corridorPolylines,
+                (wx, wz) => GetHeightWithFeatures(wx, wz, exclusions),
+                hGridSize));
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            arrayMesh = adaptive.Mesh;
+            collisionVertices = adaptive.CollisionTriangles;
+            _unifiedTerrainTriSampler = adaptive.TriangleSampler;
+            _unifiedTerrainSampler = new TerrainGridSampler(minX, maxX, minZ, maxZ, adaptive.HeightGridSize, adaptive.HeightGridSize, adaptive.HeightGrid512);
+            if (!string.IsNullOrEmpty(_activeCourseDirForPhase1))
+            {
+                string hgPath = Path.Combine(_activeCourseDirForPhase1, "terrain_height_grid.bin");
+                AdaptiveTerrainMeshBuilder.SaveHeightGridSidecar(hgPath, minX, maxX, minZ, maxZ, adaptive.HeightGridSize, adaptive.HeightGrid512);
             }
         }
-        var indices = indicesList.ToArray();
+        else
+        {
+            _unifiedTerrainTriSampler = null;
+            arrayMesh = new ArrayMesh();
+            int numVertices = (subdivisionsX + 1) * (subdivisionsZ + 1);
+            var vertices = new Vector3[numVertices];
+            var normals = new Vector3[numVertices];
+            var colors = new Color[numVertices];
+            var uvs = new Vector2[numVertices]; // UV1: world-space tiling for textures
+            var uv2s = new Vector2[numVertices]; // UV2: normalized [0,1] for splat map
 
-        // Build the mesh
-        var arr = new Godot.Collections.Array();
-        arr.Resize((int)Mesh.ArrayType.Max);
-        arr[(int)Mesh.ArrayType.Vertex] = vertices;
-        arr[(int)Mesh.ArrayType.Normal] = normals;
-        arr[(int)Mesh.ArrayType.Color] = colors;
-        arr[(int)Mesh.ArrayType.TexUV] = uvs;
-        arr[(int)Mesh.ArrayType.TexUV2] = uv2s;
-        arr[(int)Mesh.ArrayType.Index] = indices;
+            float width = maxX - minX;
+            float depth = maxZ - minZ;
+            float cellWidth = width / subdivisionsX;
+            float cellDepth = depth / subdivisionsZ;
 
-        arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+            await Task.Run(() =>
+            {
+                Parallel.For(0, subdivisionsZ + 1, z =>
+                {
+                    for (int x = 0; x <= subdivisionsX; x++)
+                    {
+                        int idx = z * (subdivisionsX + 1) + x;
+                        float vx = minX + x * cellWidth;
+                        float vz = minZ + z * cellDepth;
+                        float vy = GetHeightWithFeatures(vx, vz, exclusions);
+
+                        vertices[idx] = new Vector3(vx, vy, vz);
+
+                        // Compute normal from height differences
+                        float hL = GetHeightWithFeatures(vx - 1.0f, vz, exclusions);
+                        float hR = GetHeightWithFeatures(vx + 1.0f, vz, exclusions);
+                        float hD = GetHeightWithFeatures(vx, vz - 1.0f, exclusions);
+                        float hU = GetHeightWithFeatures(vx, vz + 1.0f, exclusions);
+                        normals[idx] = new Vector3(hL - hR, 2.0f, hD - hU).Normalized();
+
+                        colors[idx] = new Color(1f, 1f, 1f); // White — shader handles color
+                        uvs[idx] = new Vector2(vx, vz) * 0.1f; // World-space UV for texture tiling
+                        uv2s[idx] = new Vector2(
+                            (vx - minX) / width,
+                            (vz - minZ) / depth
+                        ); // Normalized UV for splat map
+                    }
+                });
+            });
+
+            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+
+            var terrainHeights = new float[numVertices];
+            for (int i = 0; i < numVertices; i++)
+            {
+                terrainHeights[i] = vertices[i].Y;
+            }
+            _unifiedTerrainSampler = new TerrainGridSampler(minX, maxX, minZ, maxZ, subdivisionsX + 1, subdivisionsZ + 1, terrainHeights);
+
+            // Build index buffer (two triangles per grid cell)
+            var indicesList = new List<int>(subdivisionsX * subdivisionsZ * 6);
+            for (int z = 0; z < subdivisionsZ; z++)
+            {
+                for (int x = 0; x < subdivisionsX; x++)
+                {
+                    int row1 = z * (subdivisionsX + 1);
+                    int row2 = (z + 1) * (subdivisionsX + 1);
+
+                    indicesList.Add(row1 + x);
+                    indicesList.Add(row1 + x + 1);
+                    indicesList.Add(row2 + x);
+
+                    indicesList.Add(row1 + x + 1);
+                    indicesList.Add(row2 + x + 1);
+                    indicesList.Add(row2 + x);
+                }
+            }
+            var indices = indicesList.ToArray();
+
+            // Build the mesh
+            var arr = new Godot.Collections.Array();
+            arr.Resize((int)Mesh.ArrayType.Max);
+            arr[(int)Mesh.ArrayType.Vertex] = vertices;
+            arr[(int)Mesh.ArrayType.Normal] = normals;
+            arr[(int)Mesh.ArrayType.Color] = colors;
+            arr[(int)Mesh.ArrayType.TexUV] = uvs;
+            arr[(int)Mesh.ArrayType.TexUV2] = uv2s;
+            arr[(int)Mesh.ArrayType.Index] = indices;
+
+            arrayMesh.AddSurfaceFromArrays(Mesh.PrimitiveType.Triangles, arr);
+
+            collisionVertices = new Vector3[indices.Length];
+            for (int i = 0; i < indices.Length; i++)
+            {
+                collisionVertices[i] = vertices[indices[i]];
+            }
+        }
 
         // Create and assign the splat map material
         var shader = GD.Load<Shader>("res://Courses/Environments/shaders/terrain_splat.gdshader");
@@ -11092,8 +12950,9 @@ public partial class OsmMapLoader : Node
         if (ResourceLoader.Exists("res://Courses/Environments/tree-bark/height.png"))
             mat.SetShaderParameter("height_mulch", GD.Load<Texture2D>("res://Courses/Environments/tree-bark/height.png"));
 
-        // Sun Direction for elevation shading
+        // Sun Direction & biome weight for elevation/surface shading
         mat.SetShaderParameter("sun_direction", new Vector3(-0.45f, -0.65f, -0.60f).Normalized());
+        mat.SetShaderParameter("desert_biome_weight", _activeCourseBiome == BiomeClassifier.DesertCanyon ? 1.0f : 0.0f);
 
         arrayMesh.SurfaceSetMaterial(0, mat);
 
@@ -11103,6 +12962,22 @@ public partial class OsmMapLoader : Node
             Mesh = arrayMesh
         };
         groundMesh.SetMeta("concave_bunkers_baked", true);
+        if (useAdaptive)
+        {
+            groundMesh.SetMeta("adaptive_quadtree_v2", true);
+            groundMesh.SetMeta("carved_bunkers_v2", true);
+            groundMesh.SetMeta("terrain_height_grid_file", "terrain_height_grid.bin");
+            groundMesh.SetMeta("sdf_bounds_vec4", new Vector4(minX, minZ, maxX - minX, maxZ - minZ));
+            var bunkerPolyArr = new Godot.Collections.Array();
+            foreach (var ex in exclusions)
+            {
+                if (ex.GolfType == "bunker" && ex.Polygon != null && ex.Polygon.Length >= 3)
+                {
+                    bunkerPolyArr.Add(ex.Polygon);
+                }
+            }
+            groundMesh.SetMeta("carved_bunker_polys", bunkerPolyArr);
+        }
         root.AddChild(groundMesh);
         groundMesh.Owner = root;
 
@@ -11114,12 +12989,6 @@ public partial class OsmMapLoader : Node
         var concaveShape = new ConcavePolygonShape3D();
 
         // 1:1 collision mesh matching visual UnifiedTerrain triangles for exact physics and prop alignment
-        var collisionVertices = new Vector3[indices.Length];
-        for (int i = 0; i < indices.Length; i++)
-        {
-            collisionVertices[i] = vertices[indices[i]];
-        }
-
         concaveShape.Data = collisionVertices;
         colShape.Shape = concaveShape;
 
@@ -11131,10 +13000,293 @@ public partial class OsmMapLoader : Node
         GD.Print($"{LogPrefix} Unified terrain created successfully.");
     }
 
+    private async Task BuildPhase1UltraSidecarsAsync(
+        Node3D rootNode,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ,
+        List<ExclusionPolygon> exclusions,
+        List<Vector2[]> waterPolygons,
+        List<List<Vector2>> cartPaths,
+        List<Vector2> treePositions,
+        Dictionary<string, HoleConfig> holeInfo)
+    {
+        var terrain = rootNode.GetNodeOrNull<MeshInstance3D>("UnifiedTerrain");
+        if (terrain == null || string.IsNullOrEmpty(_activeCourseDirForPhase1))
+            return;
+
+        // 1. Collect agronomy vector geometry
+        var inputs = new SdfAgronomyMaskBuilder.AgronomyInputs
+        {
+            TreePositions = treePositions ?? new List<Vector2>()
+        };
+        var bunkerPolys = new List<Vector2[]>();
+        var greenSamplePts = new List<Vector2>();
+        foreach (var ex in exclusions)
+        {
+            if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+            switch (ex.GolfType)
+            {
+                case "green":
+                    inputs.Greens.Add(ex.Polygon);
+                    greenSamplePts.Add(new Vector2(ex.CenterX, ex.CenterY));
+                    greenSamplePts.Add(new Vector2(ex.CenterX + 3f, ex.CenterY));
+                    greenSamplePts.Add(new Vector2(ex.CenterX - 3f, ex.CenterY));
+                    greenSamplePts.Add(new Vector2(ex.CenterX, ex.CenterY + 3f));
+                    greenSamplePts.Add(new Vector2(ex.CenterX, ex.CenterY - 3f));
+                    break;
+                case "fairway": inputs.Fairways.Add(ex.Polygon); break;
+                case "tee": inputs.Tees.Add(ex.Polygon); break;
+                case "bunker":
+                    inputs.Bunkers.Add(ex.Polygon);
+                    bunkerPolys.Add(ex.Polygon);
+                    break;
+                case "water": inputs.Waters.Add(ex.Polygon); break;
+            }
+        }
+        foreach (var cp in cartPaths)
+        {
+            if (cp != null && cp.Count >= 2)
+                inputs.CartPaths.Add(cp.ToArray());
+        }
+
+        // 2. Slope histogram QA check on putting greens
+        if (greenSamplePts.Count > 0 && _unifiedTerrainSampler != null)
+        {
+            var hist = ElevationProviders.ComputeSlopeHistogram(
+                (wx, wz) => _unifiedTerrainSampler.SampleHeight(wx, wz),
+                greenSamplePts, 0.5f);
+            GD.Print($"{LogPrefix} Putting Green Slope QA: samples={hist.SampleCount}, mean={hist.MeanSlopePct:F2}%, p95={hist.P95SlopePct:F2}%, max={hist.MaxSlopePct:F2}%, <=4%={hist.PctUnder4Percent:F1}%, spikes>=10%={hist.SpikeCountOver10Pct}.");
+            terrain.SetMeta("green_slope_max_pct", hist.MaxSlopePct);
+            terrain.SetMeta("green_slope_spikes", hist.SpikeCountOver10Pct);
+        }
+
+        // 3. Build overhanging rolled-sod lip strips for carved 3D concave bunkers
+        if (bunkerPolys.Count > 0)
+        {
+            _ = CourseTerrainFeatures.BuildBunkerLipStripsNode(
+                rootNode, bunkerPolys,
+                (wx, wz) => SampleTerrainHeight(wx, wz, exclusions),
+                _activeGreenCenters);
+        }
+
+        // 4. Bake 4096^2 course-wide SDF agronomy masks + vector sidecar + Hole 1 2048^2 local clipmap
+        float span = MathF.Max(courseMaxX - courseMinX, courseMaxZ - courseMinZ);
+        int sdfSize = span > 800f ? 4096 : 2048;
+        string dir = _activeCourseDirForPhase1;
+        await Task.Run(() =>
+        {
+            var sdf = SdfAgronomyMaskBuilder.BakeSdfMaps(courseMinX, courseMaxX, courseMinZ, courseMaxZ, sdfSize, inputs);
+            SdfAgronomyMaskBuilder.SaveSdfMapsAsPng(
+                sdf,
+                Path.Combine(dir, "sdf_agronomy_a.png"),
+                Path.Combine(dir, "sdf_agronomy_b.png"));
+            SdfAgronomyMaskBuilder.SaveVectorsSidecar(Path.Combine(dir, "sdf_vectors.bin"), inputs);
+        });
+        terrain.SetMeta("sdf_agronomy_a_file", "sdf_agronomy_a.png");
+        terrain.SetMeta("sdf_agronomy_b_file", "sdf_agronomy_b.png");
+        terrain.SetMeta("sdf_vectors_file", "sdf_vectors.bin");
+
+        // Local 2048^2 Hole 1 clipmap centered around Hole 1 tee->forward window (~110m -> ~5.4cm/texel)
+        HoleConfig? hole1 = null;
+        if (!holeInfo.TryGetValue("1", out hole1) && !holeInfo.TryGetValue("Hole 01", out hole1) && !holeInfo.TryGetValue("Hole 1", out hole1))
+        {
+            hole1 = holeInfo.OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase).Select(kv => kv.Value).FirstOrDefault();
+        }
+        if (hole1 != null && hole1.HolePath != null && hole1.HolePath.Count > 0)
+        {
+            var startArr = hole1.HolePath[0];
+            Vector2 hStart = new Vector2(startArr[0], startArr[1]);
+            Vector2 hDir = new Vector2(0f, -1f);
+            if (hole1.HoleLocation != null && hole1.HoleLocation.Length >= 2)
+                hDir = hStart.DirectionTo(new Vector2(hole1.HoleLocation[0], hole1.HoleLocation[1]));
+            Vector2 clipCenter = hStart + hDir * 35.0f;
+            float halfClip = 55.0f; // 110m x 110m -> 5.37cm/texel
+            float cMinX = clipCenter.X - halfClip;
+            float cMaxX = clipCenter.X + halfClip;
+            float cMinZ = clipCenter.Y - halfClip;
+            float cMaxZ = clipCenter.Y + halfClip;
+            await Task.Run(() =>
+            {
+                var clip = SdfAgronomyMaskBuilder.BakeSdfMaps(cMinX, cMaxX, cMinZ, cMaxZ, 2048, inputs);
+                SdfAgronomyMaskBuilder.SaveSdfMapsAsPng(
+                    clip,
+                    Path.Combine(dir, "sdf_clipmap_a.png"),
+                    Path.Combine(dir, "sdf_clipmap_b.png"));
+
+                // Phase 2 Change 2.4: Bake per-hole 1024x1024 RG8 Mower-Lay Direction Field
+                var holeLine = new List<Vector2>();
+                foreach (var pt in hole1.HolePath)
+                {
+                    if (pt != null && pt.Length >= 2)
+                        holeLine.Add(new Vector2(pt[0], pt[1]));
+                }
+                if (hole1.HoleLocation != null && hole1.HoleLocation.Length >= 2)
+                    holeLine.Add(new Vector2(hole1.HoleLocation[0], hole1.HoleLocation[1]));
+                var mowerRg = MowerLayFieldBuilder.BakeFromSdf(clip, holeLine.ToArray(), MowerLayFieldBuilder.DefaultSize);
+                if (mowerRg.Length > 0)
+                    MowerLayFieldBuilder.SaveAsPng(mowerRg, MowerLayFieldBuilder.DefaultSize, Path.Combine(dir, "mower_lay_hole1.png"));
+            });
+            terrain.SetMeta("sdf_clipmap_a_file", "sdf_clipmap_a.png");
+            terrain.SetMeta("sdf_clipmap_b_file", "sdf_clipmap_b.png");
+            terrain.SetMeta("sdf_clipmap_bounds", new Vector4(cMinX, cMinZ, cMaxX - cMinX, cMaxZ - cMinZ));
+            terrain.SetMeta("mower_lay_clipmap_file", "mower_lay_hole1.png");
+            terrain.SetMeta("mower_lay_clipmap_bounds", new Vector4(cMinX, cMinZ, cMaxX - cMinX, cMaxZ - cMinZ));
+        }
+
+        // 5. De-lighted aerial orthophoto macro-tint (15-25% organic real-world turf variation)
+        if (_activeSatImageForPhase1 != null && !_activeSatImageForPhase1.IsEmpty())
+        {
+            var macroImg = SdfAgronomyMaskBuilder.BuildDelightedAerialMacroTint(_activeSatImageForPhase1, 1024);
+            if (macroImg != null)
+            {
+                macroImg.SavePng(Path.Combine(dir, "aerial_macro_tint.png"));
+                terrain.SetMeta("aerial_macro_tint_file", "aerial_macro_tint.png");
+            }
+        }
+
+        // 6. Real 20-30km Regional Background DEM Skirt (stitched to course edge heights)
+        try
+        {
+            var dem = await RegionalDemSkirt.FetchOrLoadRegionalDemAsync(
+                HttpClient, _activeCourseSlugForPhase1, dir,
+                _refLat, _refLon, _metersPerLat, _metersPerLon);
+            _lastRegionalDem = dem;
+            if (dem != null)
+            {
+                string? aerialPath = await RegionalDemSkirt.FetchOrLoadRegionalAerialDrapeAsync(
+                    HttpClient, dir, dem.LeftLon, dem.RightLon, dem.TopLat, dem.BottomLat, 1024);
+                float elevOff = _currentElevationMap?.Offset ?? 0f;
+                var (skirtNode, report) = RegionalDemSkirt.BuildSkirtNode(
+                    dem, courseMinX, courseMaxX, courseMinZ, courseMaxZ,
+                    _refLat, _refLon, _metersPerLat, _metersPerLon, elevOff,
+                    (wx, wz) => _unifiedTerrainSampler != null
+                        ? _unifiedTerrainSampler.SampleHeight(wx, wz)
+                        : GetHeightWithFeatures(wx, wz, exclusions),
+                    aerialDrapePath: aerialPath);
+                if (skirtNode != null)
+                {
+                    if (skirtNode.HasMeta("seam_bias"))
+                    {
+                        _lastRegionalSeamBias = (float)skirtNode.GetMeta("seam_bias").AsDouble();
+                    }
+                    skirtNode.SetMeta("continuity_passed", report.Passed);
+                    if (skirtNode.MaterialOverride is ShaderMaterial demMat)
+                    {
+                        var bp = BiomeClassifier.GetProfile(_activeCourseBiome);
+                        demMat.SetShaderParameter("forest_dark_col", bp.DemForestDark);
+                        demMat.SetShaderParameter("forest_mid_col", bp.DemForestMid);
+                        demMat.SetShaderParameter("meadow_col", bp.DemMeadow);
+                        demMat.SetShaderParameter("rock_dark_col", bp.DemRockDark);
+                        demMat.SetShaderParameter("rock_light_col", bp.DemRockLight);
+                    }
+                    rootNode.AddChild(skirtNode);
+                    skirtNode.Owner = rootNode;
+                    rootNode.SetMeta("has_regional_dem_skirt", true);
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            GD.PrintErr($"{LogPrefix} Regional DEM skirt skipped: {ex.Message}");
+        }
+
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+    }
+
+    /// <summary>
+    /// Helper for automated Phase 1 unit tests: verifies HGC2 codec, adaptive quadtree watertightness,
+    /// carved bunker/pond profiles, and Felzenszwalb exact SDF accuracy.
+    /// </summary>
+    public Godot.Collections.Dictionary VerifyPhase1Foundation()
+    {
+        var res = new Godot.Collections.Dictionary();
+
+        // 1. HGC2 1cm round-trip
+        int gw = 256, gh = 256;
+        float[] h = new float[gw * gh];
+        for (int y = 0; y < gh; y++)
+            for (int x = 0; x < gw; x++)
+                h[y * gw + x] = 650.0f + 12.5f * MathF.Sin(x * 0.04f) + 6.2f * MathF.Cos(y * 0.05f);
+        var grid = new Hgc2ElevationCache.Hgc2Grid
+        {
+            SectionType = Hgc2ElevationCache.SectionElevUltra,
+            Width = gw, Height = gh,
+            LeftLon = -116.78, RightLon = -116.74, TopLat = 47.68, BottomLat = 47.65,
+            IsLidar = true, SourceName = "USGS_3DEP_1m", Heights = h
+        };
+        byte[] enc = Hgc2ElevationCache.Encode(grid, Hgc2ElevationCache.DefaultUltraScaleMeters);
+        var dec = Hgc2ElevationCache.Decode(enc);
+        float maxErr = 999f;
+        if (dec != null)
+        {
+            maxErr = 0f;
+            for (int i = 0; i < h.Length; i++)
+                maxErr = MathF.Max(maxErr, MathF.Abs(h[i] - dec.Heights[i]));
+        }
+        res["hgc2_max_err_m"] = maxErr;
+        res["hgc2_bytes"] = enc.Length;
+        res["hgc2_raw_bytes"] = h.Length * 4;
+        res["hgc2_is_lidar"] = dec?.IsLidar ?? false;
+
+        // 2. Adaptive quadtree mesh with bunker & green
+        var greenPoly = new[] { new Vector2(-12, -12), new Vector2(12, -12), new Vector2(12, 12), new Vector2(-12, 12) };
+        var bunkerPoly = new[] { new Vector2(18, -8), new Vector2(30, -8), new Vector2(30, 8), new Vector2(18, 8) };
+        var feats = new List<AdaptiveTerrainMeshBuilder.FeatureBounds>
+        {
+            new() { Polygon = greenPoly, GolfType = "green", MinX = -12, MaxX = 12, MinZ = -12, MaxZ = 12 },
+            new() { Polygon = bunkerPoly, GolfType = "bunker", MinX = 18, MaxX = 30, MinZ = -8, MaxZ = 8 }
+        };
+        var bProf = CourseTerrainFeatures.ComputeBunkerProfile(bunkerPoly, 18, 30, -8, 8, new[] { Vector2.Zero });
+        float bunkerCenterOff = CourseTerrainFeatures.EvaluateCarvedBunkerOffset(new Vector2(24, 0), true, 6.0f, 6.0f, 8.0f, bProf, out _);
+        float pondDepth = CourseTerrainFeatures.EvaluateCarvedPondBedDepth(10.0f, 1500.0f);
+        var meshRes = AdaptiveTerrainMeshBuilder.Build(-48, 48, -48, 48, feats, (x, z) => MathF.Sin(x * 0.05f) * 0.4f, 64);
+        res["adaptive_verts"] = meshRes.VertexCount;
+        res["adaptive_tris"] = meshRes.TriangleCount;
+        res["adaptive_leaves"] = meshRes.LeafCount;
+        res["adaptive_finest_m"] = meshRes.FinestSpacingMeters;
+        res["bunker_center_offset_m"] = bunkerCenterOff;
+        res["pond_deep_depth_m"] = pondDepth;
+
+        // 3. Exact SDF check (green boundary = 0.0 -> ~128, deep inside > 128, far outside < 128)
+        var sdfIn = new SdfAgronomyMaskBuilder.AgronomyInputs();
+        sdfIn.Greens.Add(greenPoly);
+        sdfIn.Bunkers.Add(bunkerPoly);
+        var sdf = SdfAgronomyMaskBuilder.BakeSdfMaps(-48, 48, -48, 48, 256, sdfIn);
+        int midIdx = (128 * 256 + 128) * 4;
+        int outIdx = (20 * 256 + 20) * 4;
+        res["sdf_green_center_byte"] = sdf.RgbaA[midIdx];
+        res["sdf_green_outside_byte"] = sdf.RgbaA[outIdx];
+        res["sdf_size"] = sdf.Size;
+
+        // 4. Non-LiDAR provider chain excludes Open-Meteo
+        var providers = ElevationProviders.CreateDefaultProviders();
+        bool hasOpenMeteo = false;
+        foreach (var p in providers)
+            if (p.Name.Contains("OpenMeteo", StringComparison.OrdinalIgnoreCase)) hasOpenMeteo = true;
+        res["has_open_meteo_in_chain"] = hasOpenMeteo;
+        res["provider_count"] = providers.Count;
+        return res;
+    }
+
+    public Godot.Collections.Dictionary VerifyPhase2MowerLay()
+    {
+        bool ok = MowerLayFieldBuilder.VerifyMowerLaySelfTest(out int nonNeutral, out float minX, out float maxX);
+        return new Godot.Collections.Dictionary
+        {
+            { "ok", ok },
+            { "non_neutral_pixels", nonNeutral },
+            { "min_signed_x", minX },
+            { "max_signed_x", maxX },
+        };
+    }
+
     private static List<List<long>> AssembleRelationNodeChains(
-        OsmRelation rel, 
-        List<OsmWay> allWays, 
-        Dictionary<long, (double Lat, double Lon)> nodes)
+        OsmRelation rel,
+        List<OsmWay> allWays,
+        Dictionary<long, (double Lat, double Lon)> nodes,
+        HashSet<int>? openChainIndices = null)
     {
         var outerMemberWays = rel.Members
             .Where(m => m.Type == "way" && (m.Role == "outer" || string.IsNullOrEmpty(m.Role)))
@@ -11220,12 +13372,358 @@ public partial class OsmMapLoader : Node
             }
             else if (currentChain.Count >= 3)
             {
-                currentChain.Add(currentChain.First());
+                bool isLargeOpenChain = false;
+                if (openChainIndices != null &&
+                    nodes.TryGetValue(currentChain.First(), out var cFirst) &&
+                    nodes.TryGetValue(currentChain.Last(), out var cLast))
+                {
+                    double midLat = (cFirst.Lat + cLast.Lat) * 0.5;
+                    double dLatM = (cLast.Lat - cFirst.Lat) * 111320.0;
+                    double dLonM = (cLast.Lon - cFirst.Lon) * 111320.0 * Math.Max(0.2, Math.Cos(midLat * Math.PI / 180.0));
+                    if (dLatM * dLatM + dLonM * dLonM > 30.0 * 30.0)
+                    {
+                        isLargeOpenChain = true;
+                        openChainIndices.Add(resultChains.Count);
+                    }
+                }
+                if (!isLargeOpenChain)
+                {
+                    currentChain.Add(currentChain.First());
+                }
                 resultChains.Add(currentChain);
             }
         }
 
         return resultChains;
+    }
+
+    private void AddWaterPolygonFeature(
+        Node3D rootNode,
+        long wayId,
+        Vector2[] uniquePoints,
+        List<Vector2[]> waterPolygons,
+        List<ExclusionPolygon> exclusionPolygons)
+    {
+        if (uniquePoints == null || uniquePoints.Length < 3) return;
+        waterPolygons.Add(uniquePoints);
+        var waterExcl = new ExclusionPolygon(uniquePoints, "water", this);
+        exclusionPolygons.Add(waterExcl);
+        var indices = Geometry2D.TriangulatePolygon(uniquePoints);
+        if (indices.Length > 0)
+        {
+            float heightOffset = 0.0f; // Smooth level water surface at waterExcl.WaterLevel
+            Color color = new Color(0.12f, 0.36f, 0.72f); // Deep blue pond
+
+            var mesh = Create3DPolygonMesh(uniquePoints, indices, heightOffset, color, "water", exclusionPolygons, waterExcl.WaterLevel);
+            var meshInstance = new MeshInstance3D
+            {
+                Name = $"water_{wayId}",
+                Mesh = mesh
+            };
+            rootNode.AddChild(meshInstance);
+            meshInstance.Owner = rootNode;
+
+            var staticBody = new StaticBody3D { Name = $"water_Static_{wayId}" };
+            staticBody.SetMeta("surface_type", 2); // SurfaceType.Rough
+            staticBody.SetMeta("is_water", true);
+            staticBody.SetMeta("water_points", uniquePoints);
+
+            var colShape = new CollisionShape3D();
+            var concaveShape = new ConcavePolygonShape3D();
+            concaveShape.Data = mesh.GetFaces();
+            colShape.Shape = concaveShape;
+
+            staticBody.AddChild(colShape);
+            rootNode.AddChild(staticBody);
+            staticBody.Owner = rootNode;
+            colShape.Owner = rootNode;
+        }
+    }
+
+    private static bool IsBunkerPartOfPlaySurface(Vector2 bunkerCenter, List<ExclusionPolygon> exclusionPolygons)
+    {
+        const float playProximityMeters = 14.0f;
+        for (int i = 0; i < exclusionPolygons.Count; i++)
+        {
+            var ex = exclusionPolygons[i];
+            if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+            if (ex.GolfType != "green" && ex.GolfType != "fairway" && ex.GolfType != "tee") continue;
+            if (bunkerCenter.X < ex.MinX - playProximityMeters || bunkerCenter.X > ex.MaxX + playProximityMeters ||
+                bunkerCenter.Y < ex.MinY - playProximityMeters || bunkerCenter.Y > ex.MaxY + playProximityMeters)
+                continue;
+            if (PointInPolygon(bunkerCenter, ex.Polygon) || DistanceToPolygon(bunkerCenter, ex.Polygon) <= playProximityMeters)
+                return true;
+        }
+        return false;
+    }
+
+    private static List<Vector2> CollectGolfReferencePoints(
+        List<ExclusionPolygon> exclusionPolygons,
+        List<List<Vector2>> lineOfPlayPaths)
+    {
+        var pts = new List<Vector2>();
+        foreach (var ex in exclusionPolygons)
+        {
+            if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+            if (ex.GolfType != "fairway" && ex.GolfType != "green" && ex.GolfType != "tee") continue;
+            Vector2 c = Vector2.Zero;
+            int step = Math.Max(1, ex.Polygon.Length / 4);
+            for (int i = 0; i < ex.Polygon.Length; i++)
+            {
+                c += ex.Polygon[i];
+                if (i % step == 0) pts.Add(ex.Polygon[i]);
+            }
+            pts.Add(c / ex.Polygon.Length);
+        }
+        foreach (var path in lineOfPlayPaths)
+        {
+            for (int i = 0; i < path.Count - 1; i++)
+            {
+                pts.Add(path[i]);
+                pts.Add((path[i] + path[i + 1]) * 0.5f);
+            }
+            if (path.Count > 0) pts.Add(path[^1]);
+        }
+        return pts;
+    }
+
+    private static Vector2 ProjectPointToBoxPerimeter(Vector2 p, float minX, float maxX, float minZ, float maxZ)
+    {
+        float cx = Math.Clamp(p.X, minX, maxX);
+        float cz = Math.Clamp(p.Y, minZ, maxZ);
+        float dLeft = Math.Abs(cx - minX);
+        float dRight = Math.Abs(maxX - cx);
+        float dTop = Math.Abs(cz - minZ);
+        float dBottom = Math.Abs(maxZ - cz);
+        float m = Math.Min(Math.Min(dLeft, dRight), Math.Min(dTop, dBottom));
+        if (m == dLeft) return new Vector2(minX, cz);
+        if (m == dRight) return new Vector2(maxX, cz);
+        if (m == dTop) return new Vector2(cx, minZ);
+        return new Vector2(cx, maxZ);
+    }
+
+    private static Vector2 ExtendChainEndToBoxPerimeter(Vector2[] chain, bool fromStart, float minX, float maxX, float minZ, float maxZ)
+    {
+        Vector2 tip = fromStart ? chain[0] : chain[^1];
+        if (tip.X <= minX || tip.X >= maxX || tip.Y <= minZ || tip.Y >= maxZ)
+        {
+            return ProjectPointToBoxPerimeter(tip, minX, maxX, minZ, maxZ);
+        }
+
+        Vector2 dir = Vector2.Zero;
+        if (fromStart)
+        {
+            int lookIdx = Math.Min(chain.Length - 1, 3);
+            dir = tip - chain[lookIdx];
+            if (dir.LengthSquared() < 0.01f && chain.Length > 1) dir = tip - chain[1];
+        }
+        else
+        {
+            int lookIdx = Math.Max(0, chain.Length - 4);
+            dir = tip - chain[lookIdx];
+            if (dir.LengthSquared() < 0.01f && chain.Length > 1) dir = tip - chain[^2];
+        }
+        if (dir.LengthSquared() < 0.0001f)
+        {
+            return ProjectPointToBoxPerimeter(tip, minX, maxX, minZ, maxZ);
+        }
+        dir = dir.Normalized();
+
+        float bestT = float.MaxValue;
+        if (dir.X < -1e-5f) { float t = (minX - tip.X) / dir.X; if (t > 0f && t < bestT) bestT = t; }
+        else if (dir.X > 1e-5f) { float t = (maxX - tip.X) / dir.X; if (t > 0f && t < bestT) bestT = t; }
+        if (dir.Y < -1e-5f) { float t = (minZ - tip.Y) / dir.Y; if (t > 0f && t < bestT) bestT = t; }
+        else if (dir.Y > 1e-5f) { float t = (maxZ - tip.Y) / dir.Y; if (t > 0f && t < bestT) bestT = t; }
+
+        if (bestT < float.MaxValue * 0.5f)
+        {
+            Vector2 hit = tip + dir * bestT;
+            hit = new Vector2(Math.Clamp(hit.X, minX, maxX), Math.Clamp(hit.Y, minZ, maxZ));
+            bool crossesChain = false;
+            int skipStart = fromStart ? 0 : Math.Max(0, chain.Length - 2);
+            for (int i = 0; i < chain.Length - 1; i++)
+            {
+                if (Math.Abs(i - skipStart) <= 1) continue;
+                var segHit = Geometry2D.SegmentIntersectsSegment(tip, hit, chain[i], chain[i + 1]);
+                if (segHit.VariantType != Variant.Type.Nil)
+                {
+                    crossesChain = true;
+                    break;
+                }
+            }
+            if (!crossesChain) return hit;
+        }
+        return ProjectPointToBoxPerimeter(tip, minX, maxX, minZ, maxZ);
+    }
+
+    private static float PerimeterT(Vector2 p, float minX, float maxX, float minZ, float maxZ)
+    {
+        float w = maxX - minX;
+        float h = maxZ - minZ;
+        if (Math.Abs(p.Y - minZ) <= 0.05f) return p.X - minX;
+        if (Math.Abs(p.X - maxX) <= 0.05f) return w + (p.Y - minZ);
+        if (Math.Abs(p.Y - maxZ) <= 0.05f) return w + h + (maxX - p.X);
+        return 2f * w + h + (maxZ - p.Y);
+    }
+
+    /// <summary>
+    /// Closes an unclosed shoreline/boundary polyline cleanly around the non-golf side of an outer bounding
+    /// box and intersects with [courseMinX..courseMaxX, courseMinZ..courseMaxZ] so no straight closing chord
+    /// ever cuts across playable holes or open fields.
+    /// </summary>
+    public static List<Vector2[]> CloseAndClipOpenPolygon(
+        Vector2[] openChain,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ,
+        IReadOnlyList<Vector2> golfPoints,
+        IReadOnlyList<Vector2[]>? courseBoundaryPolys = null)
+    {
+        var empty = new List<Vector2[]>();
+        if (openChain == null || openChain.Length < 2) return empty;
+
+        var dedup = new List<Vector2>(openChain.Length);
+        for (int i = 0; i < openChain.Length; i++)
+        {
+            if (dedup.Count == 0 || dedup[^1].DistanceSquaredTo(openChain[i]) > 0.25f)
+                dedup.Add(openChain[i]);
+        }
+        if (dedup.Count >= 3 && dedup[0].DistanceSquaredTo(dedup[^1]) < 1.0f)
+            dedup.RemoveAt(dedup.Count - 1);
+        if (dedup.Count < 2) return empty;
+
+        float chainMinX = courseMinX, chainMaxX = courseMaxX, chainMinZ = courseMinZ, chainMaxZ = courseMaxZ;
+        foreach (var p in dedup)
+        {
+            if (p.X < chainMinX) chainMinX = p.X;
+            if (p.X > chainMaxX) chainMaxX = p.X;
+            if (p.Y < chainMinZ) chainMinZ = p.Y;
+            if (p.Y > chainMaxZ) chainMaxZ = p.Y;
+        }
+        float bigMinX = chainMinX - 500f;
+        float bigMaxX = chainMaxX + 500f;
+        float bigMinZ = chainMinZ - 500f;
+        float bigMaxZ = chainMaxZ + 500f;
+
+        var cleanArr = dedup.ToArray();
+        Vector2 bStart = ExtendChainEndToBoxPerimeter(cleanArr, true, bigMinX, bigMaxX, bigMinZ, bigMaxZ);
+        Vector2 bEnd = ExtendChainEndToBoxPerimeter(cleanArr, false, bigMinX, bigMaxX, bigMinZ, bigMaxZ);
+
+        float w = bigMaxX - bigMinX;
+        float h = bigMaxZ - bigMinZ;
+        float totalPerim = 2f * (w + h);
+        var corners = new Vector2[]
+        {
+            new Vector2(bigMaxX, bigMinZ),
+            new Vector2(bigMaxX, bigMaxZ),
+            new Vector2(bigMinX, bigMaxZ),
+            new Vector2(bigMinX, bigMinZ)
+        };
+        var cornerT = new float[] { w, w + h, 2f * w + h, 2f * w + 2f * h };
+        float tStart = PerimeterT(bStart, bigMinX, bigMaxX, bigMinZ, bigMaxZ);
+        float tEnd = PerimeterT(bEnd, bigMinX, bigMaxX, bigMinZ, bigMaxZ);
+
+        float cwSpan = (tStart - tEnd + totalPerim) % totalPerim;
+        var cwCorners = new List<(float dist, Vector2 pt)>();
+        var ccwCorners = new List<(float dist, Vector2 pt)>();
+        for (int c = 0; c < 4; c++)
+        {
+            float dCw = (cornerT[c] - tEnd + totalPerim) % totalPerim;
+            if (dCw > 0.1f && dCw < cwSpan - 0.1f)
+                cwCorners.Add((dCw, corners[c]));
+            float dCcw = (tEnd - cornerT[c] + totalPerim) % totalPerim;
+            float ccwSpan = (tEnd - tStart + totalPerim) % totalPerim;
+            if (dCcw > 0.1f && dCcw < ccwSpan - 0.1f)
+                ccwCorners.Add((dCcw, corners[c]));
+        }
+        cwCorners.Sort((a, b) => a.dist.CompareTo(b.dist));
+        ccwCorners.Sort((a, b) => a.dist.CompareTo(b.dist));
+
+        var courseRectPoly = new Vector2[]
+        {
+            new Vector2(courseMinX, courseMinZ),
+            new Vector2(courseMaxX, courseMinZ),
+            new Vector2(courseMaxX, courseMaxZ),
+            new Vector2(courseMinX, courseMaxZ)
+        };
+
+        List<Vector2[]> ClipCandidate(List<(float dist, Vector2 pt)> walkCorners)
+        {
+            var poly = new List<Vector2>(cleanArr.Length + 8) { bStart };
+            poly.AddRange(cleanArr);
+            poly.Add(bEnd);
+            foreach (var wc in walkCorners) poly.Add(wc.pt);
+            var clipped = Geometry2D.IntersectPolygons(poly.ToArray(), courseRectPoly);
+            var res = new List<Vector2[]>();
+            if (clipped != null)
+            {
+                foreach (var cp in clipped)
+                {
+                    if (cp.Length >= 3 && CourseTerrainFeatures.ComputePolygonArea(cp) >= 25f)
+                        res.Add(cp);
+                }
+            }
+            return res;
+        }
+
+        (double score, double area) ScoreOption(List<Vector2[]> parts)
+        {
+            int primaryHits = 0;
+            if (golfPoints != null)
+            {
+                foreach (var gp in golfPoints)
+                {
+                    for (int i = 0; i < parts.Count; i++)
+                    {
+                        if (PointInPolygon(gp, parts[i])) { primaryHits++; break; }
+                    }
+                }
+            }
+            int boundaryHits = 0;
+            if (courseBoundaryPolys != null && courseBoundaryPolys.Count > 0)
+            {
+                foreach (var bp in courseBoundaryPolys)
+                {
+                    if (bp == null || bp.Length < 3) continue;
+                    int step = Math.Max(1, bp.Length / 16);
+                    for (int k = 0; k < bp.Length; k += step)
+                    {
+                        for (int i = 0; i < parts.Count; i++)
+                        {
+                            if (PointInPolygon(bp[k], parts[i])) { boundaryHits++; break; }
+                        }
+                    }
+                }
+            }
+            double totalArea = 0;
+            for (int i = 0; i < parts.Count; i++)
+                totalArea += CourseTerrainFeatures.ComputePolygonArea(parts[i]);
+            return (primaryHits * 1000.0 + boundaryHits, totalArea);
+        }
+
+        var partsCw = ClipCandidate(cwCorners);
+        var partsCcw = ClipCandidate(ccwCorners);
+        var sCw = ScoreOption(partsCw);
+        var sCcw = ScoreOption(partsCcw);
+
+        if (sCw.score < sCcw.score - 0.5) return partsCw;
+        if (sCcw.score < sCw.score - 0.5) return partsCcw;
+        return sCw.area <= sCcw.area ? partsCw : partsCcw;
+    }
+
+    public Godot.Collections.Array<Vector2[]> CloseOpenWaterChainForTest(
+        Vector2[] openChain,
+        float minX,
+        float maxX,
+        float minZ,
+        float maxZ,
+        Vector2[] golfPoints)
+    {
+        var arr = new Godot.Collections.Array<Vector2[]>();
+        var res = CloseAndClipOpenPolygon(openChain, minX, maxX, minZ, maxZ, golfPoints);
+        foreach (var p in res) arr.Add(p);
+        return arr;
     }
 
     private static List<Vector2[]> AssembleRelationPolygons(
@@ -12972,10 +15470,35 @@ public partial class OsmMapLoader : Node
         public float MaxY;
     }
 
+    private Hgc2ElevationCache.Hgc2Grid? _lastRegionalDem;
+    private float _lastRegionalSeamBias;
+
+    private float GetHeightWithRegionalFallback(float x, float z)
+    {
+        if (_lastRegionalDem != null)
+        {
+            if (_currentElevationMap != null)
+            {
+                double lon = _refLon + x / _metersPerLon;
+                double lat = _refLat - z / _metersPerLat;
+                if (lon >= _currentElevationMap.LeftLon && lon <= _currentElevationMap.RightLon &&
+                    lat <= _currentElevationMap.TopLat && lat >= _currentElevationMap.BottomLat)
+                {
+                    return GetHeight(x, z);
+                }
+            }
+            return RegionalDemSkirt.SampleRegionalHeightWorld(
+                _lastRegionalDem, x, z, _refLat, _refLon, _metersPerLat, _metersPerLon,
+                _currentElevationMap?.Offset ?? 0f, _lastRegionalSeamBias);
+        }
+        return GetHeight(x, z);
+    }
+
     private sealed class PreparedBuilding
     {
         public Vector2[] Footprint = Array.Empty<Vector2>();
         public string BuildingType = "building"; // "clubhouse", "house", "building"
+        public bool IsHilltopDistant;
         public Dictionary<string, string> Tags = new();
         public Vector2 Centroid;
         public Vector2 ObbCenter;
@@ -13113,7 +15636,7 @@ public partial class OsmMapLoader : Node
         float clipMaxX = courseMaxX - 6f;
         float clipMinZ = courseMinZ + 6f;
         float clipMaxZ = courseMaxZ - 6f;
-        const float maxRoadDistOutsideBoundary = 240f;
+        const float maxRoadDistOutsideBoundary = 260f;
 
         Func<Vector2, bool> isInsideTerrainBounds = (p) =>
             p.X >= clipMinX && p.X <= clipMaxX && p.Y >= clipMinZ && p.Y <= clipMaxZ;
@@ -13557,6 +16080,7 @@ public partial class OsmMapLoader : Node
             .ToList();
 
         Vector2 courseCenter = new Vector2((courseMinX + courseMaxX) * 0.5f, (courseMinZ + courseMaxZ) * 0.5f);
+        int hillCount = 0;
 
         foreach (var raw in sortedRaw)
         {
@@ -13590,22 +16114,31 @@ public partial class OsmMapLoader : Node
             }
             Vector2 centroid = sum / footprint.Length;
 
-            if (minX < courseMinX + 8f || maxX > courseMaxX - 8f ||
-                minY < courseMinZ + 8f || maxY > courseMaxZ - 8f)
-                continue;
-
+            bool outsideCourseBounds = (centroid.X < courseMinX + 4f || centroid.X > courseMaxX - 4f ||
+                                      centroid.Y < courseMinZ + 4f || centroid.Y > courseMaxZ - 4f);
             float spanX = maxX - minX;
             float spanY = maxY - minY;
             if (spanX < 2.5f || spanY < 2.5f || spanX > 180f || spanY > 180f)
                 continue;
 
             float maxAllowedOutsideDist = raw.BuildingType == "clubhouse"
-                ? 240f
-                : (raw.BuildingType == "house" ? 200f : 190f);
+                ? 290f
+                : (raw.BuildingType == "house" ? 290f : 280f);
 
             float distToCourse = GetDistanceToCourseBoundary(centroid, courseBoundaryPolys, lineOfPlayPaths);
-            if (distToCourse > maxAllowedOutsideDist)
-                continue;
+            bool isHilltopDistant = false;
+            if (outsideCourseBounds || distToCourse > maxAllowedOutsideDist)
+            {
+                if (raw.BuildingType != "clubhouse" && distToCourse <= 2600f && hillCount < 450)
+                {
+                    isHilltopDistant = true;
+                    hillCount++;
+                }
+                else
+                {
+                    continue;
+                }
+            }
 
             // Deduplicate overlapping footprints
             bool duplicate = false;
@@ -13816,6 +16349,7 @@ public partial class OsmMapLoader : Node
             {
                 Footprint = footprint,
                 BuildingType = raw.BuildingType,
+                IsHilltopDistant = isHilltopDistant,
                 Tags = raw.Way?.Tags ?? new Dictionary<string, string>(),
                 Centroid = centroid,
                 ObbCenter = obbCenter,
@@ -13825,22 +16359,239 @@ public partial class OsmMapLoader : Node
                 HalfV = halfV,
                 FrontDir = -axisV,
                 BackDir = axisV,
-                BackyardPatioPolygon = patioPoly,
-                YardExclusionPolygon = yardExclPoly
+                BackyardPatioPolygon = isHilltopDistant ? null : patioPoly,
+                YardExclusionPolygon = isHilltopDistant ? Array.Empty<Vector2>() : yardExclPoly
             };
             result.Add(prep);
 
-            buildingExclusionPolygons.Add(footprint);
-            buildingExclusionPolygons.Add(yardExclPoly);
-            if (patioPoly != null)
+            if (!isHilltopDistant)
             {
-                buildingExclusionPolygons.Add(patioPoly);
-            }
+                buildingExclusionPolygons.Add(footprint);
+                buildingExclusionPolygons.Add(yardExclPoly);
+                if (patioPoly != null)
+                {
+                    buildingExclusionPolygons.Add(patioPoly);
+                }
 
-            exclusionPolygons.Add(new ExclusionPolygon(yardExclPoly, raw.BuildingType));
+                exclusionPolygons.Add(new ExclusionPolygon(yardExclPoly, raw.BuildingType));
+            }
         }
 
         return result;
+    }
+
+    private sealed class PreparedParkingLot
+    {
+        public Vector2[] Polygon = Array.Empty<Vector2>();
+        public Vector2 Center;
+        public float CenterY;
+        public Vector2 AxisU;
+        public Vector2 AxisV;
+        public float HalfU;
+        public float HalfV;
+    }
+
+    private List<PreparedParkingLot> PrepareParkingLots(
+        List<(OsmWay Way, List<Vector2> Points)> rawParkingWays,
+        float courseMinX,
+        float courseMaxX,
+        float courseMinZ,
+        float courseMaxZ,
+        List<ExclusionPolygon> exclusions)
+    {
+        var lots = new List<PreparedParkingLot>();
+        if (rawParkingWays == null || rawParkingWays.Count == 0) return lots;
+
+        foreach (var raw in rawParkingWays)
+        {
+            if (raw.Points == null || raw.Points.Count < 3) continue;
+            var polyList = new List<Vector2>();
+            for (int i = 0; i < raw.Points.Count; i++)
+            {
+                var pt = raw.Points[i];
+                if (polyList.Count == 0 || polyList[^1].DistanceSquaredTo(pt) > 0.25f)
+                    polyList.Add(pt);
+            }
+            if (polyList.Count > 2 && polyList[0].DistanceSquaredTo(polyList[^1]) < 0.5f)
+                polyList.RemoveAt(polyList.Count - 1);
+            if (polyList.Count < 3) continue;
+
+            var poly = polyList.ToArray();
+            float area = CourseTerrainFeatures.ComputePolygonArea(poly);
+            if (area < 35f || area > 85000f) continue;
+
+            Vector2 center = Vector2.Zero;
+            for (int i = 0; i < poly.Length; i++) center += poly[i];
+            center /= poly.Length;
+            if (center.X < courseMinX - 180f || center.X > courseMaxX + 180f ||
+                center.Y < courseMinZ - 180f || center.Y > courseMaxZ + 180f)
+                continue;
+
+            bool hitsGolfSurface = false;
+            foreach (var ex in exclusions)
+            {
+                if (ex.GolfType is not ("green" or "tee" or "fairway" or "bunker" or "water")) continue;
+                if (ex.Polygon == null || ex.Polygon.Length < 3) continue;
+                if (Geometry2D.IsPointInPolygon(center, ex.Polygon))
+                {
+                    hitsGolfSurface = true;
+                    break;
+                }
+            }
+            if (hitsGolfSurface) continue;
+
+            ComputeMinimumAreaObb(poly, out Vector2 obbCenter, out Vector2 axisU, out Vector2 axisV, out float halfU, out float halfV);
+            lots.Add(new PreparedParkingLot
+            {
+                Polygon = poly,
+                Center = obbCenter,
+                CenterY = GetHeight(obbCenter.X, obbCenter.Y),
+                AxisU = axisU,
+                AxisV = axisV,
+                HalfU = halfU,
+                HalfV = halfV
+            });
+        }
+        return lots;
+    }
+
+    private void CreateParkingLots(Node3D rootNode, List<PreparedParkingLot> lots, List<ExclusionPolygon> exclusions)
+    {
+        if (lots == null || lots.Count == 0) return;
+
+        var parkingRoot = new Node3D { Name = "OsmParkingLots" };
+        rootNode.AddChild(parkingRoot);
+        parkingRoot.Owner = rootNode;
+
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+        var colTris = new List<Vector3>();
+
+        Color asphaltCol = new Color(0.17f, 0.18f, 0.20f);
+        Color curbCol = new Color(0.76f, 0.75f, 0.72f);
+        Color stripeCol = new Color(0.92f, 0.90f, 0.80f);
+
+        foreach (var lot in lots)
+        {
+            var poly = lot.Polygon;
+            int[] tris = Geometry2D.TriangulatePolygon(poly);
+            if (tris == null || tris.Length < 3) continue;
+
+            var verts = new Vector3[poly.Length];
+            for (int i = 0; i < poly.Length; i++)
+            {
+                float h = GetHeight(poly[i].X, poly[i].Y);
+                verts[i] = new Vector3(poly[i].X, h + 0.045f, poly[i].Y);
+            }
+
+            Vector3 lotUp = Vector3.Up;
+            for (int i = 0; i + 2 < tris.Length; i += 3)
+            {
+                int i0 = tris[i], i1 = tris[i + 1], i2 = tris[i + 2];
+                Vector3 a = verts[i0], b = verts[i1], c = verts[i2];
+                if ((b - a).Cross(c - a).Y < 0f) (b, c) = (c, b);
+                st.SetColor(asphaltCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(a);
+                st.SetColor(asphaltCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(b);
+                st.SetColor(asphaltCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(c);
+                colTris.Add(a); colTris.Add(b); colTris.Add(c);
+            }
+
+            int n = poly.Length;
+            for (int i = 0; i < n; i++)
+            {
+                Vector2 p0 = poly[i];
+                Vector2 p1 = poly[(i + 1) % n];
+                Vector2 seg = p1 - p0;
+                float segLen = seg.Length();
+                if (segLen < 0.4f) continue;
+                Vector2 fwd = seg / segLen;
+                Vector2 outDir = new Vector2(fwd.Y, -fwd.X);
+                if (Geometry2D.IsPointInPolygon((p0 + p1) * 0.5f + outDir * 0.25f, poly))
+                    outDir = -outDir;
+
+                float y0 = GetHeight(p0.X, p0.Y) + 0.03f;
+                float y1 = GetHeight(p1.X, p1.Y) + 0.03f;
+                float curbH = 0.14f;
+                float curbW = 0.22f;
+                Vector3 i0b = new Vector3(p0.X, y0, p0.Y);
+                Vector3 i1b = new Vector3(p1.X, y1, p1.Y);
+                Vector3 i0t = i0b + new Vector3(0f, curbH, 0f);
+                Vector3 i1t = i1b + new Vector3(0f, curbH, 0f);
+                Vector3 o0t = i0t + new Vector3(outDir.X * curbW, 0f, outDir.Y * curbW);
+                Vector3 o1t = i1t + new Vector3(outDir.X * curbW, 0f, outDir.Y * curbW);
+                Vector3 o0b = i0b + new Vector3(outDir.X * curbW, -0.18f, outDir.Y * curbW);
+                Vector3 o1b = i1b + new Vector3(outDir.X * curbW, -0.18f, outDir.Y * curbW);
+                _outRef = (i0b + i1b) * 0.5f - Vector3.Up * 0.5f;
+                AddQuad(st, null, i0b, i1b, i1t, i0t, curbCol, MatStone);
+                AddQuad(st, null, i0t, i1t, o1t, o0t, curbCol, MatStone);
+                AddQuad(st, null, o0t, o1t, o1b, o0b, curbCol.Darkened(0.12f), MatStone);
+            }
+
+            float longHalf = MathF.Max(lot.HalfU, lot.HalfV);
+            float shortHalf = MathF.Min(lot.HalfU, lot.HalfV);
+            Vector2 longAxis = lot.HalfU >= lot.HalfV ? lot.AxisU : lot.AxisV;
+            Vector2 shortAxis = lot.HalfU >= lot.HalfV ? lot.AxisV : lot.AxisU;
+            float stallSpacing = 2.8f;
+            float stallDepth = 4.9f;
+            if (longHalf > 5.0f && shortHalf > 5.5f)
+            {
+                for (float rowOffset = -shortHalf + 2.5f; rowOffset <= shortHalf - 2.5f; rowOffset += 11.5f)
+                {
+                    for (float uPos = -longHalf + 2.2f; uPos <= longHalf - 2.2f; uPos += stallSpacing)
+                    {
+                        Vector2 sA = lot.Center + longAxis * uPos + shortAxis * (rowOffset - stallDepth * 0.5f);
+                        Vector2 sB = sA + shortAxis * stallDepth;
+                        if (!Geometry2D.IsPointInPolygon(sA, poly) || !Geometry2D.IsPointInPolygon(sB, poly))
+                            continue;
+                        float syA = GetHeight(sA.X, sA.Y) + 0.068f;
+                        float syB = GetHeight(sB.X, sB.Y) + 0.068f;
+                        Vector2 perp = longAxis * 0.06f;
+                        Vector3 v0 = new Vector3(sA.X - perp.X, syA, sA.Y - perp.Y);
+                        Vector3 v1 = new Vector3(sA.X + perp.X, syA, sA.Y + perp.Y);
+                        Vector3 v2 = new Vector3(sB.X + perp.X, syB, sB.Y + perp.Y);
+                        Vector3 v3 = new Vector3(sB.X - perp.X, syB, sB.Y - perp.Y);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v0);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v2);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v1);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v0);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v3);
+                        st.SetColor(stripeCol); st.SetUV2(Vector2.Zero); st.SetNormal(lotUp); st.AddVertex(v2);
+                    }
+                }
+            }
+        }
+
+        var mesh = st.Commit();
+        if (mesh != null && mesh.GetSurfaceCount() > 0)
+        {
+            var mi = new MeshInstance3D
+            {
+                Name = "ParkingLots_Mesh",
+                Mesh = mesh,
+                MaterialOverride = GetConcreteRoadMaterial(),
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            mi.SetMeta("is_parking_lot", true);
+            mi.AddToGroup("parking_lots");
+            parkingRoot.AddChild(mi);
+            mi.Owner = rootNode;
+
+            if (colTris.Count >= 3)
+            {
+                var sb = new StaticBody3D { Name = "ParkingLots_Static" };
+                sb.SetMeta("surface_type", (int)PhysicsEnums.SurfaceType.CartPath);
+                sb.SetMeta("is_parking_lot", true);
+                var cs = new CollisionShape3D
+                {
+                    Name = "CollisionShape3D",
+                    Shape = new ConcavePolygonShape3D { Data = colTris.ToArray() }
+                };
+                sb.AddChild(cs);
+                parkingRoot.AddChild(sb);
+                sb.Owner = rootNode;
+                cs.Owner = rootNode;
+            }
+        }
     }
 
     private StandardMaterial3D? _concreteRoadMaterial;
@@ -13913,11 +16664,14 @@ public partial class OsmMapLoader : Node
         float halfW = road.HalfWidth;
         float curbWidth = 0.20f;
         float skirtWidth = 0.45f;
-        float crownLift = 0.050f;
-        float gutterLift = 0.010f;
-        float edgeLift = 0.020f;
-        float curbLift = 0.150f; // 14cm vertical curb height above asphalt gutter
-        float skirtDrop = -0.08f;
+        float edgeInset = Math.Min(0.35f, halfW * 0.25f);
+        float midLat = halfW * 0.5f;
+        float crownLift = 0.056f;
+        float midLift = 0.044f;
+        float edgeLift = 0.032f;
+        float gutterLift = 0.024f;
+        float curbLift = 0.160f; // ~13.6cm vertical curb height above asphalt gutter
+        float skirtDrop = -0.06f;
 
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
@@ -13934,7 +16688,9 @@ public partial class OsmMapLoader : Node
         var leftCurbTop = new Vector3[n];
         var leftCurbGutter = new Vector3[n];
         var leftEdge = new Vector3[n];
+        var leftMid = new Vector3[n];
         var centerVerts = new Vector3[n];
+        var rightMid = new Vector3[n];
         var rightEdge = new Vector3[n];
         var rightCurbGutter = new Vector3[n];
         var rightCurbTop = new Vector3[n];
@@ -13945,6 +16701,10 @@ public partial class OsmMapLoader : Node
         var rightCurbFaceNormals = new Vector3[n];
         var arcLengths = new float[n];
         var junctionBlends = new float[n];
+
+        var rowOffsetNorm = new Vector2[n];
+        var rowLeftGutter2 = new Vector2[n];
+        var rowRightGutter2 = new Vector2[n];
 
         // Helper: 0 = normal roadway with raised concrete curb, 1 = flush asphalt inside intersection
         float SampleJunctionBlend(Vector2 pt2)
@@ -13957,7 +16717,7 @@ public partial class OsmMapLoader : Node
                 float rOuter = junctions[j].Radius + 2.2f;
                 if (d >= rOuter) continue;
                 float rInner = Mathf.Max(junctions[j].Radius - 0.35f, 0.5f);
-                float t = Mathf.Clamp((rOuter - d) / Mathf.Max(rOuter - rInner, 0.01f), 0f, 1f);
+                float t = Mathf.Clamp((rOuter - d) / Math.Max(rOuter - rInner, 0.01f), 0f, 1f);
                 float s = t * t * (3f - 2f * t);
                 if (s > maxBlend) maxBlend = s;
             }
@@ -13972,51 +16732,166 @@ public partial class OsmMapLoader : Node
 
             Vector2 prevDir = i > 0 ? (smoothPts[i] - smoothPts[i - 1]).Normalized() : (smoothPts[1] - smoothPts[0]).Normalized();
             Vector2 nextDir = i < n - 1 ? (smoothPts[i + 1] - smoothPts[i]).Normalized() : prevDir;
+            if (prevDir.LengthSquared() < 0.0001f) prevDir = nextDir.LengthSquared() > 0.0001f ? nextDir : Vector2.Right;
+            if (nextDir.LengthSquared() < 0.0001f) nextDir = prevDir;
             Vector2 prevNorm = new Vector2(-prevDir.Y, prevDir.X);
             Vector2 nextNorm = new Vector2(-nextDir.Y, nextDir.X);
             Vector2 miterSum = prevNorm + nextNorm;
             Vector2 normal2D = miterSum.LengthSquared() > 0.001f ? miterSum.Normalized() : nextNorm;
             float miterScale = Mathf.Min(1.0f / Mathf.Max(Mathf.Abs(normal2D.Dot(nextNorm)), 0.45f), 1.45f);
             Vector2 offsetNorm = normal2D * miterScale;
-            var normal3D = new Vector3(normal2D.X, 0f, normal2D.Y);
+            rowOffsetNorm[i] = offsetNorm;
 
             Vector2 c2 = smoothPts[i];
+            rowLeftGutter2[i] = c2 - offsetNorm * halfW;
+            rowRightGutter2[i] = c2 + offsetNorm * halfW;
+        }
+
+        // Anti-fold clamp across sharp corners so inner curbs/edges never invert backward into giant triangles
+        for (int i = 1; i < n; i++)
+        {
+            Vector2 seg = smoothPts[i] - smoothPts[i - 1];
+            if (seg.LengthSquared() < 0.0001f) continue;
+            Vector2 segDir = seg.Normalized();
+            Vector2 segNorm = new Vector2(-segDir.Y, segDir.X);
+            if ((rowLeftGutter2[i] - rowLeftGutter2[i - 1]).Dot(segDir) < 0f)
+            {
+                rowOffsetNorm[i] = segNorm;
+                rowLeftGutter2[i] = smoothPts[i] - segNorm * halfW;
+                rowRightGutter2[i] = smoothPts[i] + segNorm * halfW;
+            }
+            if ((rowRightGutter2[i] - rowRightGutter2[i - 1]).Dot(segDir) < 0f)
+            {
+                rowOffsetNorm[i] = segNorm;
+                rowLeftGutter2[i] = smoothPts[i] - segNorm * halfW;
+                rowRightGutter2[i] = smoothPts[i] + segNorm * halfW;
+            }
+        }
+
+        for (int i = 0; i < n; i++)
+        {
+            Vector2 c2 = smoothPts[i];
+            Vector2 offsetNorm = rowOffsetNorm[i];
+            Vector2 normal2D = offsetNorm.Normalized();
+            var normal3D = new Vector3(normal2D.X, 0f, normal2D.Y);
+
             float jBlend = SampleJunctionBlend(c2);
             junctionBlends[i] = jBlend;
             float effCurbLift = Mathf.Lerp(curbLift, edgeLift, jBlend);
-            float effSkirtDrop = Mathf.Lerp(skirtDrop, 0.005f, jBlend);
+            float effSkirtDrop = Mathf.Lerp(skirtDrop, 0.01f, jBlend);
+            float minCurbStep = Mathf.Lerp(curbLift - gutterLift, 0f, jBlend);
 
-            Vector2 lGutter2 = c2 - offsetNorm * halfW;
-            Vector2 rGutter2 = c2 + offsetNorm * halfW;
+            Vector2 lGutter2 = rowLeftGutter2[i];
+            Vector2 rGutter2 = rowRightGutter2[i];
             Vector2 lTop2 = c2 - offsetNorm * (halfW + 0.03f);
             Vector2 rTop2 = c2 + offsetNorm * (halfW + 0.03f);
             Vector2 lBack2 = c2 - offsetNorm * (halfW + curbWidth);
             Vector2 rBack2 = c2 + offsetNorm * (halfW + curbWidth);
-            Vector2 lEdge2 = c2 - offsetNorm * (halfW - 0.35f);
-            Vector2 rEdge2 = c2 + offsetNorm * (halfW - 0.35f);
+            Vector2 lEdge2 = c2 - offsetNorm * (halfW - edgeInset);
+            Vector2 rEdge2 = c2 + offsetNorm * (halfW - edgeInset);
+            Vector2 lMid2 = c2 - offsetNorm * midLat;
+            Vector2 rMid2 = c2 + offsetNorm * midLat;
             Vector2 lSkirt2 = c2 - offsetNorm * (halfW + curbWidth + skirtWidth);
             Vector2 rSkirt2 = c2 + offsetNorm * (halfW + curbWidth + skirtWidth);
 
-            float hc = GetHeightWithFeatures(c2.X, c2.Y, exclusions);
-            float hl = GetHeightWithFeatures(lGutter2.X, lGutter2.Y, exclusions);
-            float hr = GetHeightWithFeatures(rGutter2.X, rGutter2.Y, exclusions);
-            float baseH = Math.Max(hc, (hl + hr) * 0.5f);
+            // Sample exact terrain triangle surface independently at every cross-section column
+            // so roads hug cross-slopes, hills, and valleys flush with zero buried asphalt or floating edges.
+            float hC = SampleTerrainHeight(c2.X, c2.Y, exclusions);
+            float hLMid = SampleTerrainHeight(lMid2.X, lMid2.Y, exclusions);
+            float hRMid = SampleTerrainHeight(rMid2.X, rMid2.Y, exclusions);
+            float hLEdge = SampleTerrainHeight(lEdge2.X, lEdge2.Y, exclusions);
+            float hREdge = SampleTerrainHeight(rEdge2.X, rEdge2.Y, exclusions);
+            float hLGutter = SampleTerrainHeight(lGutter2.X, lGutter2.Y, exclusions);
+            float hRGutter = SampleTerrainHeight(rGutter2.X, rGutter2.Y, exclusions);
+            float hLTop = SampleTerrainHeight(lTop2.X, lTop2.Y, exclusions);
+            float hRTop = SampleTerrainHeight(rTop2.X, rTop2.Y, exclusions);
+            float hLBack = SampleTerrainHeight(lBack2.X, lBack2.Y, exclusions);
+            float hRBack = SampleTerrainHeight(rBack2.X, rBack2.Y, exclusions);
+            float hLSkirt = SampleTerrainHeight(lSkirt2.X, lSkirt2.Y, exclusions);
+            float hRSkirt = SampleTerrainHeight(rSkirt2.X, rSkirt2.Y, exclusions);
 
-            centerVerts[i] = new Vector3(c2.X, baseH + crownLift, c2.Y);
-            leftEdge[i] = new Vector3(lEdge2.X, baseH + edgeLift, lEdge2.Y);
-            rightEdge[i] = new Vector3(rEdge2.X, baseH + edgeLift, rEdge2.Y);
-            leftCurbGutter[i] = new Vector3(lGutter2.X, baseH + gutterLift, lGutter2.Y);
-            rightCurbGutter[i] = new Vector3(rGutter2.X, baseH + gutterLift, rGutter2.Y);
-            leftCurbTop[i] = new Vector3(lTop2.X, baseH + effCurbLift, lTop2.Y);
-            rightCurbTop[i] = new Vector3(rTop2.X, baseH + effCurbLift, rTop2.Y);
-            leftCurbBack[i] = new Vector3(lBack2.X, baseH + effCurbLift, lBack2.Y);
-            rightCurbBack[i] = new Vector3(rBack2.X, baseH + effCurbLift, rBack2.Y);
-            leftSkirt[i] = new Vector3(lSkirt2.X, Mathf.Lerp(GetHeightWithFeatures(lSkirt2.X, lSkirt2.Y, exclusions) + effSkirtDrop, baseH + gutterLift, jBlend), lSkirt2.Y);
-            rightSkirt[i] = new Vector3(rSkirt2.X, Mathf.Lerp(GetHeightWithFeatures(rSkirt2.X, rSkirt2.Y, exclusions) + effSkirtDrop, baseH + gutterLift, jBlend), rSkirt2.Y);
+            float yLGutter = hLGutter + gutterLift;
+            float yRGutter = hRGutter + gutterLift;
+
+            centerVerts[i] = new Vector3(c2.X, hC + crownLift, c2.Y);
+            leftMid[i] = new Vector3(lMid2.X, hLMid + midLift, lMid2.Y);
+            rightMid[i] = new Vector3(rMid2.X, hRMid + midLift, rMid2.Y);
+            leftEdge[i] = new Vector3(lEdge2.X, hLEdge + edgeLift, lEdge2.Y);
+            rightEdge[i] = new Vector3(rEdge2.X, hREdge + edgeLift, rEdge2.Y);
+            leftCurbGutter[i] = new Vector3(lGutter2.X, yLGutter, lGutter2.Y);
+            rightCurbGutter[i] = new Vector3(rGutter2.X, yRGutter, rGutter2.Y);
+            leftCurbTop[i] = new Vector3(lTop2.X, Math.Max(hLTop + effCurbLift, yLGutter + minCurbStep), lTop2.Y);
+            rightCurbTop[i] = new Vector3(rTop2.X, Math.Max(hRTop + effCurbLift, yRGutter + minCurbStep), rTop2.Y);
+            leftCurbBack[i] = new Vector3(lBack2.X, Math.Max(hLBack + effCurbLift, yLGutter + minCurbStep), lBack2.Y);
+            rightCurbBack[i] = new Vector3(rBack2.X, Math.Max(hRBack + effCurbLift, yRGutter + minCurbStep), rBack2.Y);
+            leftSkirt[i] = new Vector3(lSkirt2.X, Mathf.Lerp(hLSkirt + effSkirtDrop, hLSkirt + gutterLift, jBlend), lSkirt2.Y);
+            rightSkirt[i] = new Vector3(rSkirt2.X, Mathf.Lerp(hRSkirt + effSkirtDrop, hRSkirt + gutterLift, jBlend), rSkirt2.Y);
 
             // Inward-facing curb face normals smoothly flatten to upward asphalt normal inside intersections
             leftCurbFaceNormals[i] = (normal3D + Vector3.Up * 0.15f).Normalized().Lerp(Vector3.Up, jBlend).Normalized();
             rightCurbFaceNormals[i] = (-normal3D + Vector3.Up * 0.15f).Normalized().Lerp(Vector3.Up, jBlend).Normalized();
+        }
+
+        // 2-pass exact convex-crease midpoint & quarter-point clearance lift across all 6 asphalt lane strips
+        // so sharp terrain triangle ridges can never poke grass up through the road surface.
+        Vector3[][] roadCols = { leftCurbGutter, leftEdge, leftMid, centerVerts, rightMid, rightEdge, rightCurbGutter };
+        const int roadColCount = 7;
+        for (int pass = 0; pass < 2; pass++)
+        {
+            var lifts = new float[n, roadColCount];
+            for (int i = 0; i < n - 1; i++)
+            {
+                for (int c = 0; c < roadColCount - 1; c++)
+                {
+                    void CheckSpan(int rA, int cA, int rB, int cB, float minClear)
+                    {
+                        Vector3 va = roadCols[cA][rA];
+                        Vector3 vb = roadCols[cB][rB];
+                        for (int s = 1; s <= 3; s++)
+                        {
+                            float t = s * 0.25f;
+                            float mx = Mathf.Lerp(va.X, vb.X, t);
+                            float mz = Mathf.Lerp(va.Z, vb.Z, t);
+                            float my = Mathf.Lerp(va.Y, vb.Y, t);
+                            float deficit = (SampleTerrainHeight(mx, mz, exclusions) + minClear) - my;
+                            if (deficit > 0f)
+                            {
+                                if (deficit > lifts[rA, cA]) lifts[rA, cA] = deficit;
+                                if (deficit > lifts[rB, cB]) lifts[rB, cB] = deficit;
+                            }
+                        }
+                    }
+
+                    CheckSpan(i, c, i + 1, c, c == 0 ? 0.020f : 0.028f);
+                    CheckSpan(i, c + 1, i + 1, c + 1, c == roadColCount - 2 ? 0.020f : 0.028f);
+                    CheckSpan(i, c, i, c + 1, 0.026f);
+                    CheckSpan(i + 1, c, i + 1, c + 1, 0.026f);
+                    CheckSpan(i, c, i + 1, c + 1, 0.028f);
+                    CheckSpan(i, c + 1, i + 1, c, 0.028f);
+                }
+            }
+            for (int i = 0; i < n; i++)
+            {
+                for (int c = 0; c < roadColCount; c++)
+                {
+                    float lift = lifts[i, c];
+                    if (lift > 0f)
+                    {
+                        roadCols[c][i].Y += lift;
+                    }
+                }
+                // Keep concrete curb raised cleanly above gutter whenever gutter lifts on convex crests
+                if (lifts[i, 0] > 0f)
+                {
+                    leftCurbTop[i].Y += lifts[i, 0];
+                    leftCurbBack[i].Y += lifts[i, 0];
+                }
+                if (lifts[i, roadColCount - 1] > 0f)
+                {
+                    rightCurbTop[i].Y += lifts[i, roadColCount - 1];
+                    rightCurbBack[i].Y += lifts[i, roadColCount - 1];
+                }
+            }
         }
 
         Action<Vector3, Color, Vector2, Vector3, Vector3, Color, Vector2, Vector3, Vector3, Color, Vector2, Vector3> addRoadTri =
@@ -14042,7 +16917,7 @@ public partial class OsmMapLoader : Node
                 addRoadTri(b0, colB, new Vector2(uB, v0), normB, b1, colB, new Vector2(uB, v1), normB, a1, colA, new Vector2(uA, v1), normA);
             };
 
-        var collisionTriangles = new List<Vector3>((n - 1) * 24);
+        var collisionTriangles = new List<Vector3>((n - 1) * 48);
         Action<Vector3, Vector3, Vector3, Vector3> addCollisionQuad = (a0, b0, a1, b1) =>
         {
             collisionTriangles.Add(a0); collisionTriangles.Add(b0); collisionTriangles.Add(a1);
@@ -14053,9 +16928,11 @@ public partial class OsmMapLoader : Node
         float uBackL = -(halfW + curbWidth);
         float uTopL = -(halfW + 0.03f);
         float uGutterL = -halfW;
-        float uEdgeL = -(halfW - 0.35f);
+        float uEdgeL = -(halfW - edgeInset);
+        float uMidL = -midLat;
         float uCenter = 0f;
-        float uEdgeR = +(halfW - 0.35f);
+        float uMidR = +midLat;
+        float uEdgeR = +(halfW - edgeInset);
         float uGutterR = +halfW;
         float uTopR = +(halfW + 0.03f);
         float uBackR = +(halfW + curbWidth);
@@ -14084,7 +16961,7 @@ public partial class OsmMapLoader : Node
             addStripQuad(leftCurbBack[i], leftCurbTop[i], leftCurbBack[i + 1], leftCurbTop[i + 1],
                 curbCol, curbCol, effUBackL, effUTopL, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 3. Left curb vertical face (14cm step down into gutter, flush at intersections)
+            // 3. Left curb vertical face (step down into gutter, flush at intersections)
             addStripQuad(leftCurbTop[i], leftCurbGutter[i], leftCurbTop[i + 1], leftCurbGutter[i + 1],
                 curbCol, curbCol, effUTopL, uGutterL, leftCurbFaceNormals[i], leftCurbFaceNormals[i + 1], v0, v1);
 
@@ -14092,19 +16969,23 @@ public partial class OsmMapLoader : Node
             addStripQuad(leftCurbGutter[i], leftEdge[i], leftCurbGutter[i + 1], leftEdge[i + 1],
                 asphaltDark, asphaltLane, uGutterL, uEdgeL, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 5. Left driving lane to centerline
-            addStripQuad(leftEdge[i], centerVerts[i], leftEdge[i + 1], centerVerts[i + 1],
-                asphaltLane, asphaltDark, uEdgeL, uCenter, Vector3.Up, Vector3.Up, v0, v1);
+            // 5. Left driving lane outer -> mid -> centerline
+            addStripQuad(leftEdge[i], leftMid[i], leftEdge[i + 1], leftMid[i + 1],
+                asphaltLane, asphaltLane, uEdgeL, uMidL, Vector3.Up, Vector3.Up, v0, v1);
+            addStripQuad(leftMid[i], centerVerts[i], leftMid[i + 1], centerVerts[i + 1],
+                asphaltLane, asphaltDark, uMidL, uCenter, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 6. Centerline to right driving lane
-            addStripQuad(centerVerts[i], rightEdge[i], centerVerts[i + 1], rightEdge[i + 1],
-                asphaltDark, asphaltLane, uCenter, uEdgeR, Vector3.Up, Vector3.Up, v0, v1);
+            // 6. Centerline -> mid -> right driving lane outer
+            addStripQuad(centerVerts[i], rightMid[i], centerVerts[i + 1], rightMid[i + 1],
+                asphaltDark, asphaltLane, uCenter, uMidR, Vector3.Up, Vector3.Up, v0, v1);
+            addStripQuad(rightMid[i], rightEdge[i], rightMid[i + 1], rightEdge[i + 1],
+                asphaltLane, asphaltLane, uMidR, uEdgeR, Vector3.Up, Vector3.Up, v0, v1);
 
             // 7. Right white lane edge line to asphalt gutter
             addStripQuad(rightEdge[i], rightCurbGutter[i], rightEdge[i + 1], rightCurbGutter[i + 1],
                 asphaltLane, asphaltDark, uEdgeR, uGutterR, Vector3.Up, Vector3.Up, v0, v1);
 
-            // 8. Right curb vertical face (14cm rise from gutter to curb top, flush at intersections)
+            // 8. Right curb vertical face (rise from gutter to curb top, flush at intersections)
             addStripQuad(rightCurbGutter[i], rightCurbTop[i], rightCurbGutter[i + 1], rightCurbTop[i + 1],
                 curbCol, curbCol, uGutterR, effUTopR, rightCurbFaceNormals[i], rightCurbFaceNormals[i + 1], v0, v1);
 
@@ -14119,21 +17000,26 @@ public partial class OsmMapLoader : Node
                     curbCol, skirtGrass, effUBackR, uSkirtR, Vector3.Up, Vector3.Up, v0, v1);
             }
 
-            // Collision geometry covers the entire road surface and curb decks
+            // Collision geometry matches the conformed road surface and curb decks 1:1
             addCollisionQuad(leftCurbBack[i], leftCurbTop[i], leftCurbBack[i + 1], leftCurbTop[i + 1]);
-            addCollisionQuad(leftCurbTop[i], centerVerts[i], leftCurbTop[i + 1], centerVerts[i + 1]);
-            addCollisionQuad(centerVerts[i], rightCurbTop[i], centerVerts[i + 1], rightCurbTop[i + 1]);
+            addCollisionQuad(leftCurbTop[i], leftCurbGutter[i], leftCurbTop[i + 1], leftCurbGutter[i + 1]);
+            addCollisionQuad(leftCurbGutter[i], leftEdge[i], leftCurbGutter[i + 1], leftEdge[i + 1]);
+            addCollisionQuad(leftEdge[i], leftMid[i], leftEdge[i + 1], leftMid[i + 1]);
+            addCollisionQuad(leftMid[i], centerVerts[i], leftMid[i + 1], centerVerts[i + 1]);
+            addCollisionQuad(centerVerts[i], rightMid[i], centerVerts[i + 1], rightMid[i + 1]);
+            addCollisionQuad(rightMid[i], rightEdge[i], rightMid[i + 1], rightEdge[i + 1]);
+            addCollisionQuad(rightEdge[i], rightCurbGutter[i], rightEdge[i + 1], rightCurbGutter[i + 1]);
+            addCollisionQuad(rightCurbGutter[i], rightCurbTop[i], rightCurbGutter[i + 1], rightCurbTop[i + 1]);
             addCollisionQuad(rightCurbTop[i], rightCurbBack[i], rightCurbTop[i + 1], rightCurbBack[i + 1]);
         }
 
-        // Add smooth rounded asphalt end-caps at road termini/junctions so T-junctions & dead-ends never chop flat
+        // Add smooth rounded asphalt end-caps conformed individually to terrain at road termini/junctions
         void AddRoadRoundedApron(int endRow, Vector2 outDir, float vCoord)
         {
             const int capSegs = 6;
             Vector2 c2 = smoothPts[endRow];
             Vector2 rDir = new Vector2(-outDir.Y, outDir.X);
             Vector3 cVert = centerVerts[endRow];
-            float rimY = (leftCurbGutter[endRow].Y + rightCurbGutter[endRow].Y) * 0.5f;
             float capR = halfW + 0.02f;
 
             for (int s = 0; s < capSegs; s++)
@@ -14142,8 +17028,8 @@ public partial class OsmMapLoader : Node
                 float a1 = -Mathf.Pi * 0.5f + Mathf.Pi * ((s + 1) / (float)capSegs);
                 Vector2 p0 = c2 + (outDir * Mathf.Cos(a0) + rDir * Mathf.Sin(a0)) * capR;
                 Vector2 p1 = c2 + (outDir * Mathf.Cos(a1) + rDir * Mathf.Sin(a1)) * capR;
-                Vector3 v0p = new Vector3(p0.X, rimY, p0.Y);
-                Vector3 v1p = new Vector3(p1.X, rimY, p1.Y);
+                Vector3 v0p = new Vector3(p0.X, SampleTerrainHeight(p0.X, p0.Y, exclusions) + gutterLift, p0.Y);
+                Vector3 v1p = new Vector3(p1.X, SampleTerrainHeight(p1.X, p1.Y, exclusions) + gutterLift, p1.Y);
                 addRoadTri(cVert, asphaltDark, new Vector2(uCenter, vCoord), Vector3.Up,
                     v0p, asphaltDark, new Vector2(uEdgeR * 0.9f, vCoord), Vector3.Up,
                     v1p, asphaltDark, new Vector2(uEdgeR * 0.9f, vCoord), Vector3.Up);
@@ -14208,58 +17094,35 @@ public partial class OsmMapLoader : Node
             AlbedoTexture = CreateBuildingDetailTexture(),
             Uv1Triplanar = true,
             Uv1WorldTriplanar = true,
-            Uv1TriplanarSharpness = 8.0f,
-            Uv1Scale = new Vector3(0.25f, 0.25f, 0.25f),
+            Uv1TriplanarSharpness = 6.0f,
+            Uv1Scale = new Vector3(0.32f, 0.32f, 0.32f),
             TextureFilter = BaseMaterial3D.TextureFilterEnum.LinearWithMipmapsAnisotropic,
             CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-            Roughness = 0.80f,
-            Metallic = 0.0f
+            Roughness = 0.85f,
+            Metallic = 0.0f,
+            MetallicSpecular = 0.25f
         };
         return _buildingVertexColorMaterial;
     }
 
     /// <summary>
-    /// Procedural grayscale horizontal lap siding texture (continuous overlapping lap boards with
-    /// realistic drop shadows, bevel highlights, and wood grain) tinted by per-vertex siding colors.
-    /// Eliminates the old mono-white checkerboard/brick look.
+    /// Subtle fine architectural surface grain texture (brick/stone/plaster micro-variation)
+    /// tinted by per-vertex linear PBR colors for High/Medium fallback without harsh stripes
+    /// cutting across roofs or glazing.
     /// </summary>
     private static ImageTexture CreateBuildingDetailTexture()
     {
         const int size = 256;
         var img = Image.CreateEmpty(size, size, true, Image.Format.Rgba8);
         var rnd = new Random(4242);
-        const int courseH = 16; // 16 horizontal lap boards per tile
         for (int y = 0; y < size; y++)
         {
-            int course = y / courseH;
-            int inCourse = y % courseH; // 0 (top of lap board) to 15 (bottom overlap lip)
-            float courseVariation = 0.97f + (float)((course * 47) % 7) * 0.01f;
-
-            // Lap siding profile: board slopes outward toward the bottom, casting a shadow below
-            float lapProfile = 0.92f + ((float)inCourse / (courseH - 1)) * 0.10f;
-
+            float rowBand = 0.97f + 0.03f * MathF.Sin(y * (MathF.PI * 2f / 32f));
             for (int x = 0; x < size; x++)
             {
-                float v = courseVariation * lapProfile;
-
-                // Deep horizontal drop-shadow line where upper board laps over lower board
-                if (inCourse >= courseH - 2)
-                {
-                    v *= 0.65f;
-                }
-                // Crisp highlight along the exposed bottom drip edge
-                else if (inCourse == courseH - 3)
-                {
-                    v *= 1.06f;
-                }
-                else if (inCourse == 0)
-                {
-                    v *= 0.90f;
-                }
-
-                // Fine horizontal wood/vinyl grain along the siding plank
-                float grain = (float)rnd.NextDouble() * 0.06f - 0.03f;
-                v = Math.Clamp(v + grain, 0.1f, 1.0f);
+                float micro = (float)rnd.NextDouble() * 0.07f - 0.035f;
+                float coarse = 0.02f * MathF.Sin(x * 0.12f) * MathF.Cos(y * 0.15f);
+                float v = Math.Clamp(rowBand + micro + coarse, 0.84f, 1.0f);
                 img.SetPixel(x, y, new Color(v, v, v, 1f));
             }
         }
@@ -14272,7 +17135,40 @@ public partial class OsmMapLoader : Node
     private static Vector3 _outRef = Vector3.Zero;
     private static Vector2 _bldCenter2D = Vector2.Zero;
 
-    private static void AddTri(SurfaceTool st, List<Vector3>? colTris, Vector3 a, Vector3 b, Vector3 c, Color color)
+    // Explicit Phase 6 Building Material IDs encoded into UV2.x * 16.0 (read by building_ultra.gdshader)
+    private const int MatDefault = 0;
+    private const int MatRoofSlate = 1;
+    private const int MatRoofShingle = 2;
+    private const int MatBrick = 3;
+    private const int MatStone = 4;
+    private const int MatTimberSiding = 5;
+    private const int MatStucco = 6;
+    private const int MatTrim = 7;
+    private const int MatCopper = 8;
+    private const int MatWindowGlass = 9;
+    private const int MatShutter = 10;
+    private const int MatRoofMetal = 11;
+    private const int MatGarageDoor = 12;
+    private const int MatEntryDoor = 13;
+    private const int MatFlatRoof = 14;
+    private static int _activeBuildingMatId = 0;
+
+    private static int InferFallbackMatId(Color c, Vector3 n)
+    {
+        float luma = 0.299f * c.R + 0.587f * c.G + 0.114f * c.B;
+        bool isRoof = n.Y > 0.26f;
+        bool isVert = MathF.Abs(n.Y) <= 0.35f;
+        if (isVert && c.B > c.R * 1.48f && c.B > c.G * 1.16f && luma < 0.30f) return MatWindowGlass;
+        if (isRoof && c.G > c.R + 0.04f && c.B > c.R + 0.03f) return MatCopper;
+        if (isVert && c.G > c.R + 0.04f && luma < 0.34f) return MatShutter;
+        if (luma > 0.72f && MathF.Abs(c.R - c.B) < 0.09f) return MatTrim;
+        if (isVert && luma >= 0.16f && luma <= 0.37f && c.R >= c.B * 0.88f) return MatStone;
+        if (isVert && c.R > c.G * 1.18f && c.R > c.B * 1.32f) return MatBrick;
+        if (isRoof) return luma < 0.19f ? MatRoofSlate : MatRoofShingle;
+        return luma > 0.52f ? MatStucco : MatTimberSiding;
+    }
+
+    private static void AddTri(SurfaceTool st, List<Vector3>? colTris, Vector3 a, Vector3 b, Vector3 c, Color color, int matId = -1)
     {
         Vector3 n = (b - a).Cross(c - a);
         if (n.LengthSquared() < 0.000001f) return;
@@ -14284,13 +17180,18 @@ public partial class OsmMapLoader : Node
             n = -n;
         }
         n = n.Normalized(); // Godot CCW winding normal (points outward)
+        int resolvedMatId = matId >= 0 ? matId : (_activeBuildingMatId > 0 ? _activeBuildingMatId : InferFallbackMatId(color, n));
+        var uv2 = new Vector2(resolvedMatId / 16.0f, 0.0f);
         st.SetColor(color);
+        st.SetUV2(uv2);
         st.SetNormal(n);
         st.AddVertex(a);
         st.SetColor(color);
+        st.SetUV2(uv2);
         st.SetNormal(n);
         st.AddVertex(b);
         st.SetColor(color);
+        st.SetUV2(uv2);
         st.SetNormal(n);
         st.AddVertex(c);
 
@@ -14302,10 +17203,10 @@ public partial class OsmMapLoader : Node
         }
     }
 
-    private static void AddQuad(SurfaceTool st, List<Vector3>? colTris, Vector3 bl, Vector3 br, Vector3 tr, Vector3 tl, Color color)
+    private static void AddQuad(SurfaceTool st, List<Vector3>? colTris, Vector3 bl, Vector3 br, Vector3 tr, Vector3 tl, Color color, int matId = -1)
     {
-        AddTri(st, colTris, bl, tl, tr, color);
-        AddTri(st, colTris, bl, tr, br, color);
+        AddTri(st, colTris, bl, tl, tr, color, matId);
+        AddTri(st, colTris, bl, tr, br, color, matId);
     }
 
     private static void AddOrientedBox(
@@ -14319,7 +17220,9 @@ public partial class OsmMapLoader : Node
         float bottomY,
         float topY,
         Color wallColor,
-        Color topColor)
+        Color topColor,
+        int topMatId = -1,
+        int wallMatId = -1)
     {
         Vector2 p0 = center2D - axisU * halfU - axisV * halfV; // Front-Left
         Vector2 p1 = center2D + axisU * halfU - axisV * halfV; // Front-Right
@@ -14339,12 +17242,12 @@ public partial class OsmMapLoader : Node
         _outRef = new Vector3(center2D.X, (bottomY + topY) * 0.5f, center2D.Y);
 
         // 4 side walls
-        AddQuad(st, colTris, b0, b1, t1, t0, wallColor);
-        AddQuad(st, colTris, b1, b2, t2, t1, wallColor.Darkened(0.05f));
-        AddQuad(st, colTris, b2, b3, t3, t2, wallColor);
-        AddQuad(st, colTris, b3, b0, t0, t3, wallColor.Darkened(0.05f));
+        AddQuad(st, colTris, b0, b1, t1, t0, wallColor, wallMatId);
+        AddQuad(st, colTris, b1, b2, t2, t1, wallColor.Darkened(0.05f), wallMatId);
+        AddQuad(st, colTris, b2, b3, t3, t2, wallColor, wallMatId);
+        AddQuad(st, colTris, b3, b0, t0, t3, wallColor.Darkened(0.05f), wallMatId);
         // Top cap
-        AddQuad(st, colTris, t0, t1, t2, t3, topColor);
+        AddQuad(st, colTris, t0, t1, t2, t3, topColor, topMatId);
     }
 
     private static void AddPitchedGableOrHipRoof(
@@ -14360,7 +17263,9 @@ public partial class OsmMapLoader : Node
         float overhang,
         Color roofColor,
         Color gableWallColor,
-        bool hipped)
+        bool hipped,
+        int roofMatId = -1,
+        int gableWallMatId = -1)
     {
         float rU = halfU + overhang;
         float rV = halfV + overhang;
@@ -14381,18 +17286,36 @@ public partial class OsmMapLoader : Node
         Vector3 rLeft = new Vector3(rLeft2.X, eaveY + ridgeHeight, rLeft2.Y);
         Vector3 rRight = new Vector3(rRight2.X, eaveY + ridgeHeight, rRight2.Y);
 
+        int resolvedRoofMat = roofMatId >= 0 ? roofMatId : (_activeBuildingMatId > 0 ? _activeBuildingMatId : MatRoofShingle);
+        int resolvedGableMat = gableWallMatId >= 0 ? gableWallMatId : MatStucco;
+
         // Front slope (e0 -> e1 -> rRight -> rLeft)
         _outRef = new Vector3(center2D.X, eaveY - 3.0f, center2D.Y);
-        AddQuad(st, colTris, e0, e1, rRight, rLeft, roofColor);
+        AddQuad(st, colTris, e0, e1, rRight, rLeft, roofColor, resolvedRoofMat);
         // Back slope (e2 -> e3 -> rLeft -> rRight)
-        AddQuad(st, colTris, e2, e3, rLeft, rRight, roofColor.Darkened(0.08f));
+        AddQuad(st, colTris, e2, e3, rLeft, rRight, roofColor.Darkened(0.08f), resolvedRoofMat);
+
+        // Phase 6 overhanging roof fascia & soffit return along eave perimeter
+        float fasciaH = 0.16f;
+        Vector3 d0 = new Vector3(c0.X, eaveY - fasciaH, c0.Y);
+        Vector3 d1 = new Vector3(c1.X, eaveY - fasciaH, c1.Y);
+        Vector3 d2 = new Vector3(c2.X, eaveY - fasciaH, c2.Y);
+        Vector3 d3 = new Vector3(c3.X, eaveY - fasciaH, c3.Y);
+        Color fasciaCol = new Color(0.42f, 0.40f, 0.37f);
+        AddQuad(st, null, d0, d1, e1, e0, fasciaCol, MatTrim);
+        AddQuad(st, null, d2, d3, e3, e2, fasciaCol, MatTrim);
+        AddQuad(st, null, d1, d2, e2, e1, fasciaCol, MatTrim);
+        AddQuad(st, null, d3, d0, e0, e3, fasciaCol, MatTrim);
+
+        // Crisp architectural ridge cap along peak
+        AddOrientedBox(st, null, center2D, axisU, axisV, ridgeHalfU + 0.04f, 0.14f, eaveY + ridgeHeight - 0.03f, eaveY + ridgeHeight + 0.06f, roofColor.Darkened(0.14f), roofColor.Darkened(0.18f), topMatId: resolvedRoofMat, wallMatId: resolvedRoofMat);
 
         if (hipped)
         {
             // Left hip triangle (e3 -> e0 -> rLeft)
-            AddTri(st, colTris, e3, rLeft, e0, roofColor.Darkened(0.04f));
+            AddTri(st, colTris, e3, rLeft, e0, roofColor.Darkened(0.04f), resolvedRoofMat);
             // Right hip triangle (e1 -> e2 -> rRight)
-            AddTri(st, colTris, e1, rRight, e2, roofColor.Darkened(0.04f));
+            AddTri(st, colTris, e1, rRight, e2, roofColor.Darkened(0.04f), resolvedRoofMat);
         }
         else
         {
@@ -14408,12 +17331,12 @@ public partial class OsmMapLoader : Node
                 new Vector3(g3.X, eaveY, g3.Y),
                 new Vector3(gLeftMid.X, eaveY + ridgeHeight, gLeftMid.Y),
                 new Vector3(g0.X, eaveY, g0.Y),
-                gableWallColor);
+                gableWallColor, resolvedGableMat);
             AddTri(st, colTris,
                 new Vector3(g1.X, eaveY, g1.Y),
                 new Vector3(gRightMid.X, eaveY + ridgeHeight, gRightMid.Y),
                 new Vector3(g2.X, eaveY, g2.Y),
-                gableWallColor);
+                gableWallColor, resolvedGableMat);
         }
     }
 
@@ -14429,7 +17352,14 @@ public partial class OsmMapLoader : Node
         float spacing,
         Color frameColor,
         Color glassColor,
-        Color? shutterColor = null)
+        Color? shutterColor = null,
+        float skipCenterDist = -1000f,
+        float skipHalfSpan = 0f,
+        bool skipGroundFloorOnly = false,
+        bool addMullions = true,
+        Color? mullionColor = null,
+        float skipCenterDist2 = -1000f,
+        float skipHalfSpan2 = 0f)
     {
         Vector2 dir = wallEnd - wallStart;
         float wallLen = dir.Length();
@@ -14443,6 +17373,7 @@ public partial class OsmMapLoader : Node
         int count = Math.Max(1, (int)Math.Floor((wallLen - 1.2f) / spacing));
         float totalSpan = (count - 1) * spacing;
         float startOffset = (wallLen - totalSpan) * 0.5f;
+        Color mulCol = mullionColor ?? frameColor.Darkened(0.25f);
 
         for (int f = 0; f < floors; f++)
         {
@@ -14452,52 +17383,288 @@ public partial class OsmMapLoader : Node
             for (int i = 0; i < count; i++)
             {
                 float cDist = startOffset + i * spacing;
+                if (!skipGroundFloorOnly || f == 0)
+                {
+                    if (skipHalfSpan > 0.01f && MathF.Abs(cDist - skipCenterDist) < skipHalfSpan + windowWidth * 0.55f)
+                        continue;
+                    if (skipHalfSpan2 > 0.01f && MathF.Abs(cDist - skipCenterDist2) < skipHalfSpan2 + windowWidth * 0.55f)
+                        continue;
+                }
                 Vector2 cPos = wallStart + tangent * cDist;
 
-                // Frame slightly proud of wall (0.04m)
-                float fw = windowWidth * 0.5f + 0.08f;
-                Vector2 fL = cPos - tangent * fw + outward * 0.04f;
-                Vector2 fR = cPos + tangent * fw + outward * 0.04f;
+                // Outer architectural casing frame proud of wall (0.055m)
+                float fw = windowWidth * 0.5f + 0.09f;
+                Vector2 fL = cPos - tangent * fw + outward * 0.055f;
+                Vector2 fR = cPos + tangent * fw + outward * 0.055f;
                 AddQuad(st, null,
-                    new Vector3(fL.X, winBottom - 0.07f, fL.Y),
-                    new Vector3(fR.X, winBottom - 0.07f, fR.Y),
-                    new Vector3(fR.X, winTop + 0.07f, fR.Y),
-                    new Vector3(fL.X, winTop + 0.07f, fL.Y),
-                    frameColor);
+                    new Vector3(fL.X, winBottom - 0.08f, fL.Y),
+                    new Vector3(fR.X, winBottom - 0.08f, fR.Y),
+                    new Vector3(fR.X, winTop + 0.09f, fR.Y),
+                    new Vector3(fL.X, winTop + 0.09f, fL.Y),
+                    frameColor, MatTrim);
 
-                // Glass pane slightly proud of frame (0.06m)
+                // Dark recessed shadow inner jamb backing (0.062m)
+                float rw = windowWidth * 0.5f + 0.025f;
+                Vector2 rL = cPos - tangent * rw + outward * 0.062f;
+                Vector2 rR = cPos + tangent * rw + outward * 0.062f;
+                Color jambShadow = new Color(0.03f, 0.032f, 0.036f);
+                AddQuad(st, null,
+                    new Vector3(rL.X, winBottom - 0.02f, rL.Y),
+                    new Vector3(rR.X, winBottom - 0.02f, rR.Y),
+                    new Vector3(rR.X, winTop + 0.02f, rR.Y),
+                    new Vector3(rL.X, winTop + 0.02f, rL.Y),
+                    jambShadow, MatRoofMetal);
+
+                // Protruding sill & header lintel trim for genuine 3D facade relief
+                float swPad = fw + 0.05f;
+                Vector2 sillL = cPos - tangent * swPad + outward * 0.13f;
+                Vector2 sillR = cPos + tangent * swPad + outward * 0.13f;
+                AddQuad(st, null,
+                    new Vector3(sillL.X, winBottom - 0.14f, sillL.Y),
+                    new Vector3(sillR.X, winBottom - 0.14f, sillR.Y),
+                    new Vector3(sillR.X, winBottom - 0.04f, sillR.Y),
+                    new Vector3(sillL.X, winBottom - 0.04f, sillL.Y),
+                    frameColor.Darkened(0.08f), MatTrim);
+                AddQuad(st, null,
+                    new Vector3(fL.X, winBottom - 0.04f, fL.Y),
+                    new Vector3(fR.X, winBottom - 0.04f, fR.Y),
+                    new Vector3(sillR.X, winBottom - 0.04f, sillR.Y),
+                    new Vector3(sillL.X, winBottom - 0.04f, sillL.Y),
+                    frameColor, MatTrim);
+
+                Vector2 hdrL = cPos - tangent * (fw + 0.03f) + outward * 0.10f;
+                Vector2 hdrR = cPos + tangent * (fw + 0.03f) + outward * 0.10f;
+                AddQuad(st, null,
+                    new Vector3(hdrL.X, winTop + 0.05f, hdrL.Y),
+                    new Vector3(hdrR.X, winTop + 0.05f, hdrR.Y),
+                    new Vector3(hdrR.X, winTop + 0.14f, hdrR.Y),
+                    new Vector3(hdrL.X, winTop + 0.14f, hdrL.Y),
+                    frameColor.Darkened(0.06f), MatTrim);
+
+                // Deep architectural glass pane (UV2 = MatWindowGlass)
                 float gw = windowWidth * 0.5f;
-                Vector2 gL = cPos - tangent * gw + outward * 0.06f;
-                Vector2 gR = cPos + tangent * gw + outward * 0.06f;
+                Vector2 gL = cPos - tangent * gw + outward * 0.070f;
+                Vector2 gR = cPos + tangent * gw + outward * 0.070f;
                 AddQuad(st, null,
                     new Vector3(gL.X, winBottom, gL.Y),
                     new Vector3(gR.X, winBottom, gR.Y),
                     new Vector3(gR.X, winTop, gR.Y),
                     new Vector3(gL.X, winTop, gL.Y),
-                    glassColor);
+                    glassColor, MatWindowGlass);
+
+                // Crisp 3D center sash mullions (0.082m)
+                if (addMullions)
+                {
+                    Vector2 mL = cPos - tangent * 0.022f + outward * 0.082f;
+                    Vector2 mR = cPos + tangent * 0.022f + outward * 0.082f;
+                    AddQuad(st, null,
+                        new Vector3(mL.X, winBottom, mL.Y),
+                        new Vector3(mR.X, winBottom, mR.Y),
+                        new Vector3(mR.X, winTop, mR.Y),
+                        new Vector3(mL.X, winTop, mL.Y),
+                        mulCol, MatTrim);
+                    float midY = (winBottom + winTop) * 0.5f;
+                    Vector2 hL = cPos - tangent * gw + outward * 0.082f;
+                    Vector2 hR = cPos + tangent * gw + outward * 0.082f;
+                    AddQuad(st, null,
+                        new Vector3(hL.X, midY - 0.022f, hL.Y),
+                        new Vector3(hR.X, midY - 0.022f, hR.Y),
+                        new Vector3(hR.X, midY + 0.022f, hR.Y),
+                        new Vector3(hL.X, midY + 0.022f, hL.Y),
+                        mulCol, MatTrim);
+                }
 
                 if (shutterColor.HasValue)
                 {
-                    float sw = 0.26f;
-                    // Left shutter
-                    Vector2 sLL = cPos - tangent * (fw + sw + 0.03f) + outward * 0.045f;
-                    Vector2 sLR = cPos - tangent * (fw + 0.03f) + outward * 0.045f;
+                    float sw = 0.28f;
+                    // Left shutter (UV2 = MatShutter)
+                    Vector2 sLL = cPos - tangent * (fw + sw + 0.03f) + outward * 0.06f;
+                    Vector2 sLR = cPos - tangent * (fw + 0.03f) + outward * 0.06f;
                     AddQuad(st, null,
                         new Vector3(sLL.X, winBottom - 0.03f, sLL.Y),
                         new Vector3(sLR.X, winBottom - 0.03f, sLR.Y),
                         new Vector3(sLR.X, winTop + 0.03f, sLR.Y),
                         new Vector3(sLL.X, winTop + 0.03f, sLL.Y),
-                        shutterColor.Value);
+                        shutterColor.Value, MatShutter);
 
-                    // Right shutter
-                    Vector2 sRL = cPos + tangent * (fw + 0.03f) + outward * 0.045f;
-                    Vector2 sRR = cPos + tangent * (fw + sw + 0.03f) + outward * 0.045f;
+                    // Right shutter (UV2 = MatShutter)
+                    Vector2 sRL = cPos + tangent * (fw + 0.03f) + outward * 0.06f;
+                    Vector2 sRR = cPos + tangent * (fw + sw + 0.03f) + outward * 0.06f;
                     AddQuad(st, null,
                         new Vector3(sRL.X, winBottom - 0.03f, sRL.Y),
                         new Vector3(sRR.X, winBottom - 0.03f, sRR.Y),
                         new Vector3(sRR.X, winTop + 0.03f, sRR.Y),
                         new Vector3(sRL.X, winTop + 0.03f, sRL.Y),
-                        shutterColor.Value);
+                        shutterColor.Value, MatShutter);
+                }
+            }
+        }
+    }
+
+    private static void AddHouseEntryAndGarage(
+        SurfaceTool st,
+        List<Vector3>? colTris,
+        Vector2 c,
+        Vector2 u,
+        Vector2 v,
+        float hU,
+        float hV,
+        float baseFloorY,
+        float foundationBottomY,
+        Color trimColor,
+        Color doorColor,
+        Color glassColor,
+        Color stoneColor,
+        Color roofColor,
+        float doorOffsetU,
+        bool hasPorch,
+        bool hasGarage,
+        float garageOffsetU,
+        float garageHalfW)
+    {
+        // Front entry door facing street (-v)
+        Vector2 doorPos = c + u * doorOffsetU - v * (hV + 0.04f);
+        _outRef = new Vector3(c.X, baseFloorY + 1.2f, c.Y);
+        _activeBuildingMatId = MatTrim;
+        AddOrientedBox(st, null, doorPos, u, v, 0.58f, 0.05f, baseFloorY + 0.35f, baseFloorY + 2.52f, trimColor, trimColor);
+        _activeBuildingMatId = MatEntryDoor;
+        AddOrientedBox(st, null, doorPos - v * 0.03f, u, v, 0.46f, 0.04f, baseFloorY + 0.38f, baseFloorY + 2.40f, doorColor, doorColor);
+        // Glass door lite
+        _activeBuildingMatId = MatWindowGlass;
+        AddOrientedBox(st, null, doorPos - v * 0.05f, u, v, 0.28f, 0.02f, baseFloorY + 1.62f, baseFloorY + 2.22f, glassColor, glassColor);
+
+        // Front entry stoop + steps (safe within front pad)
+        float stoopHalfW = hasPorch ? Math.Clamp(hU * 0.48f, 1.8f, 3.6f) : 1.15f;
+        float stoopDepth = hasPorch ? 1.45f : 0.95f;
+        Vector2 stoopCenter = c + u * doorOffsetU - v * (hV + stoopDepth * 0.5f);
+        _activeBuildingMatId = MatStone;
+        AddOrientedBox(st, colTris, stoopCenter, u, v, stoopHalfW, stoopDepth * 0.5f, foundationBottomY, baseFloorY + 0.34f, stoneColor, stoneColor.Lightened(0.08f));
+
+        if (hasPorch)
+        {
+            float porchRoofY = baseFloorY + 2.95f;
+            _activeBuildingMatId = MatTrim;
+            AddOrientedBox(st, null, stoopCenter, u, v, stoopHalfW + 0.14f, stoopDepth * 0.5f + 0.14f, porchRoofY, porchRoofY + 0.18f, trimColor, roofColor);
+            AddPitchedGableOrHipRoof(st, null, stoopCenter, u, v, stoopHalfW + 0.06f, stoopDepth * 0.5f + 0.06f, porchRoofY + 0.16f, 0.72f, 0.20f, roofColor, trimColor, hipped: false, roofMatId: MatRoofShingle, gableWallMatId: MatTrim);
+            // Porch columns
+            float colX = stoopHalfW - 0.22f;
+            float colZ = hV + stoopDepth - 0.22f;
+            AddOrientedBox(st, null, c + u * (doorOffsetU - colX) - v * colZ, u, v, 0.13f, 0.13f, baseFloorY + 0.34f, porchRoofY, trimColor, trimColor);
+            AddOrientedBox(st, null, c + u * (doorOffsetU + colX) - v * colZ, u, v, 0.13f, 0.13f, baseFloorY + 0.34f, porchRoofY, trimColor, trimColor);
+        }
+
+        if (hasGarage)
+        {
+            Vector2 garPos = c + u * garageOffsetU - v * (hV + 0.04f);
+            Color garColor = trimColor.Darkened(0.08f);
+            _activeBuildingMatId = MatTrim;
+            AddOrientedBox(st, null, garPos, u, v, garageHalfW + 0.12f, 0.05f, baseFloorY + 0.25f, baseFloorY + 2.48f, trimColor, trimColor);
+            _activeBuildingMatId = MatGarageDoor;
+            AddOrientedBox(st, null, garPos - v * 0.03f, u, v, garageHalfW, 0.04f, baseFloorY + 0.26f, baseFloorY + 2.34f, garColor, garColor);
+            // Top carriage window strip across garage door
+            _activeBuildingMatId = MatWindowGlass;
+            AddOrientedBox(st, null, garPos - v * 0.05f, u, v, garageHalfW * 0.86f, 0.02f, baseFloorY + 1.94f, baseFloorY + 2.22f, glassColor, glassColor);
+        }
+        _activeBuildingMatId = MatDefault;
+    }
+
+    private static void AddOfficeCurtainWall(
+        SurfaceTool st,
+        Vector2 wallStart,
+        Vector2 wallEnd,
+        float baseY,
+        float floorHeight,
+        int floors,
+        float wallThickMargin,
+        Color pierColor,
+        Color metalColor,
+        Color glassColor,
+        bool isStorefrontGround = false)
+    {
+        Vector2 dir = wallEnd - wallStart;
+        float wallLen = dir.Length();
+        if (wallLen < 3.0f) return;
+        Vector2 tangent = dir / wallLen;
+        Vector2 outward = new Vector2(tangent.Y, -tangent.X);
+        if (outward.Dot(((wallStart + wallEnd) * 0.5f) - _bldCenter2D) < 0f) outward = -outward;
+        _outRef = new Vector3(_bldCenter2D.X, baseY, _bldCenter2D.Y);
+
+        float endPier = Math.Min(1.1f, wallLen * 0.12f);
+        float baySpan = wallLen - endPier * 2f;
+        if (baySpan < 1.8f) return;
+
+        int numBays = Math.Max(1, (int)Math.Round(baySpan / 5.4f));
+        float pierW = numBays > 1 ? 0.55f : 0f;
+        float singleBayW = (baySpan - (numBays - 1) * pierW) / numBays;
+
+        for (int f = 0; f < floors; f++)
+        {
+            float fBase = baseY + f * floorHeight;
+            bool isLobby = (f == 0 && isStorefrontGround);
+            float winBot = isLobby ? (fBase + 0.12f) : (fBase + 0.82f);
+            float winTop = fBase + floorHeight - (isLobby ? 0.35f : 0.48f);
+
+            // Continuous horizontal anodized spandrel band under roof / between floors
+            Vector2 spL = wallStart + outward * 0.035f;
+            Vector2 spR = wallEnd + outward * 0.035f;
+            AddQuad(st, null,
+                new Vector3(spL.X, fBase + floorHeight - 0.46f, spL.Y),
+                new Vector3(spR.X, fBase + floorHeight - 0.46f, spR.Y),
+                new Vector3(spR.X, fBase + floorHeight, spR.Y),
+                new Vector3(spL.X, fBase + floorHeight, spL.Y),
+                metalColor, MatRoofMetal);
+
+            for (int b = 0; b < numBays; b++)
+            {
+                float bStart = endPier + b * (singleBayW + pierW);
+                float bEnd = bStart + singleBayW;
+                Vector2 gL = wallStart + tangent * bStart + outward * 0.055f;
+                Vector2 gR = wallStart + tangent * bEnd + outward * 0.055f;
+
+                // Recessed dark metal perimeter frame
+                AddQuad(st, null,
+                    new Vector3(gL.X, winBot - 0.06f, gL.Y),
+                    new Vector3(gR.X, winBot - 0.06f, gR.Y),
+                    new Vector3(gR.X, winTop + 0.06f, gR.Y),
+                    new Vector3(gL.X, winTop + 0.06f, gL.Y),
+                    metalColor, MatRoofMetal);
+
+                // Curtain-wall solar glass
+                Vector2 glL = wallStart + tangent * (bStart + 0.06f) + outward * 0.065f;
+                Vector2 glR = wallStart + tangent * (bEnd - 0.06f) + outward * 0.065f;
+                AddQuad(st, null,
+                    new Vector3(glL.X, winBot, glL.Y),
+                    new Vector3(glR.X, winBot, glR.Y),
+                    new Vector3(glR.X, winTop, glR.Y),
+                    new Vector3(glL.X, winTop, glL.Y),
+                    glassColor, MatWindowGlass);
+
+                // Structural vertical aluminum mullions every ~1.35m
+                int mullions = Math.Max(1, (int)Math.Floor(singleBayW / 1.35f) - 1);
+                for (int m = 1; m <= mullions; m++)
+                {
+                    float md = bStart + (singleBayW * m) / (mullions + 1);
+                    Vector2 mL = wallStart + tangent * (md - 0.03f) + outward * 0.085f;
+                    Vector2 mR = wallStart + tangent * (md + 0.03f) + outward * 0.085f;
+                    AddQuad(st, null,
+                        new Vector3(mL.X, winBot - 0.04f, mL.Y),
+                        new Vector3(mR.X, winBot - 0.04f, mR.Y),
+                        new Vector3(mR.X, winTop + 0.04f, mR.Y),
+                        new Vector3(mL.X, winTop + 0.04f, mL.Y),
+                        metalColor.Lightened(0.08f), MatRoofMetal);
+                }
+
+                // Vertical pier column between bays
+                if (b < numBays - 1 && pierW > 0.1f)
+                {
+                    Vector2 pL = wallStart + tangent * bEnd + outward * 0.09f;
+                    Vector2 pR = wallStart + tangent * (bEnd + pierW) + outward * 0.09f;
+                    AddQuad(st, null,
+                        new Vector3(pL.X, fBase, pL.Y),
+                        new Vector3(pR.X, fBase, pR.Y),
+                        new Vector3(pR.X, fBase + floorHeight, pR.Y),
+                        new Vector3(pL.X, fBase + floorHeight, pL.Y),
+                        pierColor, MatStucco);
                 }
             }
         }
@@ -14582,7 +17749,7 @@ public partial class OsmMapLoader : Node
         }
 
         float baseFloorY = maxGroundY + 0.12f;
-        float foundationBottomY = minGroundY - 3.5f; // Generous subterranean embed so slope variations never show gaps
+        float foundationBottomY = minGroundY - 4.5f; // Deep Phase 6 subterranean embed (-4.5m) so steep slopes never expose underside
 
         var st = new SurfaceTool();
         st.Begin(Mesh.PrimitiveType.Triangles);
@@ -14619,12 +17786,15 @@ public partial class OsmMapLoader : Node
             Color shutterCol = new Color(0.14f, 0.24f, 0.18f); // Classic country club hunter green shutters
 
             // 1. Stone foundation & wainscoting base (up to baseFloorY + 1.35m)
+            _activeBuildingMatId = MatStone;
             AddOrientedBox(st, colTris, c, u, v, hU + 0.14f, hV + 0.14f, foundationBottomY, baseFloorY + 1.35f, stoneBaseColor, stoneBaseColor);
 
             // 2. Main clubhouse warm stucco body
+            _activeBuildingMatId = (seed % 4 == 3) ? MatTimberSiding : MatStucco;
             AddOrientedBox(st, colTris, c, u, v, hU, hV, baseFloorY + 1.35f, eaveY, stuccoColor, stuccoColor);
 
             // 3. Frieze/cornice trim band under eaves + corner pilasters
+            _activeBuildingMatId = MatTrim;
             AddOrientedBox(st, null, c, u, v, hU + 0.12f, hV + 0.12f, eaveY - 0.35f, eaveY + 0.05f, trimColor, trimColor);
             Vector2[] corners = new[] { pFL, pFR, pBR, pBL };
             for (int i = 0; i < 4; i++)
@@ -14640,15 +17810,17 @@ public partial class OsmMapLoader : Node
 
             // 5. Pitched hipped slate roof with generous eave overhang
             float ridgeH = Math.Clamp(Math.Min(hU, hV) * 0.52f, 2.6f, 5.2f);
-            AddPitchedGableOrHipRoof(st, colTris, c, u, v, hU, hV, eaveY, ridgeH, 0.75f, slateRoofColor, stuccoColor, hipped: true);
+            AddPitchedGableOrHipRoof(st, colTris, c, u, v, hU, hV, eaveY, ridgeH, 0.85f, slateRoofColor, stuccoColor, hipped: true, roofMatId: MatRoofSlate, gableWallMatId: MatStucco);
 
             // 6. Signature Clubhouse Cupola / Belvedere + Spire at center of roof ridge
             float cupolaHalf = Math.Clamp(Math.Min(hU, hV) * 0.18f, 1.1f, 2.1f);
             float cupolaBaseY = eaveY + ridgeH - 0.45f;
             float cupolaTopY = cupolaBaseY + 2.1f;
+            _activeBuildingMatId = MatTrim;
             AddOrientedBox(st, colTris, c, u, v, cupolaHalf, cupolaHalf, cupolaBaseY, cupolaTopY, trimColor, trimColor);
-            AddPitchedGableOrHipRoof(st, colTris, c, u, v, cupolaHalf, cupolaHalf, cupolaTopY, 1.35f, 0.28f, new Color(0.18f, 0.28f, 0.24f), trimColor, hipped: true);
+            AddPitchedGableOrHipRoof(st, colTris, c, u, v, cupolaHalf, cupolaHalf, cupolaTopY, 1.35f, 0.32f, new Color(0.18f, 0.28f, 0.24f), trimColor, hipped: true, roofMatId: MatCopper, gableWallMatId: MatTrim);
             // Weathervane spire
+            _activeBuildingMatId = MatCopper;
             AddOrientedBox(st, null, c, u, v, 0.06f, 0.06f, cupolaTopY + 1.30f, cupolaTopY + 2.45f, new Color(0.72f, 0.58f, 0.24f), new Color(0.72f, 0.58f, 0.24f));
 
             // 7. Course-facing Stone Veranda Terrace + Covered Colonnade Porch + Outdoor Dining Tables
@@ -14660,12 +17832,14 @@ public partial class OsmMapLoader : Node
                 float verandaY = baseFloorY - 0.04f;
 
                 // Stone terrace slab & foundation
+                _activeBuildingMatId = MatStone;
                 AddOrientedBox(st, colTris, verandaCenter, u, v, verandaHalfW, verandaDepth * 0.5f, foundationBottomY, verandaY, stoneBaseColor, new Color(0.48f, 0.45f, 0.40f));
 
                 // Covered porch roof extending over the inner half of the veranda with white columns
                 float porchDepth = verandaDepth * 0.65f;
                 Vector2 porchCenter = c + v * (hV + porchDepth * 0.5f);
                 float porchRoofY = baseFloorY + 3.35f;
+                _activeBuildingMatId = MatTrim;
                 AddOrientedBox(st, colTris, porchCenter, u, v, verandaHalfW + 0.2f, porchDepth * 0.5f + 0.2f, porchRoofY, porchRoofY + 0.28f, trimColor, slateRoofColor);
 
                 int colCount = Math.Max(3, (int)Math.Round(verandaHalfW * 2f / 3.8f) + 1);
@@ -14694,96 +17868,155 @@ public partial class OsmMapLoader : Node
             float wallHeight = floors * floorHeight;
             float eaveY = baseFloorY + wallHeight;
 
-            Color[] sidingPalette = new[]
+            // 4 Distinct Suburban Residential Archetypes with Calibrated Linear PBR Palettes
+            int houseStyle = seed % 4; // 0=Colonial Brick/Siding, 1=Craftsman Stone&Siding, 2=Modern Stucco/Charcoal, 3=Cape/Coastal Traditional
+
+            Color[] brickWallPalette = new[]
             {
-                // Greys
-                new Color(0.46f, 0.49f, 0.52f), // Cape Cod slate grey
-                new Color(0.52f, 0.54f, 0.55f), // Classic pewter grey
-                new Color(0.36f, 0.38f, 0.40f), // Charcoal siding
-                new Color(0.56f, 0.58f, 0.59f), // Soft dove grey
-                new Color(0.48f, 0.48f, 0.46f), // Weathered driftwood grey
-
-                // Beige & Greige
-                new Color(0.66f, 0.62f, 0.54f), // Warm classic beige
-                new Color(0.62f, 0.59f, 0.53f), // Soft linen greige
-                new Color(0.68f, 0.64f, 0.57f), // Creamy oat beige
-                new Color(0.59f, 0.56f, 0.51f), // Modern muted greige
-
-                // Tans & Khakis
-                new Color(0.58f, 0.50f, 0.40f), // Warm khaki tan
-                new Color(0.62f, 0.54f, 0.44f), // Sandstone tan
-                new Color(0.55f, 0.47f, 0.37f), // Toasted wheat tan
-                new Color(0.64f, 0.56f, 0.46f), // Golden almond tan
-
-                // Light Blue sidings
-                new Color(0.46f, 0.55f, 0.63f), // Coastal light blue
-                new Color(0.50f, 0.58f, 0.65f), // Carolina powder blue
-                new Color(0.42f, 0.50f, 0.58f), // Wedgewood blue siding
-                new Color(0.38f, 0.46f, 0.54f), // Muted slate blue
-                new Color(0.52f, 0.60f, 0.67f), // Pale harbor blue
-
-                // Subtle sage & craftsman accents
-                new Color(0.44f, 0.49f, 0.43f), // Earthy sage green
-                new Color(0.46f, 0.37f, 0.28f)  // Craftsman cedar
+                new Color(0.24f, 0.095f, 0.065f), // Heritage red clay brick
+                new Color(0.20f, 0.11f, 0.075f),  // Warm tumbled earth brick
+                new Color(0.28f, 0.14f, 0.09f)    // Terracotta colonial brick
             };
-            Color[] roofPalette = new[]
+            Color[] sidingLinearPalette = new[]
             {
-                new Color(0.11f, 0.11f, 0.12f), // Charcoal black asphalt shingles
-                new Color(0.13f, 0.15f, 0.17f), // Dark architectural slate shingles
-                new Color(0.09f, 0.09f, 0.10f), // Deep onyx composite shingles
-                new Color(0.15f, 0.12f, 0.10f), // Dark barkwood / weathered wood shingles
-                new Color(0.13f, 0.13f, 0.14f), // Dark pewter / graphite shingles
-                new Color(0.10f, 0.11f, 0.12f)  // Dual-black shadow shingles
+                new Color(0.42f, 0.39f, 0.34f), // Warm alabaster / creamy ivory
+                new Color(0.16f, 0.21f, 0.15f), // Craftsman sage green
+                new Color(0.22f, 0.25f, 0.29f), // Architectural coastal grey-blue siding
+                new Color(0.28f, 0.25f, 0.21f), // Warm greige / driftwood taupe
+                new Color(0.13f, 0.14f, 0.16f), // Deep pewter charcoal
+                new Color(0.32f, 0.27f, 0.20f), // Warm sandstone wheat
+                new Color(0.23f, 0.14f, 0.08f), // Natural stained cedar
+                new Color(0.22f, 0.24f, 0.25f)  // Architectural slate grey
             };
-            Color[] shutterPalette = new[]
+            Color[] stuccoLinearPalette = new[]
             {
-                new Color(0.14f, 0.18f, 0.24f), // Deep navy shutters
-                new Color(0.14f, 0.22f, 0.16f), // Forest green shutters
-                new Color(0.28f, 0.14f, 0.14f), // Burgundy shutters
-                new Color(0.16f, 0.16f, 0.17f)  // Classic charcoal shutters
+                new Color(0.36f, 0.31f, 0.24f), // Warm sandstone stucco
+                new Color(0.40f, 0.37f, 0.32f), // Limestone ivory stucco
+                new Color(0.28f, 0.26f, 0.23f)  // Warm taupe stucco
+            };
+            Color[] roofLinearPalette = new[]
+            {
+                new Color(0.095f, 0.098f, 0.106f), // Weathered charcoal slate shingle
+                new Color(0.135f, 0.132f, 0.128f), // Pewter gray architectural shingle
+                new Color(0.125f, 0.102f, 0.082f), // Warm driftwood brown shingle
+                new Color(0.085f, 0.095f, 0.110f), // Colonial blue-slate
+                new Color(0.148f, 0.120f, 0.090f)  // Aged cedar shake
+            };
+            Color[] shutterLinearPalette = new[]
+            {
+                new Color(0.025f, 0.040f, 0.068f), // Heritage navy shutters
+                new Color(0.024f, 0.052f, 0.032f), // Classic forest green shutters
+                new Color(0.068f, 0.020f, 0.022f), // Oxblood burgundy shutters
+                new Color(0.028f, 0.030f, 0.034f)  // Matte charcoal shutters
+            };
+            Color[] doorLinearPalette = new[]
+            {
+                new Color(0.14f, 0.065f, 0.035f), // Stained mahogany
+                new Color(0.032f, 0.050f, 0.085f), // Coastal navy
+                new Color(0.035f, 0.068f, 0.045f), // Country club green
+                new Color(0.045f, 0.045f, 0.048f)  // Charcoal black
             };
 
-            Color sidingColor = sidingPalette[seed % sidingPalette.Length];
-            Color shingleColor = roofPalette[(seed / 7) % roofPalette.Length];
-            Color shutterColor = shutterPalette[(seed / 13) % shutterPalette.Length];
-            Color trimColor = new Color(0.74f, 0.74f, 0.72f);
-            Color foundationColor = new Color(0.36f, 0.36f, 0.35f);
-            Color windowGlass = new Color(0.18f, 0.26f, 0.33f);
-
-            // 1. Concrete foundation plinth
-            AddOrientedBox(st, colTris, c, u, v, hU + 0.08f, hV + 0.08f, foundationBottomY, baseFloorY + 0.35f, foundationColor, foundationColor);
-
-            // 2. Main house body + corner trim boards
-            AddOrientedBox(st, colTris, c, u, v, hU, hV, baseFloorY + 0.35f, eaveY, sidingColor, sidingColor);
-            Vector2[] corners = new[] { pFL, pFR, pBR, pBL };
-            for (int i = 0; i < 4; i++)
+            int houseWallMat;
+            Color sidingColor;
+            if (houseStyle == 0 && (seed % 8) < 4)
             {
-                AddOrientedBox(st, null, corners[i], u, v, 0.16f, 0.16f, baseFloorY + 0.35f, eaveY, trimColor, trimColor);
+                houseWallMat = MatBrick;
+                sidingColor = brickWallPalette[(seed / 3) % brickWallPalette.Length];
+            }
+            else if (houseStyle == 2 && (seed % 5) != 0)
+            {
+                houseWallMat = MatStucco;
+                sidingColor = stuccoLinearPalette[(seed / 3) % stuccoLinearPalette.Length];
+            }
+            else
+            {
+                houseWallMat = MatTimberSiding;
+                sidingColor = sidingLinearPalette[(seed / 2) % sidingLinearPalette.Length];
             }
 
-            // 3. Framed windows with shutters on front, side, and upper rear walls
-            AddFacadeWindows(st, pFL, pFR, baseFloorY + 0.2f, floorHeight, floors, 1.15f, 1.40f, 3.1f, trimColor, windowGlass, shutterColor);
-            AddFacadeWindows(st, pFR, pBR, baseFloorY + 0.2f, floorHeight, floors, 1.10f, 1.35f, 3.2f, trimColor, windowGlass, shutterColor);
-            AddFacadeWindows(st, pBL, pFL, baseFloorY + 0.2f, floorHeight, floors, 1.10f, 1.35f, 3.2f, trimColor, windowGlass, shutterColor);
+            Color shingleColor = roofLinearPalette[(seed / 7) % roofLinearPalette.Length];
+            Color shutterColor = shutterLinearPalette[(seed / 13) % shutterLinearPalette.Length];
+            Color doorColor = doorLinearPalette[(seed / 11) % doorLinearPalette.Length];
+            bool useDarkTrim = (houseStyle == 2);
+            Color trimColor = useDarkTrim ? new Color(0.055f, 0.058f, 0.062f) : new Color(0.45f, 0.43f, 0.39f);
+            Color foundationColor = new Color(0.14f, 0.135f, 0.125f);
+            Color windowGlass = new Color(0.022f, 0.034f, 0.048f);
+            Color? frontShutters = (houseStyle == 0 || houseStyle == 3) ? shutterColor : null;
+
+            // 1. Stone foundation plinth + Craftsman stone lower wainscoting on Style 1
+            float wainscotTop = (houseStyle == 1) ? (baseFloorY + 1.20f) : (baseFloorY + 0.42f);
+            _activeBuildingMatId = MatStone;
+            AddOrientedBox(st, colTris, c, u, v, hU + 0.08f, hV + 0.08f, foundationBottomY, wainscotTop, foundationColor, foundationColor);
+
+            // 2. Main house body + corner trim boards + eave frieze
+            _activeBuildingMatId = houseWallMat;
+            AddOrientedBox(st, colTris, c, u, v, hU, hV, wainscotTop, eaveY, sidingColor, sidingColor);
+            _activeBuildingMatId = MatTrim;
+            AddOrientedBox(st, null, c, u, v, hU + 0.08f, hV + 0.08f, eaveY - 0.18f, eaveY + 0.02f, trimColor, trimColor);
+            if (houseWallMat != MatBrick)
+            {
+                Vector2[] corners = new[] { pFL, pFR, pBR, pBL };
+                for (int i = 0; i < 4; i++)
+                {
+                    AddOrientedBox(st, null, corners[i], u, v, 0.15f, 0.15f, wainscotTop, eaveY, trimColor, trimColor);
+                }
+            }
+
+            // 3. Front Entry Door, Covered Porch & Garage Bay (safe inside yardExclPoly)
+            bool hasGarage = (hU >= 4.9f && hV >= 3.2f);
+            bool hasPorch = (houseStyle == 1 || (houseStyle == 0 && !hasGarage)) && hV >= 3.0f;
+            float garageHalfW = hasGarage ? Math.Clamp(hU * 0.30f, 1.35f, 2.25f) : 0f;
+            float garageOffsetU = hasGarage ? (hU - garageHalfW - 1.15f) : 0f;
+            float doorOffsetU = hasGarage ? Math.Clamp(-hU * 0.42f, -hU + 1.4f, garageOffsetU - garageHalfW - 1.5f) : 0f;
+
+            AddHouseEntryAndGarage(
+                st, colTris, c, u, v, hU, hV, baseFloorY, foundationBottomY,
+                trimColor, doorColor, windowGlass, foundationColor, shingleColor,
+                doorOffsetU, hasPorch, hasGarage, garageOffsetU, garageHalfW);
+
+            // 4. Recessed mullioned windows (shutters on front Colonial/Traditional only, avoiding door & garage)
+            float winW = (houseStyle == 2) ? 1.42f : 1.12f;
+            float winH = (houseStyle == 2) ? 1.50f : 1.42f;
+            float winBaseOffset = (houseStyle == 1) ? 0.32f : 0.22f;
+            AddFacadeWindows(st, pFL, pFR, baseFloorY + winBaseOffset, floorHeight, floors, winW, winH, 3.0f, trimColor, windowGlass, frontShutters,
+                skipCenterDist: hU + doorOffsetU,
+                skipHalfSpan: hasPorch ? Math.Clamp(hU * 0.45f, 1.5f, 3.2f) : 1.05f,
+                skipGroundFloorOnly: true,
+                addMullions: true,
+                skipCenterDist2: hasGarage ? (hU + garageOffsetU) : -1000f,
+                skipHalfSpan2: hasGarage ? (garageHalfW + 0.35f) : 0f);
+            AddFacadeWindows(st, pFR, pBR, baseFloorY + winBaseOffset, floorHeight, floors, 1.08f, 1.38f, 3.3f, trimColor, windowGlass, null, addMullions: true);
+            AddFacadeWindows(st, pBL, pFL, baseFloorY + winBaseOffset, floorHeight, floors, 1.08f, 1.38f, 3.3f, trimColor, windowGlass, null, addMullions: true);
             if (floors > 1)
             {
-                AddFacadeWindows(st, pBR, pBL, baseFloorY + floorHeight + 0.2f, floorHeight, 1, 1.20f, 1.35f, 3.2f, trimColor, windowGlass, shutterColor);
+                AddFacadeWindows(st, pBR, pBL, baseFloorY + floorHeight + 0.22f, floorHeight, 1, 1.18f, 1.38f, 3.3f, trimColor, windowGlass, null, addMullions: true);
             }
 
             // Rear sliding glass patio door opening onto the backyard patio
             Vector2 backWallCenter = c + v * (hV + 0.05f);
+            _activeBuildingMatId = MatTrim;
             AddOrientedBox(st, null, backWallCenter, u, v, 1.25f, 0.05f, baseFloorY + 0.35f, baseFloorY + 2.45f, trimColor, trimColor);
+            _activeBuildingMatId = MatWindowGlass;
             AddOrientedBox(st, null, backWallCenter + v * 0.02f, u, v, 1.12f, 0.05f, baseFloorY + 0.42f, baseFloorY + 2.38f, windowGlass, windowGlass);
 
-            // 4. Pitched shingle roof (gable or hip) + brick chimney
-            bool hipped = (seed % 3) == 0;
-            float ridgeH = Math.Clamp(Math.Min(hU, hV) * 0.48f, 2.0f, 3.8f);
-            AddPitchedGableOrHipRoof(st, colTris, c, u, v, hU, hV, eaveY, ridgeH, 0.45f, shingleColor, sidingColor, hipped);
+            // 5. Pitched shingle roof (gable or hip) + ridge cap + crowned brick chimney
+            bool hipped = (houseStyle == 1 && (seed % 2 == 0)) || (seed % 3 == 0);
+            float pitchFactor = (houseStyle == 3) ? 0.56f : 0.46f;
+            float ridgeH = Math.Clamp(Math.Min(hU, hV) * pitchFactor, 1.9f, 3.9f);
+            AddPitchedGableOrHipRoof(st, colTris, c, u, v, hU, hV, eaveY, ridgeH, 0.62f, shingleColor, sidingColor, hipped, roofMatId: MatRoofShingle, gableWallMatId: houseWallMat);
 
             Vector2 chimneyPos = c + u * (hU * 0.58f) - v * (hV * 0.25f);
-            AddOrientedBox(st, colTris, chimneyPos, u, v, 0.42f, 0.42f, eaveY + 0.2f, eaveY + ridgeH + 0.85f, new Color(0.42f, 0.22f, 0.18f), new Color(0.24f, 0.24f, 0.25f));
+            float chimTopY = eaveY + ridgeH + 0.85f;
+            _activeBuildingMatId = MatBrick;
+            AddOrientedBox(st, colTris, chimneyPos, u, v, 0.42f, 0.42f, eaveY + 0.2f, chimTopY, new Color(0.22f, 0.095f, 0.065f), new Color(0.12f, 0.12f, 0.13f));
+            _activeBuildingMatId = MatStone;
+            AddOrientedBox(st, null, chimneyPos, u, v, 0.49f, 0.49f, chimTopY, chimTopY + 0.10f, foundationColor.Lightened(0.12f), foundationColor.Lightened(0.12f));
+            _activeBuildingMatId = MatRoofMetal;
+            AddOrientedBox(st, null, chimneyPos, u, v, 0.18f, 0.18f, chimTopY + 0.10f, chimTopY + 0.34f, new Color(0.05f, 0.05f, 0.055f), new Color(0.04f, 0.04f, 0.045f));
+            _activeBuildingMatId = MatDefault;
 
-            // 5. Backyard Patio & Yard Features (concrete/stone patio slab, patio table + umbrella + chairs, BBQ grill, planter boxes)
+            // 6. Backyard Patio & Yard Features (stone/concrete patio slab, patio table + umbrella + chairs, BBQ grill, planter boxes)
             if (bld.BackyardPatioPolygon != null && bld.BackyardPatioPolygon.Length == 4)
             {
                 float patioHalfW = Math.Clamp(hU * 0.65f, 2.4f, 5.8f);
@@ -14801,28 +18034,30 @@ public partial class OsmMapLoader : Node
                 }
                 float patioTopY = baseFloorY + 0.10f;
 
-                Color patioSlabColor = new Color(0.46f, 0.45f, 0.43f);
-                Color patioBorderColor = new Color(0.36f, 0.35f, 0.33f);
+                Color patioSlabColor = new Color(0.24f, 0.23f, 0.21f);
+                Color patioBorderColor = new Color(0.16f, 0.155f, 0.145f);
+                _activeBuildingMatId = MatStone;
                 AddOrientedBox(st, colTris, patioCenter, u, v, patioHalfW, patioDepth * 0.5f, pGroundMin, patioTopY, patioBorderColor, patioSlabColor);
+                _activeBuildingMatId = MatDefault;
 
                 // Backyard Patio Table + Umbrella + 4 Chairs
                 Color[] umbrellaColors = new[]
                 {
-                    new Color(0.68f, 0.22f, 0.18f), // Patio terracotta red
-                    new Color(0.16f, 0.36f, 0.54f), // Resort navy blue
-                    new Color(0.18f, 0.42f, 0.28f), // Garden forest green
-                    new Color(0.72f, 0.54f, 0.18f)  // Warm mustard gold
+                    new Color(0.32f, 0.06f, 0.045f), // Patio terracotta red
+                    new Color(0.04f, 0.11f, 0.24f),  // Resort navy blue
+                    new Color(0.04f, 0.14f, 0.07f),  // Garden forest green
+                    new Color(0.38f, 0.24f, 0.045f)  // Warm mustard gold
                 };
                 Color umbColor = umbrellaColors[(seed / 5) % umbrellaColors.Length];
                 Vector2 tableCenter = patioCenter - u * (patioHalfW * 0.18f) + v * (patioDepth * 0.06f);
-                AddPatioTableWithUmbrella(st, colTris, tableCenter, u, v, patioTopY, umbColor, new Color(0.24f, 0.25f, 0.26f));
+                AddPatioTableWithUmbrella(st, colTris, tableCenter, u, v, patioTopY, umbColor, new Color(0.08f, 0.085f, 0.09f));
 
                 // Backyard BBQ Grill near side of patio against house or side border
                 Vector2 bbqPos = c + u * (patioHalfW * 0.68f) + v * (hV + 0.85f);
                 // Grill cart legs/cabinet
-                AddOrientedBox(st, colTris, bbqPos, u, v, 0.58f, 0.34f, patioTopY, patioTopY + 0.82f, new Color(0.18f, 0.19f, 0.20f), new Color(0.26f, 0.27f, 0.28f));
+                AddOrientedBox(st, colTris, bbqPos, u, v, 0.58f, 0.34f, patioTopY, patioTopY + 0.82f, new Color(0.06f, 0.065f, 0.07f), new Color(0.10f, 0.105f, 0.11f));
                 // Grill hood
-                AddOrientedBox(st, colTris, bbqPos, u, v, 0.42f, 0.32f, patioTopY + 0.82f, patioTopY + 1.18f, new Color(0.12f, 0.13f, 0.14f), new Color(0.15f, 0.16f, 0.17f));
+                AddOrientedBox(st, colTris, bbqPos, u, v, 0.42f, 0.32f, patioTopY + 0.82f, patioTopY + 1.18f, new Color(0.04f, 0.042f, 0.046f), new Color(0.055f, 0.058f, 0.062f));
 
                 // 2 Corner Backyard Planter Boxes with ornamental greenery
                 Vector2[] planterPositions = new[]
@@ -14832,79 +18067,122 @@ public partial class OsmMapLoader : Node
                 };
                 for (int pIdx = 0; pIdx < planterPositions.Length; pIdx++)
                 {
-                    AddOrientedBox(st, colTris, planterPositions[pIdx], u, v, 0.42f, 0.42f, patioTopY, patioTopY + 0.52f, new Color(0.38f, 0.26f, 0.18f), new Color(0.20f, 0.14f, 0.10f));
-                    AddOrientedBox(st, null, planterPositions[pIdx], u, v, 0.36f, 0.36f, patioTopY + 0.50f, patioTopY + 0.86f, new Color(0.18f, 0.38f, 0.20f), new Color(0.22f, 0.44f, 0.22f));
+                    AddOrientedBox(st, colTris, planterPositions[pIdx], u, v, 0.42f, 0.42f, patioTopY, patioTopY + 0.52f, new Color(0.16f, 0.10f, 0.065f), new Color(0.08f, 0.05f, 0.035f));
+                    AddOrientedBox(st, null, planterPositions[pIdx], u, v, 0.36f, 0.36f, patioTopY + 0.50f, patioTopY + 0.86f, new Color(0.04f, 0.13f, 0.05f), new Color(0.055f, 0.16f, 0.06f));
                 }
             }
         }
         else
         {
-            // Generic Business / Commercial Building (building=yes and other non-house/non-clubhouse buildings)
-            int floors = parsedLevels > 0 ? Math.Clamp(parsedLevels, 1, 5) : ((hU * hV > 90f) ? 3 : 2);
+            // Office & Commercial Buildings (building=yes, office, commercial, retail, apartments, etc.)
+            string bTag = (bld.Tags != null && bld.Tags.TryGetValue("building", out var bt)) ? bt.Trim().ToLowerInvariant() : "yes";
+            bool isOfficeTag = bTag == "office" || bTag == "commercial" || bTag == "apartments" || bTag == "hotel" ||
+                               (bld.Tags != null && bld.Tags.ContainsKey("office"));
+            int floors = parsedLevels > 0
+                ? Math.Clamp(parsedLevels, 1, 6)
+                : ((hU * hV > 120f || isOfficeTag) ? 3 : ((hU * hV > 55f) ? 2 : 1));
             float floorHeight = 3.65f;
             float wallHeight = floors * floorHeight;
             float roofY = baseFloorY + wallHeight;
 
-            Color[] businessFacades = new[]
+            int officeStyle = (isOfficeTag && floors >= 2 && (seed % 3 == 0)) ? 0 : (seed % 3); // 0=Curtain-Wall Office, 1=Brick & Limestone Office, 2=Precast Business Park
+
+            Color[] precastPalette = new[]
             {
-                // Greys
-                new Color(0.46f, 0.49f, 0.52f), // Slate grey architectural panels
-                new Color(0.52f, 0.54f, 0.55f), // Classic pewter grey
-                new Color(0.36f, 0.38f, 0.40f), // Charcoal composite panels
-
-                // Beiges & Tans
-                new Color(0.58f, 0.54f, 0.47f), // Warm limestone masonry beige
-                new Color(0.55f, 0.48f, 0.39f), // Architectural sandstone tan
-                new Color(0.50f, 0.46f, 0.40f), // Warm taupe concrete
-
-                // Light Blue & Muted
-                new Color(0.42f, 0.50f, 0.58f), // Architectural slate blue panels
-                new Color(0.48f, 0.55f, 0.62f), // Coastal light blue facade
-                new Color(0.42f, 0.34f, 0.28f)  // Commercial brick masonry
+                new Color(0.32f, 0.29f, 0.25f), // Warm travertine limestone precast
+                new Color(0.26f, 0.28f, 0.31f), // Architectural slate-pewter precast
+                new Color(0.36f, 0.30f, 0.22f), // Sandstone architectural concrete
+                new Color(0.24f, 0.22f, 0.20f)  // Warm architectural pewter-bronze composite
             };
-            Color facadeColor = businessFacades[seed % businessFacades.Length];
-            Color spandrelColor = facadeColor.Darkened(0.18f);
-            Color parapetTrim = new Color(0.28f, 0.29f, 0.31f);
-            Color flatRoofMembrane = new Color(0.14f, 0.15f, 0.16f);
-            Color ribbonGlass = new Color(0.15f, 0.23f, 0.30f);
-
-            // 1. Concrete foundation plinth
-            AddOrientedBox(st, colTris, c, u, v, hU + 0.10f, hV + 0.10f, foundationBottomY, baseFloorY + 0.40f, spandrelColor, spandrelColor);
-
-            // 2. Main commercial building mass
-            AddOrientedBox(st, colTris, c, u, v, hU, hV, baseFloorY + 0.40f, roofY, facadeColor, flatRoofMembrane);
-
-            // 3. Raised perimeter parapet walls around flat roof + metal coping cap
-            float parapetH = 0.65f;
-            float wallThick = Math.Min(0.45f, Math.Min(hU, hV) * 0.18f);
-            // Front parapet
-            AddOrientedBox(st, colTris, c - v * (hV - wallThick * 0.5f), u, v, hU + 0.06f, wallThick * 0.5f, roofY, roofY + parapetH, facadeColor, parapetTrim);
-            // Back parapet
-            AddOrientedBox(st, colTris, c + v * (hV - wallThick * 0.5f), u, v, hU + 0.06f, wallThick * 0.5f, roofY, roofY + parapetH, facadeColor, parapetTrim);
-            // Left parapet
-            AddOrientedBox(st, colTris, c - u * (hU - wallThick * 0.5f), u, v, wallThick * 0.5f, hV + 0.06f, roofY, roofY + parapetH, facadeColor, parapetTrim);
-            // Right parapet
-            AddOrientedBox(st, colTris, c + u * (hU - wallThick * 0.5f), u, v, wallThick * 0.5f, hV + 0.06f, roofY, roofY + parapetH, facadeColor, parapetTrim);
-
-            // 4. Horizontal commercial ribbon windows on all 4 sides
-            AddFacadeWindows(st, pFL, pFR, baseFloorY + 0.3f, floorHeight, floors, 2.2f, 1.65f, 2.85f, spandrelColor, ribbonGlass);
-            AddFacadeWindows(st, pFR, pBR, baseFloorY + 0.3f, floorHeight, floors, 2.2f, 1.65f, 2.85f, spandrelColor, ribbonGlass);
-            AddFacadeWindows(st, pBR, pBL, baseFloorY + 0.3f, floorHeight, floors, 2.2f, 1.65f, 2.85f, spandrelColor, ribbonGlass);
-            AddFacadeWindows(st, pBL, pFL, baseFloorY + 0.3f, floorHeight, floors, 2.2f, 1.65f, 2.85f, spandrelColor, ribbonGlass);
-
-            // 5. Front entrance cantilevered canopy + glass storefront entry
-            float canopyHalfW = Math.Clamp(hU * 0.38f, 1.8f, 4.2f);
-            Vector2 canopyCenter = c - v * (hV + 0.95f);
-            AddOrientedBox(st, colTris, canopyCenter, u, v, canopyHalfW, 0.95f, baseFloorY + 3.15f, baseFloorY + 3.42f, parapetTrim, parapetTrim);
-
-            // 6. Rooftop HVAC / Mechanical units
-            Vector2 hvac1 = c - u * (hU * 0.32f) + v * (hV * 0.22f);
-            AddOrientedBox(st, colTris, hvac1, u, v, Math.Min(1.4f, hU * 0.3f), Math.Min(1.1f, hV * 0.25f), roofY, roofY + 1.15f, new Color(0.38f, 0.39f, 0.41f), new Color(0.29f, 0.30f, 0.31f));
-            if (hU > 6.5f)
+            Color[] commBrickPalette = new[]
             {
-                Vector2 hvac2 = c + u * (hU * 0.35f) - v * (hV * 0.20f);
-                AddOrientedBox(st, colTris, hvac2, u, v, 1.05f, 0.95f, roofY, roofY + 0.95f, new Color(0.38f, 0.39f, 0.41f), new Color(0.29f, 0.30f, 0.31f));
+                new Color(0.30f, 0.125f, 0.078f), // Commercial heritage terracotta brick
+                new Color(0.27f, 0.140f, 0.092f), // Rich brownstone clay brick
+                new Color(0.34f, 0.195f, 0.120f)  // Warm colonial sandstone brick
+            };
+
+            Color facadeColor = (officeStyle == 1)
+                ? commBrickPalette[seed % commBrickPalette.Length]
+                : precastPalette[seed % precastPalette.Length];
+            Color limestoneTrim = new Color(0.38f, 0.35f, 0.29f);
+            Color metalColor = (officeStyle == 2 && (seed % 2 == 1))
+                ? new Color(0.078f, 0.064f, 0.052f)  // Architectural dark bronze aluminum
+                : new Color(0.062f, 0.066f, 0.074f); // Dark anodized charcoal aluminum
+            Color stoneBaseColor = new Color(0.15f, 0.145f, 0.138f);
+            Color flatRoofMembrane = new Color(0.072f, 0.075f, 0.082f);
+            Color officeGlass = new Color(0.014f, 0.020f, 0.028f);
+
+            // 1. Stone / Granite Foundation Plinth
+            _activeBuildingMatId = MatStone;
+            AddOrientedBox(st, colTris, c, u, v, hU + 0.12f, hV + 0.12f, foundationBottomY, baseFloorY + 0.50f, stoneBaseColor, stoneBaseColor);
+
+            // 2. Main Building Mass
+            _activeBuildingMatId = (officeStyle == 1) ? MatBrick : MatStucco;
+            AddOrientedBox(st, colTris, c, u, v, hU, hV, baseFloorY + 0.50f, roofY, facadeColor, flatRoofMembrane, topMatId: MatFlatRoof);
+
+            // 3. Limestone Horizontal Belt-Courses (Style 1) + Raised Parapet Walls & Dark Metal Coping Cap
+            if (officeStyle == 1)
+            {
+                _activeBuildingMatId = MatTrim;
+                for (int fl = 1; fl <= floors; fl++)
+                {
+                    float beltY = baseFloorY + fl * floorHeight;
+                    AddOrientedBox(st, null, c, u, v, hU + 0.09f, hV + 0.09f, beltY - 0.14f, beltY + 0.08f, limestoneTrim, limestoneTrim);
+                }
             }
+
+            float parapetH = 0.72f;
+            float wallThick = Math.Min(0.45f, Math.Min(hU, hV) * 0.18f);
+            _activeBuildingMatId = (officeStyle == 1) ? MatBrick : MatStucco;
+            AddOrientedBox(st, colTris, c - v * (hV - wallThick * 0.5f), u, v, hU + 0.06f, wallThick * 0.5f, roofY, roofY + parapetH, facadeColor, flatRoofMembrane);
+            AddOrientedBox(st, colTris, c + v * (hV - wallThick * 0.5f), u, v, hU + 0.06f, wallThick * 0.5f, roofY, roofY + parapetH, facadeColor, flatRoofMembrane);
+            AddOrientedBox(st, colTris, c - u * (hU - wallThick * 0.5f), u, v, wallThick * 0.5f, hV + 0.06f, roofY, roofY + parapetH, facadeColor, flatRoofMembrane);
+            AddOrientedBox(st, colTris, c + u * (hU - wallThick * 0.5f), u, v, wallThick * 0.5f, hV + 0.06f, roofY, roofY + parapetH, facadeColor, flatRoofMembrane);
+
+            // Dark Anodized Metal Parapet Coping Cap
+            _activeBuildingMatId = MatRoofMetal;
+            AddOrientedBox(st, null, c - v * (hV - wallThick * 0.5f), u, v, hU + 0.10f, wallThick * 0.54f, roofY + parapetH, roofY + parapetH + 0.10f, metalColor, metalColor);
+            AddOrientedBox(st, null, c + v * (hV - wallThick * 0.5f), u, v, hU + 0.10f, wallThick * 0.54f, roofY + parapetH, roofY + parapetH + 0.10f, metalColor, metalColor);
+            AddOrientedBox(st, null, c - u * (hU - wallThick * 0.5f), u, v, wallThick * 0.54f, hV + 0.10f, roofY + parapetH, roofY + parapetH + 0.10f, metalColor, metalColor);
+            AddOrientedBox(st, null, c + u * (hU - wallThick * 0.5f), u, v, wallThick * 0.54f, hV + 0.10f, roofY + parapetH, roofY + parapetH + 0.10f, metalColor, metalColor);
+
+            // 4. Office Curtain-Wall Bays (Styles 0 & 2) OR Grouped Punched Brick Office Windows (Style 1)
+            if (officeStyle == 0 || officeStyle == 2)
+            {
+                AddOfficeCurtainWall(st, pFL, pFR, baseFloorY + 0.40f, floorHeight, floors, 0.05f, facadeColor, metalColor, officeGlass, isStorefrontGround: true);
+                AddOfficeCurtainWall(st, pFR, pBR, baseFloorY + 0.40f, floorHeight, floors, 0.05f, facadeColor, metalColor, officeGlass, isStorefrontGround: false);
+                AddOfficeCurtainWall(st, pBR, pBL, baseFloorY + 0.40f, floorHeight, floors, 0.05f, facadeColor, metalColor, officeGlass, isStorefrontGround: false);
+                AddOfficeCurtainWall(st, pBL, pFL, baseFloorY + 0.40f, floorHeight, floors, 0.05f, facadeColor, metalColor, officeGlass, isStorefrontGround: false);
+            }
+            else
+            {
+                AddFacadeWindows(st, pFL, pFR, baseFloorY + 0.35f, floorHeight, floors, 1.95f, 1.75f, 2.75f, limestoneTrim, officeGlass, null,
+                    skipCenterDist: hU, skipHalfSpan: Math.Clamp(hU * 0.32f, 1.6f, 3.2f), skipGroundFloorOnly: true, addMullions: true, mullionColor: metalColor);
+                AddFacadeWindows(st, pFR, pBR, baseFloorY + 0.35f, floorHeight, floors, 1.95f, 1.75f, 2.75f, limestoneTrim, officeGlass, null, addMullions: true, mullionColor: metalColor);
+                AddFacadeWindows(st, pBR, pBL, baseFloorY + 0.35f, floorHeight, floors, 1.95f, 1.75f, 2.75f, limestoneTrim, officeGlass, null, addMullions: true, mullionColor: metalColor);
+                AddFacadeWindows(st, pBL, pFL, baseFloorY + 0.35f, floorHeight, floors, 1.95f, 1.75f, 2.75f, limestoneTrim, officeGlass, null, addMullions: true, mullionColor: metalColor);
+            }
+
+            // 5. Front Glass Lobby Storefront + Cantilevered Architectural Canopy & Columns
+            float canopyHalfW = Math.Clamp(hU * 0.36f, 1.8f, 4.4f);
+            Vector2 canopyCenter = c - v * (hV + 1.05f);
+            _activeBuildingMatId = MatWindowGlass;
+            AddOrientedBox(st, null, c - v * (hV + 0.04f), u, v, canopyHalfW * 0.78f, 0.05f, baseFloorY + 0.45f, baseFloorY + 3.05f, officeGlass, officeGlass);
+            _activeBuildingMatId = MatRoofMetal;
+            AddOrientedBox(st, colTris, canopyCenter, u, v, canopyHalfW, 1.05f, baseFloorY + 3.12f, baseFloorY + 3.40f, metalColor, metalColor);
+            AddOrientedBox(st, colTris, c - u * (canopyHalfW - 0.25f) - v * (hV + 1.85f), u, v, 0.14f, 0.14f, baseFloorY + 0.20f, baseFloorY + 3.12f, stoneBaseColor, stoneBaseColor);
+            AddOrientedBox(st, colTris, c + u * (canopyHalfW - 0.25f) - v * (hV + 1.85f), u, v, 0.14f, 0.14f, baseFloorY + 0.20f, baseFloorY + 3.12f, stoneBaseColor, stoneBaseColor);
+
+            // 6. Screened Rooftop Mechanical Penthouse / HVAC Units
+            if (hU > 5.0f && hV > 4.0f)
+            {
+                float screenHW = Math.Min(hU * 0.42f, 3.6f);
+                float screenHD = Math.Min(hV * 0.35f, 2.4f);
+                Vector2 mechCenter = c - u * (hU * 0.18f) + v * (hV * 0.15f);
+                _activeBuildingMatId = MatRoofMetal;
+                AddOrientedBox(st, colTris, mechCenter, u, v, screenHW, screenHD, roofY, roofY + 1.25f, metalColor.Lightened(0.08f), flatRoofMembrane, topMatId: MatFlatRoof);
+            }
+            _activeBuildingMatId = MatDefault;
         }
 
         var mesh = st.Commit();
@@ -14957,6 +18235,73 @@ public partial class OsmMapLoader : Node
         {
             colShape.Owner = rootNode;
         }
+    }
+
+    private void CreateHilltopBuildingsBatch(Node3D rootNode, List<PreparedBuilding> hilltopBuildings)
+    {
+        if (hilltopBuildings == null || hilltopBuildings.Count == 0) return;
+
+        var st = new SurfaceTool();
+        st.Begin(Mesh.PrimitiveType.Triangles);
+
+        Color[] wallPal =
+        {
+            new Color(0.38f, 0.35f, 0.30f),
+            new Color(0.24f, 0.16f, 0.10f),
+            new Color(0.24f, 0.10f, 0.07f),
+            new Color(0.30f, 0.28f, 0.25f),
+        };
+        int[] wallMats = { MatStucco, MatTimberSiding, MatBrick, MatStucco };
+        Color[] roofPal =
+        {
+            new Color(0.035f, 0.038f, 0.044f),
+            new Color(0.060f, 0.044f, 0.032f),
+            new Color(0.048f, 0.052f, 0.060f),
+        };
+
+        for (int i = 0; i < hilltopBuildings.Count; i++)
+        {
+            var bld = hilltopBuildings[i];
+            float groundY = GetHeightWithRegionalFallback(bld.ObbCenter.X, bld.ObbCenter.Y);
+            float baseFloorY = groundY;
+            float foundationY = groundY - 4.5f;
+            float wallH = bld.BuildingType == "house" ? 4.4f : 6.2f;
+            float eaveY = baseFloorY + wallH;
+            float ridgeH = Math.Clamp(Math.Min(bld.HalfU, bld.HalfV) * 0.48f, 1.3f, 4.2f);
+
+            int pIdx = Math.Abs((int)(bld.Centroid.X * 13 + bld.Centroid.Y * 7)) % wallPal.Length;
+            Color wallCol = wallPal[pIdx];
+            Color roofCol = roofPal[pIdx % roofPal.Length];
+
+            _activeBuildingMatId = wallMats[pIdx];
+            AddOrientedBox(st, null, bld.ObbCenter, bld.AxisU, bld.AxisV, bld.HalfU, bld.HalfV, foundationY, eaveY, wallCol, wallCol);
+            _activeBuildingMatId = (pIdx % 2 == 0) ? MatRoofSlate : MatRoofShingle;
+            AddPitchedGableOrHipRoof(st, null, bld.ObbCenter, bld.AxisU, bld.AxisV, bld.HalfU, bld.HalfV, eaveY, ridgeH, 0.42f, roofCol, wallCol, hipped: (pIdx % 2 == 0));
+
+            _activeBuildingMatId = MatWindowGlass;
+            Color winCol = new Color(0.020f, 0.034f, 0.048f);
+            AddOrientedBox(st, null, bld.ObbCenter, bld.AxisU, bld.AxisV, bld.HalfU + 0.04f, bld.HalfV + 0.04f, baseFloorY + 1.4f, eaveY - 0.9f, winCol, wallCol);
+            _activeBuildingMatId = MatDefault;
+        }
+
+        var mesh = st.Commit();
+        if (mesh == null || mesh.GetSurfaceCount() == 0) return;
+
+        var mi = new MeshInstance3D
+        {
+            Name = "HilltopBuildings_Mesh",
+            Mesh = mesh,
+            MaterialOverride = GetBuildingVertexColorMaterial(),
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off,
+            VisibilityRangeEnd = 3400.0f,
+            VisibilityRangeEndMargin = 250.0f
+        };
+        mi.SetMeta("is_building", true);
+        mi.SetMeta("is_hilltop_building", true);
+        mi.AddToGroup("buildings");
+        mi.AddToGroup("hilltop_buildings");
+        rootNode.AddChild(mi);
+        mi.Owner = rootNode;
     }
 
     /// <summary>

@@ -224,15 +224,19 @@ func _ensure_course_details(course_scene: Node) -> void:
 		return
 	var details_baked := bool(course_scene.get_meta("course_details_baked", false))
 	var reeds := course_scene.get_node_or_null("ShorelineReedsMultiMesh")
+	var enhanced := false
 	if details_baked and course_graphics_version >= CourseGraphicsUpgraderScript.CURRENT_COURSE_GRAPHICS_VERSION:
 		CourseDetailEnhancerScript.ensure_deep_rough_map(course_scene)
 	elif reeds == null or course_graphics_version < CourseGraphicsUpgraderScript.CURRENT_COURSE_GRAPHICS_VERSION:
 		CourseDetailEnhancerScript.enhance_course_scene(course_scene, false)
+		enhanced = true
 	else:
 		# Ensure thick rough distance map is computed up front during loading screen
 		CourseDetailEnhancerScript.ensure_deep_rough_map(course_scene)
 	CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(course_scene)
-	_apply_course_graphics_quality(course_scene)
+	var quality = GlobalSettings.get_graphics_quality() if GlobalSettings != null else "High"
+	if enhanced or str(course_scene.get_meta("applied_graphics_quality", "")) != quality:
+		_apply_course_graphics_quality(course_scene)
 
 
 

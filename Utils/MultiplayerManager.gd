@@ -908,6 +908,11 @@ func record_shot(final_position: Vector3, raw_shot_data: Dictionary = {}) -> voi
 	if has_node("/root/AchievementManager") and not practice_mode_active and is_club_averages_tracking_enabled() and recorded and not is_non_local_human_ach and not is_current_shot_test:
 		var total_yds = (raw_shot_data.get("TotalDistance", 0.0) as float) * 1.09361
 		get_node("/root/AchievementManager").check_shot_achievements(active_player.get("name", ""), shot_club, total_yds, prev_longest_drive)
+	var hit_flagstick: bool = bool(ball_node.get("hit_flagstick_this_shot")) if ball_node != null and "hit_flagstick_this_shot" in ball_node else false
+	var ball_is_putt: bool = bool(ball_node.get("is_putt")) if ball_node != null and "is_putt" in ball_node else is_putter_club
+	var ball_replaying: bool = bool(ball_node.get("is_replaying_remote_shot")) if ball_node != null and "is_replaying_remote_shot" in ball_node else false
+	if has_node("/root/AchievementManager") and not practice_mode_active and not is_non_local_human_ach and not is_current_shot_test and hit_flagstick and not ball_is_putt and not ball_replaying:
+		get_node("/root/AchievementManager").check_flagstick_hit_achievement(active_player.get("name", ""), hit_flagstick, ball_is_putt)
 
 	emit_signal("shot_recorded", active_player, raw_shot_data)
 	emit_signal("distance_queue_updated")

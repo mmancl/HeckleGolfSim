@@ -1,0 +1,1409 @@
+{
+	"asset_count": 36,
+	"assets": {
+		"american_beech_v0": {
+			"bark_set": "bark_birch_light",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 10.44,
+			"height_m": 23.53,
+			"id": "american_beech_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_normal.png",
+				"offset": [
+					-0.297762870788574,
+					10.0216751098633,
+					1.0239200592041
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_rough_trans.png",
+				"scale": 11.8402763366699
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/american_beech_v0/american_beech_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/american_beech_v0/american_beech_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/american_beech_v0/american_beech_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "american_beech",
+			"tri_counts": {
+				"lod0": 4762.0,
+				"lod1": 1218.0,
+				"lod2": 658.0
+			}
+		},
+		"azalea_shrub_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 1.25,
+			"height_m": 1.87,
+			"id": "azalea_shrub_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "azalea",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/azalea_shrub_v0/azalea_shrub_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/azalea_shrub_v0/azalea_shrub_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/azalea_shrub_v0/azalea_shrub_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "azalea_shrub",
+			"tri_counts": {
+				"lod0": 1240.0,
+				"lod1": 486.0,
+				"lod2": 294.0
+			}
+		},
+		"blue_spruce_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 8.25,
+			"height_m": 18.01,
+			"id": "blue_spruce_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_normal.png",
+				"offset": [
+					0.406865119934082,
+					8.11866283416748,
+					-0.625761032104492
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_rough_trans.png",
+				"scale": 10.084593963623
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "spruce_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/blue_spruce_v0/blue_spruce_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/blue_spruce_v0/blue_spruce_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/blue_spruce_v0/blue_spruce_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "blue_spruce",
+			"tri_counts": {
+				"lod0": 23142.0,
+				"lod1": 3602.0,
+				"lod2": 1458.0
+			}
+		},
+		"blue_spruce_v1": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 6.45,
+			"height_m": 15.73,
+			"id": "blue_spruce_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_normal.png",
+				"offset": [
+					0.406865119934082,
+					8.11866283416748,
+					-0.625761032104492
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/blue_spruce_v0/impostor_rough_trans.png",
+				"scale": 10.084593963623
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "spruce_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/blue_spruce_v1/blue_spruce_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/blue_spruce_v1/blue_spruce_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/blue_spruce_v1/blue_spruce_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "blue_spruce",
+			"tri_counts": {
+				"lod0": 23142.0,
+				"lod1": 3602.0,
+				"lod2": 1458.0
+			}
+		},
+		"cholla_cactus_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 0.82,
+			"height_m": 1.84,
+			"id": "cholla_cactus_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/cholla_cactus_v0/cholla_cactus_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/cholla_cactus_v0/cholla_cactus_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/cholla_cactus_v0/cholla_cactus_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "cholla_cactus",
+			"tri_counts": {
+				"lod0": 4956.0,
+				"lod1": 2272.0,
+				"lod2": 2272.0
+			}
+		},
+		"douglas_fir_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 11.07,
+			"height_m": 23.87,
+			"id": "douglas_fir_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_normal.png",
+				"offset": [
+					-0.0876016616821289,
+					11.3214473724365,
+					-0.380255699157715
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_rough_trans.png",
+				"scale": 13.3674194335938
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/douglas_fir_v0/douglas_fir_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/douglas_fir_v0/douglas_fir_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/douglas_fir_v0/douglas_fir_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "douglas_fir",
+			"tri_counts": {
+				"lod0": 24572.0,
+				"lod1": 3894.0,
+				"lod2": 1458.0
+			}
+		},
+		"douglas_fir_v1": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 9.03,
+			"height_m": 19.65,
+			"id": "douglas_fir_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_normal.png",
+				"offset": [
+					-0.0876016616821289,
+					11.3214473724365,
+					-0.380255699157715
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/douglas_fir_v0/impostor_rough_trans.png",
+				"scale": 13.3674194335938
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/douglas_fir_v1/douglas_fir_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/douglas_fir_v1/douglas_fir_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/douglas_fir_v1/douglas_fir_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "douglas_fir",
+			"tri_counts": {
+				"lod0": 24572.0,
+				"lod1": 3894.0,
+				"lod2": 1458.0
+			}
+		},
+		"gorse_bush_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"coastal_links"
+			],
+			"crown_radius_m": 1.18,
+			"height_m": 2.15,
+			"id": "gorse_bush_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "gorse",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/gorse_bush_v0/gorse_bush_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/gorse_bush_v0/gorse_bush_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/gorse_bush_v0/gorse_bush_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "gorse_bush",
+			"tri_counts": {
+				"lod0": 1240.0,
+				"lod1": 486.0,
+				"lod2": 294.0
+			}
+		},
+		"heather_shrub_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"coastal_links",
+				"boreal_nordic"
+			],
+			"crown_radius_m": 0.85,
+			"height_m": 1.2,
+			"id": "heather_shrub_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "heather",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/heather_shrub_v0/heather_shrub_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/heather_shrub_v0/heather_shrub_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/heather_shrub_v0/heather_shrub_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "heather_shrub",
+			"tri_counts": {
+				"lod0": 1240.0,
+				"lod1": 486.0,
+				"lod2": 294.0
+			}
+		},
+		"loblolly_pine_v0": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"southeast_subtropical",
+				"temperate_parkland"
+			],
+			"crown_radius_m": 11.38,
+			"height_m": 23.54,
+			"id": "loblolly_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_normal.png",
+				"offset": [
+					1.21982574462891,
+					10.4680547714233,
+					-0.244119644165039
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_rough_trans.png",
+				"scale": 12.8944387817383
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/loblolly_pine_v0/loblolly_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/loblolly_pine_v0/loblolly_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/loblolly_pine_v0/loblolly_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "loblolly_pine",
+			"tri_counts": {
+				"lod0": 21402.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"mesquite_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 4.24,
+			"height_m": 8.56,
+			"id": "mesquite_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/mesquite_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/mesquite_v0/impostor_normal.png",
+				"offset": [
+					0.579743146896362,
+					3.80208253860474,
+					0.241501331329346
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/mesquite_v0/impostor_rough_trans.png",
+				"scale": 4.79593246459961
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/mesquite_v0/mesquite_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/mesquite_v0/mesquite_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/mesquite_v0/mesquite_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "mesquite",
+			"tri_counts": {
+				"lod0": 3650.0,
+				"lod1": 838.0,
+				"lod2": 598.0
+			}
+		},
+		"monterey_cypress_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"coastal_links"
+			],
+			"crown_radius_m": 9.0,
+			"height_m": 17.68,
+			"id": "monterey_cypress_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_normal.png",
+				"offset": [
+					0.780014038085938,
+					8.28948020935059,
+					-1.14117813110352
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_rough_trans.png",
+				"scale": 10.0771182250977
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/monterey_cypress_v0/monterey_cypress_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/monterey_cypress_v0/monterey_cypress_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/monterey_cypress_v0/monterey_cypress_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "monterey_cypress",
+			"tri_counts": {
+				"lod0": 17752.0,
+				"lod1": 2818.0,
+				"lod2": 1134.0
+			}
+		},
+		"monterey_cypress_v1": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"coastal_links"
+			],
+			"crown_radius_m": 7.75,
+			"height_m": 13.92,
+			"id": "monterey_cypress_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_normal.png",
+				"offset": [
+					0.780014038085938,
+					8.28948020935059,
+					-1.14117813110352
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_rough_trans.png",
+				"scale": 10.0771182250977
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/monterey_cypress_v1/monterey_cypress_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/monterey_cypress_v1/monterey_cypress_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/monterey_cypress_v1/monterey_cypress_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "monterey_cypress",
+			"tri_counts": {
+				"lod0": 17752.0,
+				"lod1": 2818.0,
+				"lod2": 1134.0
+			}
+		},
+		"norway_spruce_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"boreal_nordic"
+			],
+			"crown_radius_m": 9.14,
+			"height_m": 19.65,
+			"id": "norway_spruce_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/norway_spruce_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/norway_spruce_v0/impostor_normal.png",
+				"offset": [
+					0.992887496948242,
+					9.27725791931152,
+					-0.222826957702637
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/norway_spruce_v0/impostor_rough_trans.png",
+				"scale": 11.006529083252
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "spruce_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/norway_spruce_v0/norway_spruce_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/norway_spruce_v0/norway_spruce_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/norway_spruce_v0/norway_spruce_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "norway_spruce",
+			"tri_counts": {
+				"lod0": 23142.0,
+				"lod1": 3602.0,
+				"lod2": 1458.0
+			}
+		},
+		"palo_verde_v0": {
+			"bark_set": "bark_birch_light",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 4.64,
+			"height_m": 9.78,
+			"id": "palo_verde_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/palo_verde_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/palo_verde_v0/impostor_normal.png",
+				"offset": [
+					0.45902156829834,
+					4.41037893295288,
+					-1.21986055374146
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/palo_verde_v0/impostor_rough_trans.png",
+				"scale": 5.47722442626953
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/palo_verde_v0/palo_verde_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/palo_verde_v0/palo_verde_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/palo_verde_v0/palo_verde_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "palo_verde",
+			"tri_counts": {
+				"lod0": 3650.0,
+				"lod1": 838.0,
+				"lod2": 598.0
+			}
+		},
+		"paper_birch_v0": {
+			"bark_set": "repo_birch",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 5.95,
+			"height_m": 18.12,
+			"id": "paper_birch_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_normal.png",
+				"offset": [
+					-0.59026575088501,
+					8.57946586608887,
+					-0.187962055206299
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_rough_trans.png",
+				"scale": 10.1466012573242
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/paper_birch_v0/paper_birch_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/paper_birch_v0/paper_birch_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/paper_birch_v0/paper_birch_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "paper_birch",
+			"tri_counts": {
+				"lod0": 4762.0,
+				"lod1": 1218.0,
+				"lod2": 658.0
+			}
+		},
+		"ponderosa_pine_v0": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 11.51,
+			"height_m": 22.04,
+			"id": "ponderosa_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_normal.png",
+				"offset": [
+					1.21982574462891,
+					10.4680547714233,
+					-0.244119644165039
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_rough_trans.png",
+				"scale": 12.8944387817383
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/ponderosa_pine_v0/ponderosa_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/ponderosa_pine_v0/ponderosa_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/ponderosa_pine_v0/ponderosa_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "ponderosa_pine",
+			"tri_counts": {
+				"lod0": 21402.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"ponderosa_pine_v1": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 11.0,
+			"height_m": 20.07,
+			"id": "ponderosa_pine_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/ponderosa_pine_v1/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/ponderosa_pine_v1/impostor_normal.png",
+				"offset": [
+					0.679165840148926,
+					9.48534488677979,
+					-0.5130615234375
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/ponderosa_pine_v1/impostor_rough_trans.png",
+				"scale": 12.3239093017578
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/ponderosa_pine_v1/ponderosa_pine_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/ponderosa_pine_v1/ponderosa_pine_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/ponderosa_pine_v1/ponderosa_pine_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "ponderosa_pine",
+			"tri_counts": {
+				"lod0": 19892.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"quaking_aspen_v0": {
+			"bark_set": "repo_birch",
+			"biomes": [
+				"pnw_alpine"
+			],
+			"crown_radius_m": 6.51,
+			"height_m": 20.49,
+			"id": "quaking_aspen_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/quaking_aspen_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/quaking_aspen_v0/impostor_normal.png",
+				"offset": [
+					-0.395210742950439,
+					9.76283264160156,
+					0.00257015228271484
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/quaking_aspen_v0/impostor_rough_trans.png",
+				"scale": 11.4719720458984
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/quaking_aspen_v0/quaking_aspen_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/quaking_aspen_v0/quaking_aspen_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/quaking_aspen_v0/quaking_aspen_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "quaking_aspen",
+			"tri_counts": {
+				"lod0": 4762.0,
+				"lod1": 1218.0,
+				"lod2": 658.0
+			}
+		},
+		"red_oak_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 11.54,
+			"height_m": 25.6,
+			"id": "red_oak_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/white_oak_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/white_oak_v0/impostor_normal.png",
+				"offset": [
+					-0.285322189331055,
+					11.485803604126,
+					0.379461288452148
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/white_oak_v0/impostor_rough_trans.png",
+				"scale": 13.4801002502441
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/red_oak_v0/red_oak_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/red_oak_v0/red_oak_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/red_oak_v0/red_oak_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "red_oak",
+			"tri_counts": {
+				"lod0": 17762.0,
+				"lod1": 3458.0,
+				"lod2": 1554.0
+			}
+		},
+		"sabal_palm_v0": {
+			"bark_set": "bark_birch_light",
+			"biomes": [
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 3.98,
+			"height_m": 13.27,
+			"id": "sabal_palm_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_normal.png",
+				"offset": [
+					-0.149750709533691,
+					6.08633375167847,
+					-0.563751220703125
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_rough_trans.png",
+				"scale": 7.43269401550293
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "palm_frond",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/sabal_palm_v0/sabal_palm_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/sabal_palm_v0/sabal_palm_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/sabal_palm_v0/sabal_palm_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "sabal_palm",
+			"tri_counts": {
+				"lod0": 3824.0,
+				"lod1": 1788.0,
+				"lod2": 1032.0
+			}
+		},
+		"sabal_palm_v1": {
+			"bark_set": "bark_birch_light",
+			"biomes": [
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 3.15,
+			"height_m": 10.4,
+			"id": "sabal_palm_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_normal.png",
+				"offset": [
+					-0.149750709533691,
+					6.08633375167847,
+					-0.563751220703125
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/sabal_palm_v0/impostor_rough_trans.png",
+				"scale": 7.43269401550293
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "palm_frond",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/sabal_palm_v1/sabal_palm_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/sabal_palm_v1/sabal_palm_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/sabal_palm_v1/sabal_palm_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "sabal_palm",
+			"tri_counts": {
+				"lod0": 3824.0,
+				"lod1": 1788.0,
+				"lod2": 1032.0
+			}
+		},
+		"saguaro_cactus_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 1.4,
+			"height_m": 7.94,
+			"id": "saguaro_cactus_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_normal.png",
+				"offset": [
+					-0.131925582885742,
+					3.84999179840088,
+					0.020492285490036
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_rough_trans.png",
+				"scale": 4.44639068603516
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/saguaro_cactus_v0/saguaro_cactus_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/saguaro_cactus_v0/saguaro_cactus_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/saguaro_cactus_v0/saguaro_cactus_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "saguaro_cactus",
+			"tri_counts": {
+				"lod0": 3328.0,
+				"lod1": 1232.0,
+				"lod2": 696.0
+			}
+		},
+		"saguaro_cactus_v1": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 1.26,
+			"height_m": 9.64,
+			"id": "saguaro_cactus_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_normal.png",
+				"offset": [
+					-0.131925582885742,
+					3.84999179840088,
+					0.020492285490036
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/saguaro_cactus_v0/impostor_rough_trans.png",
+				"scale": 4.44639068603516
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/saguaro_cactus_v1/saguaro_cactus_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/saguaro_cactus_v1/saguaro_cactus_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/saguaro_cactus_v1/saguaro_cactus_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "saguaro_cactus",
+			"tri_counts": {
+				"lod0": 4288.0,
+				"lod1": 1596.0,
+				"lod2": 904.0
+			}
+		},
+		"saw_palmetto_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 1.39,
+			"height_m": 0.87,
+			"id": "saw_palmetto_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "palm_frond",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/saw_palmetto_v0/saw_palmetto_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/saw_palmetto_v0/saw_palmetto_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/saw_palmetto_v0/saw_palmetto_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "saw_palmetto",
+			"tri_counts": {
+				"lod0": 1230,
+				"lod1": 580,
+				"lod2": 276
+			}
+		},
+		"scots_pine_v0": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"boreal_nordic"
+			],
+			"crown_radius_m": 8.46,
+			"height_m": 18.34,
+			"id": "scots_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/scots_pine_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/scots_pine_v0/impostor_normal.png",
+				"offset": [
+					0.391338348388672,
+					8.62195873260498,
+					-0.506903648376465
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/scots_pine_v0/impostor_rough_trans.png",
+				"scale": 10.2725939941406
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/scots_pine_v0/scots_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/scots_pine_v0/scots_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/scots_pine_v0/scots_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "scots_pine",
+			"tri_counts": {
+				"lod0": 21402.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"shore_pine_v0": {
+			"bark_set": "bark_conifer_dark",
+			"biomes": [
+				"coastal_links"
+			],
+			"crown_radius_m": 7.51,
+			"height_m": 12.33,
+			"id": "shore_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_normal.png",
+				"offset": [
+					0.780014038085938,
+					8.28948020935059,
+					-1.14117813110352
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/monterey_cypress_v0/impostor_rough_trans.png",
+				"scale": 10.0771182250977
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/shore_pine_v0/shore_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/shore_pine_v0/shore_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/shore_pine_v0/shore_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "shore_pine",
+			"tri_counts": {
+				"lod0": 17752.0,
+				"lod1": 2818.0,
+				"lod2": 1134.0
+			}
+		},
+		"silver_birch_v0": {
+			"bark_set": "repo_birch",
+			"biomes": [
+				"boreal_nordic"
+			],
+			"crown_radius_m": 6.28,
+			"height_m": 19.68,
+			"id": "silver_birch_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_normal.png",
+				"offset": [
+					-0.59026575088501,
+					8.57946586608887,
+					-0.187962055206299
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/paper_birch_v0/impostor_rough_trans.png",
+				"scale": 10.1466012573242
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "birch_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/silver_birch_v0/silver_birch_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/silver_birch_v0/silver_birch_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/silver_birch_v0/silver_birch_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "silver_birch",
+			"tri_counts": {
+				"lod0": 4762.0,
+				"lod1": 1218.0,
+				"lod2": 658.0
+			}
+		},
+		"southern_live_oak_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 11.97,
+			"height_m": 21.48,
+			"id": "southern_live_oak_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/southern_live_oak_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/southern_live_oak_v0/impostor_normal.png",
+				"offset": [
+					0.70442008972168,
+					10.1880216598511,
+					0.656759262084961
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/southern_live_oak_v0/impostor_rough_trans.png",
+				"scale": 13.4084585571289
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/southern_live_oak_v0/southern_live_oak_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/southern_live_oak_v0/southern_live_oak_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/southern_live_oak_v0/southern_live_oak_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "southern_live_oak",
+			"tri_counts": {
+				"lod0": 20616.0,
+				"lod1": 4194.0,
+				"lod2": 1666.0
+			}
+		},
+		"sugar_maple_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 9.85,
+			"height_m": 21.14,
+			"id": "sugar_maple_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_normal.png",
+				"offset": [
+					-0.297762870788574,
+					10.0216751098633,
+					1.0239200592041
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/sugar_maple_v0/impostor_rough_trans.png",
+				"scale": 11.8402763366699
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "maple_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/sugar_maple_v0/sugar_maple_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/sugar_maple_v0/sugar_maple_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/sugar_maple_v0/sugar_maple_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "sugar_maple",
+			"tri_counts": {
+				"lod0": 19512.0,
+				"lod1": 3938.0,
+				"lod2": 1554.0
+			}
+		},
+		"weeping_willow_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"temperate_parkland",
+				"southeast_subtropical"
+			],
+			"crown_radius_m": 10.76,
+			"height_m": 13.32,
+			"id": "weeping_willow_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/weeping_willow_v0/impostor_albedo.png",
+				"atlas_px": 2040,
+				"cell_px": 170,
+				"frames": 12,
+				"normal": "res://UltraAssets/trees/baked/weeping_willow_v0/impostor_normal.png",
+				"offset": [
+					1.27288627624512,
+					6.11147022247314,
+					-0.285571098327637
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/weeping_willow_v0/impostor_rough_trans.png",
+				"scale": 12.0512002563477
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "willow_curtain",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/weeping_willow_v0/weeping_willow_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/weeping_willow_v0/weeping_willow_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/weeping_willow_v0/weeping_willow_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "weeping_willow",
+			"tri_counts": {
+				"lod0": 4444,
+				"lod1": 1874,
+				"lod2": 1522
+			}
+		},
+		"white_oak_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 10.62,
+			"height_m": 24.07,
+			"id": "white_oak_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/white_oak_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/white_oak_v0/impostor_normal.png",
+				"offset": [
+					-0.285322189331055,
+					11.485803604126,
+					0.379461288452148
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/white_oak_v0/impostor_rough_trans.png",
+				"scale": 13.4801002502441
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/white_oak_v0/white_oak_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/white_oak_v0/white_oak_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/white_oak_v0/white_oak_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "white_oak",
+			"tri_counts": {
+				"lod0": 17762.0,
+				"lod1": 3458.0,
+				"lod2": 1554.0
+			}
+		},
+		"white_oak_v1": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 12.52,
+			"height_m": 27.34,
+			"id": "white_oak_v1",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/white_oak_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/white_oak_v0/impostor_normal.png",
+				"offset": [
+					-0.285322189331055,
+					11.485803604126,
+					0.379461288452148
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/white_oak_v0/impostor_rough_trans.png",
+				"scale": 13.4801002502441
+			},
+			"is_conifer": 0.0,
+			"leaf_atlas": "oak_repo",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/white_oak_v1/white_oak_v1_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/white_oak_v1/white_oak_v1_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/white_oak_v1/white_oak_v1_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "white_oak",
+			"tri_counts": {
+				"lod0": 17762.0,
+				"lod1": 3458.0,
+				"lod2": 1554.0
+			}
+		},
+		"white_pine_v0": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"temperate_parkland"
+			],
+			"crown_radius_m": 9.43,
+			"height_m": 18.56,
+			"id": "white_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_normal.png",
+				"offset": [
+					1.21982574462891,
+					10.4680547714233,
+					-0.244119644165039
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/ponderosa_pine_v0/impostor_rough_trans.png",
+				"scale": 12.8944387817383
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/white_pine_v0/white_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/white_pine_v0/white_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/white_pine_v0/white_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "white_pine",
+			"tri_counts": {
+				"lod0": 21402.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"windswept_scots_pine_v0": {
+			"bark_set": "bark_fir_pine",
+			"biomes": [
+				"coastal_links"
+			],
+			"crown_radius_m": 6.54,
+			"height_m": 14.1,
+			"id": "windswept_scots_pine_v0",
+			"impostor": {
+				"albedo": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/impostor_albedo.png",
+				"atlas_px": 2040.0,
+				"cell_px": 170.0,
+				"frames": 12.0,
+				"normal": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/impostor_normal.png",
+				"offset": [
+					0.0764608383178711,
+					6.4982533454895,
+					-0.32536792755127
+				],
+				"rough_trans": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/impostor_rough_trans.png",
+				"scale": 7.89404396057129
+			},
+			"is_conifer": 1.0,
+			"leaf_atlas": "conifer_bough",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/windswept_scots_pine_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/windswept_scots_pine_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/windswept_scots_pine_v0/windswept_scots_pine_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "windswept_scots_pine",
+			"tri_counts": {
+				"lod0": 21402.0,
+				"lod1": 3258.0,
+				"lod2": 1282.0
+			}
+		},
+		"yucca_agave_v0": {
+			"bark_set": "bark_oak",
+			"biomes": [
+				"desert_canyon"
+			],
+			"crown_radius_m": 1.81,
+			"height_m": 1.13,
+			"id": "yucca_agave_v0",
+			"impostor": {},
+			"is_conifer": 0.0,
+			"leaf_atlas": "palm_frond",
+			"license": "CC0-1.0 / MIT",
+			"lods": {
+				"lod0": "res://UltraAssets/trees/baked/yucca_agave_v0/yucca_agave_v0_lod0.glb",
+				"lod1": "res://UltraAssets/trees/baked/yucca_agave_v0/yucca_agave_v0_lod1.glb",
+				"lod2": "res://UltraAssets/trees/baked/yucca_agave_v0/yucca_agave_v0_lod2.glb"
+			},
+			"provenance": "cc0_1_0_textures+cosmotreegen_mit_baked",
+			"species": "yucca_agave",
+			"tri_counts": {
+				"lod0": 1120.0,
+				"lod1": 360.0,
+				"lod2": 192.0
+			}
+		}
+	},
+	"impostor_atlas_px": 2040,
+	"impostor_grid": "12x12",
+	"scanned_understory": {
+		"dead_tree_trunk": {
+			"biome": "pnw_alpine",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/dead_tree_trunk/dead_tree_trunk.gltf",
+			"id": "dead_tree_trunk",
+			"license": "CC0-1.0",
+			"source": "polyhaven:dead_tree_trunk",
+			"url": "https://polyhaven.com/a/dead_tree_trunk"
+		},
+		"fern_02": {
+			"biome": "pnw_alpine",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/fern_02/fern_02.gltf",
+			"id": "fern_02",
+			"license": "CC0-1.0",
+			"source": "polyhaven:fern_02",
+			"url": "https://polyhaven.com/a/fern_02"
+		},
+		"namaqualand_boulder_02": {
+			"biome": "desert_canyon",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/namaqualand_boulder_02/namaqualand_boulder_02.gltf",
+			"id": "namaqualand_boulder_02",
+			"license": "CC0-1.0",
+			"source": "polyhaven:namaqualand_boulder_02",
+			"url": "https://polyhaven.com/a/namaqualand_boulder_02"
+		},
+		"pachira_aquatica_01": {
+			"biome": "southeast_subtropical",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/pachira_aquatica_01/pachira_aquatica_01.gltf",
+			"id": "pachira_aquatica_01",
+			"license": "CC0-1.0",
+			"source": "polyhaven:pachira_aquatica_01",
+			"url": "https://polyhaven.com/a/pachira_aquatica_01"
+		},
+		"quiver_tree_01": {
+			"biome": "desert_canyon",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/quiver_tree_01/quiver_tree_01.gltf",
+			"id": "quiver_tree_01",
+			"license": "CC0-1.0",
+			"source": "polyhaven:quiver_tree_01",
+			"url": "https://polyhaven.com/a/quiver_tree_01"
+		},
+		"quiver_tree_02": {
+			"biome": "desert_canyon",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/quiver_tree_02/quiver_tree_02.gltf",
+			"id": "quiver_tree_02",
+			"license": "CC0-1.0",
+			"source": "polyhaven:quiver_tree_02",
+			"url": "https://polyhaven.com/a/quiver_tree_02"
+		},
+		"rock_moss_set_01": {
+			"biome": "pnw_alpine",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/rock_moss_set_01/rock_moss_set_01.gltf",
+			"id": "rock_moss_set_01",
+			"license": "CC0-1.0",
+			"source": "polyhaven:rock_moss_set_01",
+			"url": "https://polyhaven.com/a/rock_moss_set_01"
+		},
+		"shrub_01": {
+			"biome": "temperate_parkland",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/shrub_01/shrub_01.gltf",
+			"id": "shrub_01",
+			"license": "CC0-1.0",
+			"source": "polyhaven:shrub_01",
+			"url": "https://polyhaven.com/a/shrub_01"
+		},
+		"shrub_02": {
+			"biome": "pnw_alpine",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/shrub_02/shrub_02.gltf",
+			"id": "shrub_02",
+			"license": "CC0-1.0",
+			"source": "polyhaven:shrub_02",
+			"url": "https://polyhaven.com/a/shrub_02"
+		},
+		"shrub_03": {
+			"biome": "coastal_links",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/shrub_03/shrub_03.gltf",
+			"id": "shrub_03",
+			"license": "CC0-1.0",
+			"source": "polyhaven:shrub_03",
+			"url": "https://polyhaven.com/a/shrub_03"
+		},
+		"shrub_04": {
+			"biome": "coastal_links",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/shrub_04/shrub_04.gltf",
+			"id": "shrub_04",
+			"license": "CC0-1.0",
+			"source": "polyhaven:shrub_04",
+			"url": "https://polyhaven.com/a/shrub_04"
+		},
+		"tree_stump_01": {
+			"biome": "pnw_alpine",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/tree_stump_01/tree_stump_01.gltf",
+			"id": "tree_stump_01",
+			"license": "CC0-1.0",
+			"source": "polyhaven:tree_stump_01",
+			"url": "https://polyhaven.com/a/tree_stump_01"
+		},
+		"wild_rooibos_bush": {
+			"biome": "desert_canyon",
+			"gltf": "res://UltraAssets/trees/cc0_scanned/wild_rooibos_bush/wild_rooibos_bush.gltf",
+			"id": "wild_rooibos_bush",
+			"license": "CC0-1.0",
+			"source": "polyhaven:wild_rooibos_bush",
+			"url": "https://polyhaven.com/a/wild_rooibos_bush"
+		}
+	},
+	"scanned_understory_count": 13,
+	"schema_version": 3,
+	"version": "3.0.0"
+}

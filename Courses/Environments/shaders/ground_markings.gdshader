@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_disabled, shadows_disabled;
+render_mode blend_mix, depth_draw_never, cull_disabled, shadows_disabled;
 
 // ============================================================================
 // Ground Markings Shader
@@ -17,6 +17,8 @@ varying vec3 v_cam_pos;
 void vertex() {
     v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
     v_cam_pos = INV_VIEW_MATRIX[3].xyz;
+    // Slight camera-space depth bias keeps decal polygons from Z-fighting terrain
+    VERTEX.y += 0.012;
 }
 
 void fragment() {

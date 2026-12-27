@@ -35,6 +35,19 @@ uniform float seed_stalk_probability : hint_range(0.0, 1.0) = 0.18;
 uniform float wildflower_probability : hint_range(0.0, 1.0) = 0.26;
 
 uniform vec3 sun_direction = vec3(-0.45, -0.75, -0.45);
+uniform sampler2D noise_macro_lut : hint_default_white, filter_linear_mipmap, repeat_enable;
+
+// Phase 4: Synchronized world-space cloud shadows & clamped morning dew/rain wetness
+global uniform float ultra_cloud_shadow_strength;
+global uniform vec2 ultra_cloud_shadow_offset;
+global uniform float ultra_cloud_coverage;
+global uniform float ultra_cloud_scale;
+global uniform float ultra_cloud_altitude;
+global uniform vec3 ultra_cloud_sun_dir;
+global uniform float ultra_weather_wetness;
+global uniform float ultra_dew_amount;
+
+uniform sampler2D ultra_cloud_shadow_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 uniform bool use_splat_mask = false;
 uniform bool mask_allow_fairway = false;
@@ -75,8 +88,8 @@ float gnoise(vec2 p) {
 }
 
 float ultra_fescue_straw_patch(vec2 wp) {
-	float n1 = gnoise(wp * 0.085) * 0.5 + 0.5;
-	float n2 = gnoise(wp * 0.21 + vec2(7.3, 13.1)) * 0.5 + 0.5;
+	float n1 = textureLod(noise_macro_lut, wp * 0.011, 0.0).r;
+	float n2 = textureLod(noise_macro_lut, (wp + vec2(31.7, 17.3)) * 0.026, 0.0).g;
 	return clamp(n1 * 0.68 + n2 * 0.32, 0.0, 1.0);
 }
 
@@ -133,7 +146,7 @@ void vertex() {
 
 	float elem_allow = 1.0;
 	if (COLOR.r >= 0.85) {
-		float colony = smoothstep(0.50, 0.76, gnoise(world_origin.xz * 0.36 + vec2(17.2, 5.9)) * 0.5 + 0.5);
+		float colony = smoothstep(0.50, 0.76, textureLod(noise_macro_lut, (world_origin.xz + vec2(17.2, 5.9)) * 0.028, 0.0).g);
 		float fl_hash = fract(sin(dot(world_origin.xz, vec2(31.7, 61.3)) + COLOR.g * 97.1) * 43758.5453);
 		if (fl_hash > wildflower_probability * (0.15 + 1.15 * colony)) {
 			elem_allow = 0.0;
@@ -177,14 +190,9 @@ void fragment() {
 		discard;
 	}
 
-	// Synchronized drifting cloud shadow (0.0028 matching terrain/foliage/bunkers)
-	vec2 cloud_uv = v_world_xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	float cloud_shade = mix(1.0, 0.90, smoothstep(0.18, 0.62, cloud_n));
-
-	// Balanced Grounding under tree canopies & inside terrain swales (preserve cool sky fill)
-	float canopy_darken = mix(1.0, 0.62, smoothstep(0.08, 0.85, v_canopy_floor_ao));
-	float swale_darken = mix(0.72, 1.0, smoothstep(0.25, 0.95, v_terrain_ao));
+	// Balanced Grounding under tree canopies & inside terrain swales (no baked cloud_shade!)
+	float canopy_darken = mix(1.0, 0.66, smoothstep(0.08, 0.85, v_canopy_floor_ao));
+	float swale_darken = mix(0.76, 1.0, smoothstep(0.25, 0.95, v_terrain_ao));
 	float ground_shade = canopy_darken * swale_darken;
 	float shadow_backlight_atten = ground_shade * (1.0 - smoothstep(0.10, 0.85, v_canopy_floor_ao) * 0.55);
 
@@ -197,25 +205,24 @@ void fragment() {
 			if (r > petal_r) {
 				discard;
 			}
-			float species_n = gnoise(v_world_xz * 0.95 + vec2(31.0, 12.0)) * 0.5 + 0.5;
+			float species_n = texture(noise_macro_lut, (v_world_xz + vec2(31.0, 12.0)) * 0.04).r;
 			bool is_white = (species_n > 0.76) || (fract(v_seed * 13.7) > 0.84);
 			vec3 petal_col = is_white ? white_flower_color : buttercup_color;
-			ALBEDO = mix(flower_center_color, petal_col, smoothstep(0.14, 0.40, r)) * cloud_shade * ground_shade;
-			ROUGHNESS = 0.54;
-			SPECULAR = 0.14 * ground_shade;
-			AO = 0.95 * mix(0.65, 1.0, ground_shade);
+			ALBEDO = clamp(mix(flower_center_color, petal_col, smoothstep(0.14, 0.40, r)), vec3(0.03), vec3(0.82));
+			ROUGHNESS = 0.72;
+			SPECULAR = 0.08;
+			AO = 0.95 * mix(0.58, 1.0, ground_shade);
 			AO_LIGHT_AFFECT = 0.45;
 			BACKLIGHT = petal_col * (0.35 * shadow_backlight_atten);
 		} else {
-			ALBEDO = mix(root_color, mid_color, 0.55) * v_instance_tint * cloud_shade * ground_shade;
-			ROUGHNESS = 0.78;
-			SPECULAR = 0.08 * ground_shade;
-			AO = mix(0.55, 0.96, v_height_pct) * mix(0.60, 1.0, ground_shade);
+			ALBEDO = clamp(mix(root_color, mid_color, 0.55) * v_instance_tint, vec3(0.03), vec3(0.75));
+			ROUGHNESS = 0.84;
+			SPECULAR = 0.05;
+			AO = mix(0.50, 0.96, v_height_pct) * mix(0.55, 1.0, ground_shade);
 			AO_LIGHT_AFFECT = 0.45;
 			BACKLIGHT = backlight_color * (0.25 * shadow_backlight_atten);
 		}
 	} else if (v_vert_color.r >= 0.55) {
-		// Delicate Feathery Golden-Tan Seed Stalk Panicle (properly linear via `panicle_color : source_color`!)
 		float side_dist = abs(UV.x - 0.5) * 2.0;
 		float plume_v = clamp(v_vert_color.b, 0.0, 1.0);
 		float feather_edge = 0.82 * sin(plume_v * 3.14159) * (0.62 + 0.38 * sin(plume_v * 28.0 + v_seed * 9.0));
@@ -223,20 +230,20 @@ void fragment() {
 			discard;
 		}
 		vec3 plume_col = mix(straw_tip_color * 0.88, panicle_color * 1.12, v_straw_patch * 0.60 + plume_v * 0.40);
-		ALBEDO = clamp(plume_col * cloud_shade * ground_shade, 0.0, 1.0);
-		ROUGHNESS = 0.74;
-		SPECULAR = 0.10 * ground_shade;
-		AO = 0.92 * mix(0.60, 1.0, ground_shade);
+		ALBEDO = clamp(plume_col, vec3(0.03), vec3(0.80));
+		ROUGHNESS = 0.82;
+		SPECULAR = 0.06;
+		AO = 0.92 * mix(0.56, 1.0, ground_shade);
 		AO_LIGHT_AFFECT = 0.45;
-		BACKLIGHT = panicle_color * (backlight_strength * 0.75 * cloud_shade * shadow_backlight_atten);
+		BACKLIGHT = panicle_color * (backlight_strength * 0.78 * shadow_backlight_atten);
 	} else if (v_vert_color.r >= 0.25) {
 		vec3 culm_col = mix(mid_color, straw_tip_color, smoothstep(0.20, 0.95, v_height_pct) * (0.55 + 0.45 * v_straw_patch));
-		ALBEDO = clamp(culm_col * v_instance_tint * cloud_shade * ground_shade, 0.0, 1.0);
-		ROUGHNESS = 0.66;
-		SPECULAR = 0.12 * ground_shade;
-		AO = mix(0.52, 1.0, v_height_pct) * mix(0.58, 1.0, ground_shade);
+		ALBEDO = clamp(culm_col * v_instance_tint, vec3(0.03), vec3(0.80));
+		ROUGHNESS = 0.80;
+		SPECULAR = 0.06;
+		AO = mix(0.48, 1.0, v_height_pct) * mix(0.55, 1.0, ground_shade);
 		AO_LIGHT_AFFECT = 0.50;
-		BACKLIGHT = backlight_color * (backlight_strength * 0.55 * cloud_shade * shadow_backlight_atten);
+		BACKLIGHT = backlight_color * (backlight_strength * 0.58 * shadow_backlight_atten);
 	} else {
 		float patch_straw = v_straw_patch * straw_patch_influence;
 		vec3 local_mid = mix(mid_color, mix(mid_color, straw_tip_color * 0.92, 0.48), patch_straw);
@@ -251,7 +258,7 @@ void fragment() {
 			blade_col = mix(blade_col, straw_tip_color * 1.04, dry_blend * (0.50 + 0.38 * patch_straw));
 		}
 
-		blade_col *= v_instance_tint * cloud_shade;
+		blade_col *= v_instance_tint;
 
 		float blade_noise = fract(sin(v_seed * 43.12 + v_vert_color.g * 19.3) * 43758.5453);
 		blade_col *= (0.91 + 0.18 * blade_noise);
@@ -260,7 +267,7 @@ void fragment() {
 		float rib = 1.0 - smoothstep(0.0, 0.45, blade_center_dist);
 		blade_col *= (0.96 + 0.08 * rib);
 
-		// Kajiya-Kay-style sunlit strand grazing specular rim on upper blades
+		// Physical backlit translucency routed strictly through BACKLIGHT (zero additive albedo glare!)
 		vec3 light_dir = normalize(-sun_direction);
 		vec3 view_dir = normalize(v_cam_pos - v_world_pos);
 		vec3 half_vec = normalize(light_dir + view_dir);
@@ -270,17 +277,26 @@ void fragment() {
 		float grazing_view = smoothstep(0.20, 0.85, 1.0 - clamp(abs(view_dir.y), 0.0, 1.0));
 		float sun_elev = smoothstep(0.04, 0.25, light_dir.y);
 		float tip_mask = smoothstep(0.45, 0.96, v_height_pct);
-		float sunlit_mask = cloud_shade * shadow_backlight_atten * sun_elev;
-		float strand_rim = kajiya_spec * grazing_view * tip_mask * sunlit_mask;
-		vec3 spec_tint = mix(vec3(0.84, 0.88, 0.54), vec3(1.00, 0.92, 0.66), v_straw_patch);
+		float strand_rim = kajiya_spec * grazing_view * tip_mask * shadow_backlight_atten * sun_elev;
 
-		blade_col = blade_col * ground_shade + spec_tint * (strand_rim * 0.14);
+		float cloud_sh = 1.0;
+		if (ultra_cloud_shadow_strength > 0.005) {
+			vec3 c_to_sun = normalize(-ultra_cloud_sun_dir);
+			vec2 c_hit_xz = v_world_pos.xz + c_to_sun.xz * ((ultra_cloud_altitude - v_world_pos.y) / max(c_to_sun.y, 0.12));
+			vec2 c_uv = c_hit_xz / max(ultra_cloud_scale, 200.0) + ultra_cloud_shadow_offset;
+			float c_s = textureLod(ultra_cloud_shadow_tex, c_uv, 1.5).b;
+			float c_thr = mix(0.82, 0.18, clamp(ultra_cloud_coverage, 0.0, 1.0));
+			cloud_sh = 1.0 - smoothstep(c_thr, c_thr + 0.24, c_s) * ultra_cloud_shadow_strength;
+		}
+		float wet_f = clamp(ultra_weather_wetness, 0.0, 1.0);
+		float dew_f = clamp(ultra_dew_amount, 0.0, 1.0) * smoothstep(0.65, 0.98, v_height_pct);
+		blade_col *= mix(1.0, cloud_sh, 0.65) * mix(1.0, 0.80, wet_f);
 
-		ALBEDO = clamp(blade_col, 0.0, 1.0);
-		ROUGHNESS = mix(roughness + 0.10, roughness - 0.06, v_height_pct);
-		SPECULAR = clamp(specular * v_height_pct * ground_shade + strand_rim * 0.10, 0.0, 0.28);
-		AO = clamp(mix(0.48, 1.0, smoothstep(0.0, 0.62, v_height_pct)) * mix(0.65, 1.0, ground_shade), 0.0, 1.0);
-		AO_LIGHT_AFFECT = 0.32;
-		BACKLIGHT = backlight_color * backlight_strength * (0.28 + 0.72 * v_height_pct) * cloud_shade * shadow_backlight_atten;
+		ALBEDO = clamp(blade_col, vec3(0.025), vec3(0.76));
+		ROUGHNESS = clamp(max(mix(roughness + 0.16, roughness + 0.04, v_height_pct), 0.72) - wet_f * 0.06, 0.66, 0.96);
+		SPECULAR = clamp((specular * 0.55 * v_height_pct * ground_shade + strand_rim * 0.08) * mix(0.4, 1.0, cloud_sh) + dew_f * 0.05, 0.02, 0.20);
+		AO = clamp(mix(0.44, 1.0, smoothstep(0.0, 0.62, v_height_pct)) * mix(0.58, 1.0, ground_shade), 0.0, 1.0);
+		AO_LIGHT_AFFECT = 0.36;
+		BACKLIGHT = backlight_color * backlight_strength * (0.30 + 0.70 * v_height_pct) * shadow_backlight_atten * cloud_sh;
 	}
 }

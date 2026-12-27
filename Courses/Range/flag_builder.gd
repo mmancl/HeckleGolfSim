@@ -33,15 +33,43 @@ static func build_flag_pin(
 		pole.name = "Pole"
 		pin.add_child(pole)
 	var pole_mesh = CylinderMesh.new()
-	pole_mesh.top_radius = 0.012
-	pole_mesh.bottom_radius = 0.009 if cup_radius > 0.0 else 0.012
+	pole_mesh.top_radius = 0.0095 if (not quality.is_empty() and quality != "Low") else 0.012
+	pole_mesh.bottom_radius = 0.0105 if cup_radius > 0.0 else 0.012
 	pole_mesh.height = pole_height + bottom_ext
+	pole_mesh.radial_segments = 24
 	pole.mesh = pole_mesh
 	var pole_mat = StandardMaterial3D.new()
-	pole_mat.albedo_color = Color.WHITE
-	pole_mat.roughness = 0.25 # Clean glossy tournament finish
+	pole_mat.albedo_color = Color(0.95, 0.95, 0.93)
+	pole_mat.roughness = 0.24 # Clean glossy fiberglass tournament finish
 	pole.material_override = pole_mat
 	pole.position = Vector3(0.0, (pole_height - bottom_ext) * 0.5, 0.0)
+
+	# 1b. Classic Tournament Smart-Stick Reflective Collar & Bottom Ferrule Sleeve (High/Ultra)
+	var is_low = (quality == "Low")
+	for band_cfg in [
+		{"name": "LowerBand", "y": 0.45, "h": 0.28, "r": 0.0112, "col": Color(0.11, 0.12, 0.14), "rough": 0.35, "met": 0.2},
+		{"name": "MidBand", "y": 0.95, "h": 0.22, "r": 0.0110, "col": Color(0.11, 0.12, 0.14), "rough": 0.35, "met": 0.2},
+		{"name": "PrismBand", "y": pole_height - 0.56, "h": 0.075, "r": 0.0108, "col": Color(0.86, 0.88, 0.90), "rough": 0.14, "met": 0.82},
+	]:
+		var bn := str(band_cfg["name"])
+		var bm := pin.get_node_or_null(bn) as MeshInstance3D
+		if bm == null:
+			bm = MeshInstance3D.new()
+			bm.name = bn
+			var bcyl := CylinderMesh.new()
+			bcyl.top_radius = float(band_cfg["r"])
+			bcyl.bottom_radius = float(band_cfg["r"])
+			bcyl.height = float(band_cfg["h"])
+			bcyl.radial_segments = 20
+			bm.mesh = bcyl
+			var bmat := StandardMaterial3D.new()
+			bmat.albedo_color = band_cfg["col"] as Color
+			bmat.roughness = float(band_cfg["rough"])
+			bmat.metallic = float(band_cfg["met"])
+			bm.material_override = bmat
+			pin.add_child(bm)
+		bm.position = Vector3(0.0, float(band_cfg["y"]), 0.0)
+		bm.visible = not is_low
 
 	# 2. Flagpole 3D collider (typical collision, disabled when putting)
 	var flag_body = pin.get_node_or_null("FlagstickCollider") as StaticBody3D
@@ -87,7 +115,6 @@ static func build_flag_pin(
 		flag.update_quality(quality)
 
 	# 4. Hardware Finial & Swivel Collars
-	var is_low = (quality == "Low")
 	var finial = pin.get_node_or_null("Finial") as MeshInstance3D
 	if finial == null:
 		finial = MeshInstance3D.new()

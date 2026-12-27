@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bqpelo8g5b6s7"
+path="res://.godot/imported/turf_populate.glsl-f45b1ff924f45009f2737c5cd2dace7f.res"
+
+[deps]
+
+source_file="res://HighFidelity/Foliage/shaders/turf_populate.glsl"
+dest_files=["res://.godot/imported/turf_populate.glsl-f45b1ff924f45009f2737c5cd2dace7f.res"]
+
+[params]
+

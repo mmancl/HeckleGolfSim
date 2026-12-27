@@ -21,17 +21,31 @@ uniform sampler2D tex_bark_albedo    : source_color, filter_linear_mipmap_anisot
 uniform sampler2D tex_bark_normal    : hint_normal,  filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_bark_height    : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D tex_bark_roughness : hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D noise_macro_lut    : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 uniform vec2 uv_scale        = vec2(1.0, 1.0);
 uniform vec3 bark_tint       : source_color = vec3(0.95, 0.93, 0.90);
 uniform vec3 fissure_tint    : source_color = vec3(0.14, 0.11, 0.09);
 uniform vec3 moss_root_col   : source_color = vec3(0.13, 0.17, 0.08);
 uniform vec3 lichen_col      : source_color = vec3(0.42, 0.46, 0.37);
-uniform vec3 aerial_haze_color : source_color = vec3(0.64, 0.77, 0.92);
 
 uniform float bark_bump_depth : hint_range(0.0, 2.5) = 1.40;
 uniform float parallax_depth  : hint_range(0.0, 0.08) = 0.030;
 uniform float roughness_base  : hint_range(0.4, 1.0) = 0.86;
+
+// Phase 4: Synchronized cloud shadows, canopy GI & rain bark darkening
+global uniform float ultra_cloud_shadow_strength;
+global uniform vec2 ultra_cloud_shadow_offset;
+global uniform float ultra_cloud_coverage;
+global uniform float ultra_cloud_scale;
+global uniform float ultra_cloud_altitude;
+global uniform vec3 ultra_cloud_sun_dir;
+global uniform float ultra_weather_wetness;
+
+uniform sampler2D ultra_cloud_shadow_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D canopy_bent_normal_tex : hint_default_white, filter_linear, repeat_disable;
+uniform vec4 canopy_gi_bounds = vec4(0.0, 0.0, 1.0, 1.0);
+uniform bool has_canopy_gi = false;
 
 uniform vec2 wind_direction = vec2(0.85, 0.52);
 uniform float wind_speed    : hint_range(0.0, 5.0) = 0.75;
@@ -134,7 +148,7 @@ void fragment() {
 	float micro_luma = mix(1.0, 0.90 + micro_h * 0.20, detail_fade * 0.55);
 
 	// Subtle macro weathering variation along trunk height & circumference (breaks up tiling completely!)
-	float macro_n = gnoise(vec2(v_world_pos.x * 0.45 + v_world_pos.z * 0.45, v_local_pos.y * 0.42)) * 0.5 + 0.5;
+	float macro_n = texture(noise_macro_lut, vec2(v_world_pos.x * 0.05 + v_world_pos.z * 0.05, v_local_pos.y * 0.05)).r;
 	float macro_luma = mix(0.86, 1.12, macro_n);
 
 	vec3 col = photo_alb;
@@ -147,55 +161,65 @@ void fragment() {
 		vec3 birch_tint = mix(vec3(0.92, 0.91, 0.88), vec3(1.02, 1.00, 0.96), fract(v_tree_seed * 17.3));
 		vec3 upper_birch = photo_alb * bark_tint * birch_tint * mix(0.92, 1.06, macro_n);
 		// Natural dark fissured corky bark at the very base of mature birch trunks
-		float base_jit = gnoise(vec2(UV.x * 5.0 + v_tree_seed * 3.0, v_local_pos.y * 1.8)) * 0.42;
+		float base_jit = (texture(noise_macro_lut, vec2(UV.x * 0.35 + v_tree_seed * 0.7, v_local_pos.y * 0.14)).g - 0.5) * 0.84;
 		float lower_crag = 1.0 - smoothstep(0.25, 1.65, v_local_pos.y + base_jit);
 		vec3 dark_base = mix(fissure_tint * 1.15, upper_birch * vec3(0.36, 0.34, 0.31), photo_h);
 		col = mix(upper_birch, dark_base, lower_crag * 0.82) * micro_luma;
 		bump_scale = mix(bark_bump_depth * 0.72, bark_bump_depth * 1.15, lower_crag);
 		rough_out = mix(photo_rgh, 0.94, lower_crag);
 	} else if (species_mode == 0) {
-		// Ponderosa / Scots Pine: rich flaky umber-cinnamon plates & deep dark crevices
-		vec3 pine_var = mix(vec3(0.88, 0.87, 0.86), vec3(1.05, 0.98, 0.92), fract(v_tree_seed * 13.7));
+		// Ponderosa / Scots Pine: weathered grey-umber bark plates (toned down from overly orange cinnamon)
+		vec3 pine_var = mix(vec3(0.84, 0.84, 0.82), vec3(0.98, 0.93, 0.86), fract(v_tree_seed * 13.7));
 		col = photo_alb * bark_tint * pine_var * macro_luma * micro_luma;
-		// Gentle deep-fissure darkening without crushing mid-tone bark plates
-		col = mix(col * 0.58, col, smoothstep(0.04, 0.34, photo_h));
+		float p_luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+		col = mix(vec3(p_luma), col, 0.72);
+		// Deep fissure contrast so bark ridges read richly instead of smooth painted cylinders
+		col = mix(col * 0.44, col, smoothstep(0.06, 0.42, photo_h));
 	} else {
 		// Parkland Oak / Ash Hardwood: finely furrowed weathered grey-brown bark
-		vec3 oak_var = mix(vec3(0.86, 0.87, 0.89), vec3(1.05, 1.01, 0.94), fract(v_tree_seed * 19.3));
+		vec3 oak_var = mix(vec3(0.84, 0.85, 0.86), vec3(0.98, 0.95, 0.88), fract(v_tree_seed * 19.3));
 		col = photo_alb * bark_tint * oak_var * macro_luma * micro_luma;
-		col = mix(col * 0.62, col, smoothstep(0.04, 0.36, photo_h));
+		col = mix(col * 0.54, col, smoothstep(0.05, 0.38, photo_h));
 	}
 
 	// Subtle pale grey-green woodland lichen on weathered shaded trunk sides
-	float lichen_n = gnoise(vec2(uv_base.x * 4.5 + v_tree_seed * 11.0, uv_base.y * 3.5)) * 0.5 + 0.5;
+	float lichen_n = texture(noise_macro_lut, vec2(uv_base.x * 0.28 + v_tree_seed * 0.7, uv_base.y * 0.22)).g;
 	float shade_side = smoothstep(-0.15, 0.65, -v_world_norm.x * 0.6 - v_world_norm.z * 0.8);
 	float lichen_m = smoothstep(0.72, 0.89, lichen_n) * smoothstep(0.45, 0.82, height_out) * shade_side * smoothstep(0.8, 3.0, v_local_pos.y);
 	col = mix(col, lichen_col * (0.78 + 0.32 * height_out), lichen_m * (species_mode == 1 ? 0.14 : 0.28));
 
 	// Damp dark moss & soil root-collar grounding settling realistically into lower bark crevices (0..0.95m)
-	float root_raw = 1.0 - smoothstep(-0.08, 0.95, v_local_pos.y + gnoise(v_world_pos.xz * 3.5) * 0.22);
+	float root_raw = 1.0 - smoothstep(-0.08, 0.95, v_local_pos.y + (texture(noise_macro_lut, v_world_pos.xz * 0.24).g - 0.5) * 0.44);
 	float root_crevice = clamp(root_raw * (0.55 + (1.0 - height_out) * 0.65), 0.0, 1.0);
 	col = mix(col, moss_root_col * (0.65 + 0.45 * height_out), root_crevice * 0.56);
 	float root_ao = mix(1.0, 0.42, root_raw);
 
-	// Natural per-tree value diversity
+	// Natural per-tree value diversity (unified Environment fog & shadows — no fake cloud_shade or double-fog!)
 	float tree_val = 0.86 + 0.26 * fract(v_tree_seed * 23.17);
 	col *= tree_val;
 
-	// Synchronized drifting cloud shadow (0.0028 matching terrain & foliage)
-	vec2 cloud_uv = v_world_pos.xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	col *= mix(1.0, 0.88, smoothstep(0.14, 0.60, cloud_n));
+	float cloud_sh = 1.0;
+	if (ultra_cloud_shadow_strength > 0.005) {
+		vec3 c_to_sun = normalize(-ultra_cloud_sun_dir);
+		vec2 c_hit_xz = v_world_pos.xz + c_to_sun.xz * ((ultra_cloud_altitude - v_world_pos.y) / max(c_to_sun.y, 0.12));
+		vec2 c_uv = c_hit_xz / max(ultra_cloud_scale, 200.0) + ultra_cloud_shadow_offset;
+		float c_s = textureLod(ultra_cloud_shadow_tex, c_uv, 1.5).b;
+		float c_thr = mix(0.82, 0.18, clamp(ultra_cloud_coverage, 0.0, 1.0));
+		cloud_sh = 1.0 - smoothstep(c_thr, c_thr + 0.24, c_s) * ultra_cloud_shadow_strength;
+	}
+	float canopy_vis = 1.0;
+	if (has_canopy_gi) {
+		vec2 gi_uv = clamp((v_world_pos.xz - canopy_gi_bounds.xy) / max(canopy_gi_bounds.zw, vec2(1.0)), vec2(0.002), vec2(0.998));
+		canopy_vis = clamp(texture(canopy_bent_normal_tex, gi_uv).a, 0.22, 1.0);
+	}
+	float wet_f = clamp(ultra_weather_wetness, 0.0, 1.0);
+	col *= mix(1.0, 0.64, wet_f) * mix(1.0, cloud_sh, 0.62) * mix(0.80, 1.0, canopy_vis);
 
-	// Far-horizon aerial lift (matched to foliage_ultra; Environment depth fog handles mid-course range)
-	float aerial = smoothstep(280.0, 980.0, v_cam_dist) * 0.18;
-	col = mix(col, aerial_haze_color, aerial);
-
-	ALBEDO = clamp(col, 0.0, 1.0);
+	ALBEDO = clamp(col, vec3(0.025), vec3(0.80));
 	NORMAL_MAP = combined_norm * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = bump_scale * (1.0 - smoothstep(24.0, 105.0, v_cam_dist) * 0.55);
-	ROUGHNESS = clamp(max(rough_out, roughness_base * 0.82), 0.72, 0.98);
-	SPECULAR = 0.05;
-	AO = clamp(mix(0.56, 1.0, height_out) * mix(0.62, 1.0, root_ao), 0.45, 1.0);
-	AO_LIGHT_AFFECT = 0.42;
+	ROUGHNESS = clamp(max(rough_out, max(roughness_base * 0.88, 0.86)) - wet_f * 0.20, 0.56, 0.98);
+	SPECULAR = 0.03 + wet_f * 0.12;
+	AO = clamp(mix(0.56, 1.0, height_out) * mix(0.62, 1.0, root_ao) * mix(1.0, canopy_vis, 0.55), 0.36, 1.0);
+	AO_LIGHT_AFFECT = mix(0.42, 0.55, 1.0 - canopy_vis);
 }

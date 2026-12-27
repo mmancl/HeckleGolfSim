@@ -22,8 +22,8 @@ func _run_tests() -> void:
 
 	# Scenario A: Under a Course scene (Course Play)
 	var course_node = Node3D.new()
-	course_node.name = "Airways"
-	course_node.scene_file_path = "res://Courses/UserCourses/Airways/course.tscn"
+	course_node.name = "SampleCourse"
+	course_node.scene_file_path = "res://Courses/UserCourses/SampleCourse/course.tscn"
 	course_node.set("is_driving_range", false)
 	root.add_child(course_node)
 

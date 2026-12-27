@@ -302,6 +302,8 @@ static func _create_trunk_material(species: String, is_ultra: bool) -> Material:
 	var mat := ShaderMaterial.new()
 	mat.shader = load(TRUNK_ULTRA_SHADER_PATH) as Shader
 	mat.set_shader_parameter("uv_scale", Vector2(1.0, 1.0))
+	if ResourceLoader.exists("res://Courses/Environments/ultra/luts/noise_macro_lut.png"):
+		mat.set_shader_parameter("noise_macro_lut", load("res://Courses/Environments/ultra/luts/noise_macro_lut.png"))
 
 	var a_path := OAK_BARK_ALBEDO_PATH
 	var n_path := OAK_BARK_NORMAL_PATH
@@ -376,8 +378,11 @@ static func _create_foliage_material(species: String, is_ultra: bool) -> ShaderM
 		mat.set_shader_parameter("alpha_antialiasing_edge", 0.24 if is_conifer else 0.26)
 		mat.set_shader_parameter("canopy_depth_ao", 0.66)
 		mat.set_shader_parameter("sun_top_boost", 0.22)
-		mat.set_shader_parameter("aerial_haze_color", Color(0.64, 0.77, 0.92))
 		mat.set_shader_parameter("is_conifer", 1.0 if is_conifer else 0.0)
+		if ResourceLoader.exists("res://Courses/Environments/ultra/luts/noise_macro_lut.png"):
+			mat.set_shader_parameter("noise_macro_lut", load("res://Courses/Environments/ultra/luts/noise_macro_lut.png"))
+		if ResourceLoader.exists("res://Courses/Environments/ultra/luts/noise_detail_lut.png"):
+			mat.set_shader_parameter("noise_detail_lut", load("res://Courses/Environments/ultra/luts/noise_detail_lut.png"))
 		var norm_tex := _get_ultra_foliage_normal_for_species(species)
 		var rough_tex := _get_ultra_foliage_roughness_for_species(species)
 		if norm_tex != null:
@@ -391,8 +396,12 @@ static func _create_foliage_material(species: String, is_ultra: bool) -> ShaderM
 			mat.set_shader_parameter("use_roughness_texture", true)
 		else:
 			mat.set_shader_parameter("use_roughness_texture", false)
-		mat.set_shader_parameter("leaf_flutter_strength", 0.011 if is_conifer else 0.022)
-		mat.set_shader_parameter("leaf_flutter_speed", 2.8 if is_conifer else 3.8)
+		var wp: Dictionary = MobilePerformance.get_foliage_wind_params(MobilePerformance.get_effective_wind_speed_mph())
+		mat.set_shader_parameter("wind_strength", float(wp["strength"]))
+		mat.set_shader_parameter("wind_speed", float(wp["speed"]))
+		mat.set_shader_parameter("leaf_flutter_strength", float(wp["flutter"]) * (0.55 if is_conifer else 0.85))
+		mat.set_shader_parameter("leaf_flutter_speed", float(wp["flutter_spd"]))
+		MobilePerformance.register_ultra_foliage_material("ultratree_%s" % species, mat)
 		if is_conifer:
 			mat.set_shader_parameter("roughness", 0.84)
 			mat.set_shader_parameter("specular", 0.045)

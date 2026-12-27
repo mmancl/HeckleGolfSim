@@ -154,34 +154,50 @@ func _setup_realistic_graphics(is_high: bool) -> void:
 	_update_hardware_nodes()
 
 
-## Generates a finely subdivided grid mesh anchored along local X=0
+## Generates a sculpted, subdivided cloth mesh with a wrapped pole sleeve along X=0
+## and subtle aerodynamic swallowtail/taper toward the free fly tip
 static func _build_subdivided_cloth_mesh(w: float, h: float, seg_x: int, seg_y: int) -> ArrayMesh:
 	var st = SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
+	var sleeve_r: float = 0.0145
 	for y in range(seg_y + 1):
-		var v = float(y) / float(seg_y)
-		var py = (0.5 - v) * h # top (+h/2) to bottom (-h/2)
+		var v: float = float(y) / float(seg_y)
 		for x in range(seg_x + 1):
-			var u = float(x) / float(seg_x)
-			var px = u * w # 0.0 at flagpole to w at outer tip
+			var u: float = float(x) / float(seg_x)
+			# Subtle tournament pennant taper (~7% narrower at outer fly edge + soft rounded outer corners)
+			var taper: float = 1.0 - 0.07 * pow(u, 1.35)
+			var corner_pinch: float = 1.0 - 0.14 * pow(maxf(0.0, (u - 0.86) / 0.14), 2.0)
+			var py: float = (0.5 - v) * h * taper * corner_pinch
+			var px: float = 0.0
+			var pz: float = 0.0
+			var nrm: Vector3 = Vector3(0.0, 0.0, 1.0)
+			if u <= 0.055:
+				# Cylindrical wrap around flagpole sleeve (u=0 -> rear -X, u=0.055 -> front edge +X)
+				var ang: float = (u / 0.055) * PI
+				px = sleeve_r * (1.0 - cos(ang)) * 0.55
+				pz = sin(ang) * sleeve_r * 0.65
+				nrm = Vector3(-cos(ang) * 0.35, 0.0, sin(ang) * 0.9 + 0.1).normalized()
+			else:
+				px = u * w
 			st.set_uv(Vector2(u, v))
-			st.set_normal(Vector3(0.0, 0.0, 1.0))
+			st.set_normal(nrm)
 			st.set_tangent(Plane(1.0, 0.0, 0.0, 1.0))
-			st.add_vertex(Vector3(px, py, 0.0))
+			st.add_vertex(Vector3(px, py, pz))
 
 	for y in range(seg_y):
 		for x in range(seg_x):
-			var i0 = y * (seg_x + 1) + x
-			var i1 = i0 + 1
-			var i2 = (y + 1) * (seg_x + 1) + x
-			var i3 = i2 + 1
+			var i0: int = y * (seg_x + 1) + x
+			var i1: int = i0 + 1
+			var i2: int = (y + 1) * (seg_x + 1) + x
+			var i3: int = i2 + 1
+			# Clockwise winding viewed from +Z so FRONT_FACING is true on the front (+Z) face
 			st.add_index(i0)
-			st.add_index(i2)
-			st.add_index(i1)
 			st.add_index(i1)
 			st.add_index(i2)
+			st.add_index(i1)
 			st.add_index(i3)
+			st.add_index(i2)
 
 	return st.commit()
 

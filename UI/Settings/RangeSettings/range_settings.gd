@@ -5,6 +5,7 @@ const _UIMotion = preload("res://UI/Components/ui_motion.gd")
 const _UIModalFrame = preload("res://UI/Components/ui_modal_frame.gd")
 const _UITabPills = preload("res://UI/Components/ui_tab_pills.gd")
 const _UIToast = preload("res://UI/Components/ui_toast.gd")
+const _UltraPackManager = preload("res://Utils/DLC/ultra_pack_manager.gd")
 
 signal toggle_settings_requested
 signal close_settings_requested
@@ -46,6 +47,9 @@ var _controller_status_label : Label = null
 var _last_applied_graphics_quality: String = ""
 var _graphics_quality_changed: bool = false
 var _graphics_quality_option_btn: OptionButton = null
+var _fsr_mode_option_btn: OptionButton = null
+var _ultra_pack_status_label: Label = null
+var _display_calibration_changed: bool = false
 var _graphics_hw_hint_label: Label = null
 var _graphics_hw_guide_panel: PanelContainer = null
 var _wind_slider : HSlider = null
@@ -130,6 +134,23 @@ const SETTING_TOOLTIPS := {
 	"vignette_enabled": "Enable subtle edge darkening around the screen.",
 	"dof_blur_amount": "Strength of the Depth of Field background blur when enabled.",
 	"vignette_intensity": "Strength of the screen-edge Vignette darkening when enabled.",
+	"fsr_mode": "Anti-aliasing / upscaling mode. 'Off (4x MSAA)' uses native 100% resolution with hardware alpha-to-coverage for stutter-free distant trees and foliage. AMD FSR 2.2 presets (Native AA 100%, Quality 77%, Balanced 67%, Performance 59%) trade MSAA for temporal upscaling on lower-end GPUs.",
+	"fsr_sharpness": "FSR 2.2 RCAS sharpening attenuation (0.0 = sharpest, 2.0 = softest; higher values soften distant foliage shimmer when FSR 2.2 is enabled).",
+	"projector_mode_enabled": "Enable Sim-Bay Projector calibration (black-level lift, gamma, and daylight contrast) to prevent ceiling projectors from crushing tree shadows.",
+	"projector_black_lift": "Raises deep shadow floor slightly so dark pine trunks and foliage stay readable on low-contrast projectors.",
+	"projector_gamma": "Adjusts midtone display gamma curve for projector or bright-room viewing.",
+	"projector_contrast": "Adjusts daylight scene contrast for projector screen calibration.",
+	"ultra_sdfgi_enabled": "Ultra+ optional multi-cascade SDFGI global illumination (for RTX 4070 / RX 7800 XT+ class GPUs). Replaces per-hole VoxelGI bounce with dynamic long-range indirect lighting.",
+	"ultra_volumetric_clouds_enabled": "Render 3D volumetric cloud skies and drifting cloud ground shadows on Ultra quality.",
+	"ultra_planar_water_enabled": "Render real-time mirrored planar lake reflections on Ultra quality (disable to fall back to sky/probe reflections for extra GPU headroom).",
+	"ultra_grass_density": "Control 3D GPU grass blade density on Ultra quality: High (Full), Balanced, Low, or Off.",
+	"ultra_contact_shadows_enabled": "Enable screen-space contact micro-shadows on blades, tee markers, and bunker edges in Ultra quality.",
+	"ultra_voxel_gi_enabled": "Enable per-hole VoxelGI sunlit bounce lighting (when Ultra+ SDFGI is disabled).",
+	"ultra_adaptive_density_enabled": "Dynamically scale secondary grass density, foliage LOD distances, and reflection update rate to hold a smooth 60 FPS target.",
+	"ultra_tree_tier": "Choose Ultra 3D tree library: 'Classic (v3)' (current stable baseline) or 'Hyperreal (v4)' (4-level branching, 3D-baked species twig clusters, Cycles-baked crown AO, hierarchical wind, and dedicated per-species impostors with automatic fallback to Classic v3 for any unbuilt species).",
+	"ultra_turf_sand_tier": "Choose Ultra grass and bunker sand fidelity: 'Hyperreal (v2)' (contour-raked 3D silica sand, clean weed-free fairways, per-hole mowing stripes, softened bunker lips, and rough seed-heads) or 'Classic (v1)' (previous baseline fallback).",
+	"ultra_ambient_life_enabled": "Subtle ambient world life on Ultra quality: slow-moving vehicles on distant perimeter roads, distant golf carts (>55m away), and soaring biome birds.",
+	"range_covered_bay_enabled": "Choose between a covered timber-and-steel luxury driving range bay canopy or an open-air championship grass tee deck on Ultra.",
 	"fullscreen": "Toggle between windowed mode and borderless windowed full screen.",
 
 	# Launch Monitor
@@ -942,6 +963,62 @@ func _ready() -> void:
 		camera_vbox.add_child(_graphics_hw_hint_label)
 	if _graphics_hw_guide_panel != null:
 		camera_vbox.add_child(_graphics_hw_guide_panel)
+
+	if not MobilePerformance.is_mobile():
+		var fsr_options: Array[String] = ["Off (4x MSAA)", "Native AA", "Quality", "Balanced", "Performance"]
+		var fsr_row := _create_option_setting_row("FSR 2.2 Upscaling", "fsr_mode", fsr_options)
+		camera_vbox.add_child(fsr_row)
+		var fsr_sharp_row := _create_spinbox_setting_row("FSR Sharpness", "fsr_sharpness", 0.0, 2.0, 0.02, "")
+		camera_vbox.add_child(fsr_sharp_row)
+		var sdfgi_row := _create_toggle_setting_row("Ultra+ SDFGI", "ultra_sdfgi_enabled")
+		camera_vbox.add_child(sdfgi_row)
+		var clouds_row := _create_toggle_setting_row("Volumetric Clouds (Ultra)", "ultra_volumetric_clouds_enabled")
+		camera_vbox.add_child(clouds_row)
+		var planar_row := _create_toggle_setting_row("Planar Water Reflections (Ultra)", "ultra_planar_water_enabled")
+		camera_vbox.add_child(planar_row)
+		var grass_dens_options: Array[String] = ["High (Full)", "Balanced", "Low", "Off"]
+		var grass_dens_row := _create_option_setting_row("Ultra 3D Grass Density", "ultra_grass_density", grass_dens_options)
+		camera_vbox.add_child(grass_dens_row)
+		var contact_row := _create_toggle_setting_row("Contact Shadows (Ultra)", "ultra_contact_shadows_enabled")
+		camera_vbox.add_child(contact_row)
+		var voxel_row := _create_toggle_setting_row("Per-Hole VoxelGI (Ultra)", "ultra_voxel_gi_enabled")
+		camera_vbox.add_child(voxel_row)
+		var adaptive_row := _create_toggle_setting_row("Adaptive Density (Lock 60 FPS)", "ultra_adaptive_density_enabled")
+		camera_vbox.add_child(adaptive_row)
+		var tree_tier_options: Array[String] = ["Classic (v3)", "Hyperreal (v4)"]
+		var tree_tier_row := _create_option_setting_row("Ultra Tree Fidelity", "ultra_tree_tier", tree_tier_options)
+		camera_vbox.add_child(tree_tier_row)
+		var turf_sand_options: Array[String] = ["Classic (v1)", "Hyperreal (v2)"]
+		var turf_sand_row := _create_option_setting_row("Ultra Turf & Sand", "ultra_turf_sand_tier", turf_sand_options)
+		camera_vbox.add_child(turf_sand_row)
+		var ambient_row := _create_toggle_setting_row("Ambient World Life (Ultra)", "ultra_ambient_life_enabled")
+		camera_vbox.add_child(ambient_row)
+		var covered_bay_row := _create_toggle_setting_row("Covered Driving Range Bay (Ultra)", "range_covered_bay_enabled")
+		camera_vbox.add_child(covered_bay_row)
+
+		_ultra_pack_status_label = Label.new()
+		_ultra_pack_status_label.name = "UltraPackStatusLabel"
+		_ultra_pack_status_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		ThemeManager.apply_ui_font(_ultra_pack_status_label, 13, "regular")
+		_ultra_pack_status_label.add_theme_color_override("font_color", ThemeManager.COLOR_TEXT_SECONDARY)
+		_ultra_pack_status_label.text = "Ultra Photoreal Asset Pack: %s" % _UltraPackManager.get_static_status_label()
+		camera_vbox.add_child(_ultra_pack_status_label)
+
+	var proj_sep := HSeparator.new()
+	camera_vbox.add_child(proj_sep)
+	var proj_label := Label.new()
+	proj_label.text = "Sim-Bay Projector Calibration"
+	proj_label.add_theme_font_size_override("font_size", 20)
+	proj_label.add_theme_color_override("font_color", Color(0.8, 0.95, 0.8))
+	camera_vbox.add_child(proj_label)
+
+	var proj_toggle_row := _create_toggle_setting_row("Projector Mode", "projector_mode_enabled")
+	camera_vbox.add_child(proj_toggle_row)
+	var proj_lift_row := _create_spinbox_setting_row("Black-Level Lift", "projector_black_lift", 0.0, 0.20, 0.01, "")
+	var proj_gamma_row := _create_spinbox_setting_row("Gamma", "projector_gamma", 0.75, 1.45, 0.02, "")
+	var proj_contrast_row := _create_spinbox_setting_row("Daylight Contrast", "projector_contrast", 0.85, 1.30, 0.02, "")
+	var proj_grid := _create_range_grid([proj_lift_row, proj_gamma_row, proj_contrast_row], 3)
+	camera_vbox.add_child(proj_grid)
 	
 	var visual_toggles: Array[Control] = []
 	if GlobalSettings != null and GlobalSettings.has_method("is_fullscreen_supported") and GlobalSettings.is_fullscreen_supported():
@@ -1116,6 +1193,10 @@ func _on_close_settings_requested() -> void:
 			_last_applied_graphics_quality = q
 			print("[RangeSettings] Graphics quality setting changed to '%s'. Reloading graphics in scene tree with spinner..." % q)
 			MobilePerformance.apply_graphics_quality_with_spinner(get_tree(), q)
+		elif not MobilePerformance.is_mobile():
+			var hfl_script = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+			if hfl_script != null and get_tree() != null and get_tree().current_scene != null:
+				hfl_script.apply_display_calibration_live(get_tree().current_scene, q)
 
 
 var _last_opened_msec: int = 0

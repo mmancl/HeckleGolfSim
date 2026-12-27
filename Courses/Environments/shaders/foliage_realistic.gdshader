@@ -54,10 +54,12 @@ varying vec3 v_local_vertex;
 varying vec4 v_instance_custom;
 varying float v_tree_seed;
 varying float v_canopy_ao;
+varying float v_cam_dist;
 
 void vertex() {
 	v_local_vertex = VERTEX;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	v_cam_dist = distance(v_world_pos, INV_VIEW_MATRIX[3].xyz);
 	v_instance_custom = INSTANCE_CUSTOM;
 	v_canopy_ao = COLOR.r;
 
@@ -86,13 +88,17 @@ void vertex() {
 	float gust = sin(TIME * wind_speed + phase) * 0.75
 	           + sin(TIME * (wind_speed * 1.55) + phase * 1.3) * 0.25;
 
-	float sway = gust * wind_strength * flex;
-	VERTEX.xz += wind_dir * sway;
-	VERTEX.y -= abs(sway) * 0.06;
+	float sway_dist = 1.0 - smoothstep(32.0, 72.0, v_cam_dist);
+	if (wind_strength > 0.0001 && sway_dist > 0.001) {
+		float sway = gust * wind_strength * flex * sway_dist;
+		VERTEX.xz += wind_dir * sway;
+		VERTEX.y -= abs(sway) * 0.06;
+	}
 
-	// Very subtle micro-flutter without extreme vertex vibration that causes temporal blur
-	if (leaf_flutter_strength > 0.0001) {
-		float flutter = sin(TIME * leaf_flutter_speed + dot(VERTEX, vec3(4.2, 5.7, 3.4)) + v_tree_seed * 6.0) * (leaf_flutter_strength * 0.3) * height_norm;
+	// Very subtle micro-flutter close-up only (<45 yd) without distant shimmer
+	if (leaf_flutter_strength > 0.0001 && v_cam_dist < 42.0) {
+		float flutter_dist = 1.0 - smoothstep(18.0, 42.0, v_cam_dist);
+		float flutter = sin(TIME * leaf_flutter_speed + dot(VERTEX, vec3(4.2, 5.7, 3.4)) + v_tree_seed * 6.0) * (leaf_flutter_strength * 0.3) * height_norm * flutter_dist;
 		VERTEX += NORMAL * flutter;
 	}
 }
@@ -101,8 +107,9 @@ void fragment() {
 	vec2 tex_size = vec2(max(textureSize(texture_albedo, 0), ivec2(1)));
 	vec2 texel_uv = UV * tex_size;
 	float mip = 0.5 * log2(max(max(dot(dFdx(texel_uv), dFdx(texel_uv)), dot(dFdy(texel_uv), dFdy(texel_uv))), 1.0));
+	float dist_mip_bias = smoothstep(35.0, 180.0, v_cam_dist) * 0.60;
 	float max_mip = max(log2(min(tex_size.x, tex_size.y)) - 1.2, 0.0);
-	vec4 tex = textureLod(texture_albedo, UV, clamp(mip, 0.0, max_mip));
+	vec4 tex = textureLod(texture_albedo, UV, clamp(mip + dist_mip_bias, 0.0, max_mip));
 	float final_alpha = tex.a * albedo.a;
 
 	// Crisp alpha scissor + MSAA alpha-to-coverage edge smoothing

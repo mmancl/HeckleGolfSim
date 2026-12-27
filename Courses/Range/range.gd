@@ -7,6 +7,8 @@ const WeatherLightingController = preload("res://Courses/Range/weather_lighting_
 const RainPhysics = preload("res://Utils/rain_physics.gd")
 const BallTypePhysics = preload("res://Utils/ball_type_physics.gd")
 const _UIIcons = preload("res://UI/Components/ui_icons.gd")
+const BroadcastCameraControllerGD = preload("res://HighFidelity/Cameras/broadcast_camera_controller.gd")
+const UltraFlagshipRangeGD = preload("res://HighFidelity/Range/ultra_flagship_range.gd")
 
 var track_points : bool = false
 var trail_timer : float = 0.0
@@ -84,6 +86,9 @@ var _cached_fairway_bodies: Array[Dictionary] = []
 var _cached_bunker_bodies: Array[Dictionary] = []
 var _cached_current_green_pin: Vector3 = Vector3.ZERO
 var _cached_current_green_entry: Dictionary = {}
+var _cached_sdf_vectors: Dictionary = {}
+var _cached_hole_outline_sig: String = ""
+var _cached_hole_outline_result: Dictionary = {}
 
 # Dynamic Course Play active hole variables
 var show_green_grid: bool = false:
@@ -194,6 +199,10 @@ var camera_attributes: CameraAttributesPractical = null
 
 func get_height(x: float, z: float) -> float:
 	if is_driving_range:
+		if has_meta("ultra_range_height_lookup"):
+			var uinfo = get_meta("ultra_range_height_lookup")
+			if uinfo is Dictionary:
+				return UltraFlagshipRangeGD.sample_height_from_lookup(uinfo as Dictionary, x, z)
 		return 0.0
 		
 	if _height_raycast != null:
@@ -258,6 +267,8 @@ func get_height(x: float, z: float) -> float:
 ## Returns the ground surface normal at (x, z) by raycasting against physical terrain (Layer 1).
 func get_terrain_normal(x: float, z: float) -> Vector3:
 	if is_driving_range:
+		if has_meta("ultra_range_height_lookup"):
+			return UltraFlagshipRangeGD.eval_range_normal(x, z)
 		return Vector3.UP
 	if _height_raycast != null:
 		_height_raycast.global_position = Vector3(x, 1000.0, z)
@@ -1078,6 +1089,17 @@ func _ready() -> void:
 			var json = JSON.new()
 			if json.parse(json_text) == OK:
 				course_data_dict = json.data
+				_cached_sdf_vectors = _load_sdf_vectors(course_json_path.get_base_dir())
+				_cached_hole_outline_sig = ""
+				_cached_hole_outline_result = {}
+				var sdf_fairways: Array = _cached_sdf_vectors.get("fairways", [])
+				if not sdf_fairways.is_empty():
+					var hi_dict = course_data_dict.get("Hole Info", {})
+					if hi_dict is Dictionary and not hi_dict.is_empty():
+						repair_hole_paths_with_fairways(hi_dict, sdf_fairways)
+						var mp_mgr_repair = get_node_or_null("/root/MultiplayerManager")
+						if mp_mgr_repair != null and _hole_info_matches_course(mp_mgr_repair.hole_info, hi_dict):
+							repair_hole_paths_with_fairways(mp_mgr_repair.hole_info, sdf_fairways)
 				if practice_mode_active:
 					if GlobalSettings.is_chipping_minigame:
 						var hole_info_data = course_data_dict.get("Hole Info", {})
@@ -1247,6 +1269,7 @@ func _ready() -> void:
 	update_hole_outline()
 	if is_driving_range:
 		call_deferred("_spawn_driving_range_elements")
+		call_deferred("_enforce_ultra_range_after_spawn")
 
 	# Player-club stats setup
 	if has_node("/root/EventBus"):
@@ -2307,6 +2330,7 @@ func _process(delta: float) -> void:
 		
 	# Dynamic ground clearance clamping during follow mode (especially on putts and undulating greens)
 	if has_node("PhantomCamera3D") and $PhantomCamera3D.follow_mode == PhantomCamera3D.FollowMode.SIMPLE:
+		_apply_broadcast_telephoto_follow(delta)
 		var ball_node = $Player.ball if has_node("Player") else null
 		if ball_node != null:
 			var is_putting = ball_node.is_putt or is_putting_view()
@@ -2542,6 +2566,13 @@ func _on_golf_ball_rest(_ball_data) -> void:
 			if has_node("/root/AchievementManager") and not practice_mode_active and recorded and not is_test_shot:
 				var total_yds = (raw_ball_data.get("TotalDistance", 0.0) as float) * 1.09361
 				get_node("/root/AchievementManager").check_shot_achievements(p_name, club_name, total_yds, prev_longest_drive)
+			if has_node("/root/AchievementManager") and not practice_mode_active and not is_test_shot and has_node("Player") and $Player.ball != null:
+				var b_node = $Player.ball
+				var hit_pin: bool = bool(b_node.get("hit_flagstick_this_shot")) if "hit_flagstick_this_shot" in b_node else false
+				var b_is_putt: bool = bool(b_node.get("is_putt")) if "is_putt" in b_node else false
+				var b_replaying: bool = bool(b_node.get("is_replaying_remote_shot")) if "is_replaying_remote_shot" in b_node else false
+				if hit_pin and not b_is_putt and not b_replaying:
+					get_node("/root/AchievementManager").check_flagstick_hit_achievement(p_name, hit_pin, b_is_putt)
 		if has_node("RangeUI") and $RangeUI.has_method("record_analysis_shot"):
 			$RangeUI.call("record_analysis_shot", raw_ball_data)
 		_update_averages()
@@ -2578,19 +2609,44 @@ func _on_golf_ball_rest(_ball_data) -> void:
 					active_player["position"] = recovery_pos
 					active_player["last_starting_pos"] = recovery_pos
 		else:
-			# 1. Find closest point on water polygon boundary
+			# 1. Find closest point on water polygon boundary (or any water ring for lakes with islands)
 			var found_drop_point = false
 			var water_col = ball.water_collider
-			var poly_points = []
+			var candidate_rings: Array = []
 			if water_col != null:
+				if water_col.has_meta("water_rings"):
+					var raw_rings = water_col.get_meta("water_rings")
+					if raw_rings is Array:
+						for rr in raw_rings:
+							if (rr is PackedVector2Array or rr is Array) and rr.size() >= 3:
+								candidate_rings.append(rr)
+				elif water_col.get_parent() != null and water_col.get_parent().has_meta("water_rings"):
+					var raw_rings_p = water_col.get_parent().get_meta("water_rings")
+					if raw_rings_p is Array:
+						for rr in raw_rings_p:
+							if (rr is PackedVector2Array or rr is Array) and rr.size() >= 3:
+								candidate_rings.append(rr)
+				var poly_points = []
 				if water_col.has_meta("water_points"):
 					poly_points = water_col.get_meta("water_points")
 				elif water_col.get_parent() != null and water_col.get_parent().has_meta("water_points"):
 					poly_points = water_col.get_parent().get_meta("water_points")
+				if candidate_rings.is_empty() and poly_points.size() >= 3:
+					candidate_rings.append(poly_points)
 
-			if poly_points.size() > 0:
+			if not candidate_rings.is_empty():
 				var ball_pos_2d = Vector2(ball_pos.x, ball_pos.z)
-				var closest_pt_2d = get_closest_point_on_polygon(ball_pos_2d, poly_points)
+				var closest_pt_2d = ball_pos_2d
+				var chosen_ring = PackedVector2Array(candidate_rings[0])
+				var best_ring_dist_sq := INF
+				for cr in candidate_rings:
+					var cp_r = get_closest_point_on_polygon(ball_pos_2d, cr)
+					var d_sq := ball_pos_2d.distance_squared_to(cp_r)
+					if d_sq < best_ring_dist_sq:
+						best_ring_dist_sq = d_sq
+						closest_pt_2d = cp_r
+						chosen_ring = PackedVector2Array(cr)
+
 				var away_dir = (closest_pt_2d - ball_pos_2d).normalized()
 				if away_dir.is_zero_approx():
 					if not ball.shot_start_pos_global.is_zero_approx():
@@ -2606,22 +2662,29 @@ func _on_golf_ball_rest(_ball_data) -> void:
 				var drop_dist = 2.5
 				var rec_pos_2d = closest_pt_2d + away_dir * drop_dist
 
-				# Ensure relief point is outside water polygon
-				var packed_poly = PackedVector2Array(poly_points)
-				if Geometry2D.is_point_in_polygon(rec_pos_2d, packed_poly):
-					# Try reversing away_dir if initial vector pushed inward
+				# Ensure relief point is on dry ground (not still inside water)
+				var is_drop_in_water := func(cand_2d: Vector2) -> bool:
+					var test_h := get_height(cand_2d.x, cand_2d.y)
+					if ball.has_method("_is_position_in_water") and bool(ball._is_position_in_water(cand_2d.x, cand_2d.y, test_h)):
+						return true
+					if candidate_rings.size() == 1 and Geometry2D.is_point_in_polygon(cand_2d, chosen_ring):
+						return true
+					return false
+
+				if is_drop_in_water.call(rec_pos_2d):
 					var alt_pos = closest_pt_2d - away_dir * drop_dist
-					if not Geometry2D.is_point_in_polygon(alt_pos, packed_poly):
+					if not is_drop_in_water.call(alt_pos):
 						rec_pos_2d = alt_pos
 					elif not ball.shot_start_pos_global.is_zero_approx():
 						var start_dir = (Vector2(ball.shot_start_pos_global.x, ball.shot_start_pos_global.z) - closest_pt_2d).normalized()
 						var start_pos = closest_pt_2d + start_dir * drop_dist
-						if not Geometry2D.is_point_in_polygon(start_pos, packed_poly):
+						if not is_drop_in_water.call(start_pos):
 							rec_pos_2d = start_pos
 
-				var h = get_height(rec_pos_2d.x, rec_pos_2d.y)
-				recovery_pos = Vector3(rec_pos_2d.x, h + GolfBall.GROUND_CENTER_HEIGHT + GolfBall.GROUND_SNAP_OFFSET, rec_pos_2d.y)
-				found_drop_point = true
+				if not is_drop_in_water.call(rec_pos_2d):
+					var h = get_height(rec_pos_2d.x, rec_pos_2d.y)
+					recovery_pos = Vector3(rec_pos_2d.x, h + GolfBall.GROUND_CENTER_HEIGHT + GolfBall.GROUND_SNAP_OFFSET, rec_pos_2d.y)
+					found_drop_point = true
 			if not found_drop_point:
 				if not ball.shot_start_pos_global.is_zero_approx():
 					recovery_pos = ball.shot_start_pos_global
@@ -3449,8 +3512,43 @@ func load_practice_hole(idx: int) -> void:
 			_spawn_flag_pin()
 			update_hole_outline()
 			update_teebox_markers(player_tee)
+			_sync_ultra_lighting_for_active_hole(idx + 1)
 			
 		print("[PracticeMode] Loaded hole ", idx, " (", hole_name, ")")
+
+
+func _resolve_active_hole_number_label() -> String:
+	var mp_mgr = get_node_or_null("/root/MultiplayerManager")
+	if mp_mgr != null and not mp_mgr.players.is_empty() and mp_mgr.current_hole_index >= 0 and mp_mgr.current_hole_index < mp_mgr.hole_ids.size():
+		var hid := str(mp_mgr.hole_ids[mp_mgr.current_hole_index])
+		var parsed := hid.to_int()
+		if parsed > 0:
+			return str(parsed)
+		return str(mp_mgr.current_hole_index + 1)
+	if not current_hole_id.is_empty() and current_hole_id.to_int() > 0:
+		return str(current_hole_id.to_int())
+	if not current_hole_name.is_empty() and current_hole_name.to_int() > 0:
+		return str(current_hole_name.to_int())
+	return str(maxi(1, current_practice_hole_index + 1))
+
+
+func _sync_ultra_lighting_for_active_hole(hole_num: int) -> void:
+	var gs = GlobalSettings if GlobalSettings != null else (get_node_or_null("/root/GlobalSettings") if is_inside_tree() else null)
+	if gs == null or not gs.has_method("get_graphics_quality") or gs.get_graphics_quality() != "Ultra":
+		return
+	var hfb = get_node_or_null("HighFidelityBuilder")
+	if hfb == null and get_tree() != null and get_tree().root != null:
+		hfb = get_tree().root.get_node_or_null("HighFidelityBuilder")
+	if hfb != null:
+		var gi = hfb.get("hybrid_gi_node")
+		if gi != null and gi.has_method("setup_for_active_hole"):
+			gi.call("setup_for_active_hole", self, bool(gi.get("_sdfgi_active")), maxi(1, hole_num))
+	if ResourceLoader.exists("res://HighFidelity/Lighting/high_fidelity_lighting.gd"):
+		var hfl = load("res://HighFidelity/Lighting/high_fidelity_lighting.gd")
+		if hfl != null and hfl.has_method("apply_ultra") and _weather_lighting_controller == null:
+			hfl.call("apply_ultra", self)
+		elif hfl != null and hfl.has_method("sync_ultra_sky_for_weather") and _weather_lighting_controller != null:
+			hfl.call("sync_ultra_sky_for_weather", self, float(_weather_lighting_controller.get_lighting_time()), bool(_weather_lighting_controller.is_rain_mode()))
 
 
 func next_practice_hole() -> void:
@@ -3792,6 +3890,14 @@ func _spawn_flag_pin() -> void:
 	if gs != null and gs.has_method("get_graphics_quality"):
 		q_str = gs.get_graphics_quality()
 	FlagBuilder.build_flag_pin(pin, 3.0, Color(0.95, 0.12, 0.12), cup_radius, q_str)
+	var active_hole_lbl := _resolve_active_hole_number_label()
+	var flag_node := pin.get_node_or_null("Flag")
+	if flag_node != null:
+		flag_node.set_meta("hole_number", active_hole_lbl)
+	if q_str == "Ultra" and ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_props.gd"):
+		var ucp = load("res://HighFidelity/Terrain/ultra_course_props.gd")
+		if ucp != null and ucp.has_method("sync_pin_flag_emblem"):
+			ucp.call("sync_pin_flag_emblem", pin, active_hole_lbl, true)
 	FlagBuilder.align_cup_to_normal(pin, get_terrain_normal(current_hole_location.x, current_hole_location.z))
 	FlagBuilder.sync_hole_cutout_to_terrain(self, current_hole_location, cup_radius)
 	
@@ -3993,10 +4099,43 @@ func update_hole_outline() -> void:
 			hole_pos = Vector3(450.0, tee_pos.y, 0.0)
 		path_pts.append(hole_pos)
 		
-	# Generate geometry for outline (regular thickness for map view)
+	# Build crisp piecewise-straight left/right OB lines from SDF course geometry when available
+	var use_adaptive := (not _cached_sdf_vectors.is_empty()) and path_pts.size() >= 2
+	if use_adaptive:
+		var path_2d: Array[Vector2] = []
+		path_2d.resize(path_pts.size())
+		for pi in range(path_pts.size()):
+			path_2d[pi] = Vector2(path_pts[pi].x, path_pts[pi].z)
+		var sig := "v4|%s|%d|%.1f,%.1f|%.1f,%.1f" % [
+			current_hole_id, path_pts.size(),
+			path_2d[0].x, path_2d[0].y,
+			path_2d[path_2d.size() - 1].x, path_2d[path_2d.size() - 1].y
+		]
+		if sig != _cached_hole_outline_sig or _cached_hole_outline_result.is_empty():
+			var active_key = _resolve_active_hole_key(active_hole)
+			_cached_hole_outline_result = compute_adaptive_hole_outline(
+				path_2d, active_key, get_all_holes_config(), _cached_sdf_vectors
+			)
+			_cached_hole_outline_sig = sig
+
+		var left_2d: Array = _cached_hole_outline_result.get("left_line", [])
+		var right_2d: Array = _cached_hole_outline_result.get("right_line", [])
+		if left_2d.size() >= 2 and right_2d.size() >= 2:
+			var left_3d := _lift_polyline_to_terrain(left_2d, 0.3)
+			var right_3d := _lift_polyline_to_terrain(right_2d, 0.3)
+			# Aerial map outline (1.5m wide)
+			_render_outline_polylines(imm, left_3d, right_3d, 0.75)
+			# Minimap outline (5.0m wide)
+			_render_outline_polylines(m_imm, left_3d, right_3d, 2.5)
+			return
+
+	# Fallback: fixed +/-25m corridor around hole path
 	var outer_vertices = get_path_buffer_polygon(path_pts, 25.0)
 	var inner_vertices = get_path_buffer_polygon(path_pts, 23.5)
-	
+	var m_outer_vertices = get_path_buffer_polygon(path_pts, 27.5)
+	var m_inner_vertices = get_path_buffer_polygon(path_pts, 22.5)
+
+	# Generate geometry for outline (regular thickness for map view)
 	if outer_vertices.size() > 1 and inner_vertices.size() == outer_vertices.size():
 		imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		for j in range(outer_vertices.size() - 1):
@@ -4017,9 +4156,6 @@ func update_hole_outline() -> void:
 		imm.surface_end()
 		
 	# Generate geometry for minimap outline (thicker)
-	var m_outer_vertices = get_path_buffer_polygon(path_pts, 27.5)
-	var m_inner_vertices = get_path_buffer_polygon(path_pts, 22.5)
-	
 	if m_outer_vertices.size() > 1 and m_inner_vertices.size() == m_outer_vertices.size():
 		m_imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
 		for j in range(m_outer_vertices.size() - 1):
@@ -4065,6 +4201,8 @@ func get_path_buffer_polygon(path_list: Array, radius: float) -> Array[Vector3]:
 			var dir1 = (p_xz - prev_xz).normalized()
 			var dir2 = (next_xz - p_xz).normalized()
 			dir = (dir1 + dir2).normalized()
+			if dir.is_zero_approx():
+				dir = dir2 if not dir2.is_zero_approx() else dir1
 			
 		# Normal vector (rotate dir by 90 degrees counter-clockwise)
 		var normal = Vector2(-dir.y, dir.x)
@@ -4092,6 +4230,952 @@ func get_path_buffer_polygon(path_list: Array, radius: float) -> Array[Vector3]:
 	loop.append(left_side[0])
 	
 	return loop
+
+
+static func _hole_info_matches_course(a: Dictionary, b: Dictionary) -> bool:
+	if a.is_empty() or b.is_empty() or a.size() != b.size():
+		return false
+	var first_key = b.keys()[0]
+	if not a.has(first_key):
+		return false
+	var ha = a[first_key]
+	var hb = b[first_key]
+	if not (ha is Dictionary and hb is Dictionary):
+		return false
+	var la = ha.get("Hole Location", [])
+	var lb = hb.get("Hole Location", [])
+	if la is Array and lb is Array and la.size() >= 2 and lb.size() >= 2:
+		return is_equal_approx(float(la[0]), float(lb[0])) and is_equal_approx(float(la[1]), float(lb[1]))
+	return false
+
+
+static func _skip_sdf_poly_list(file: FileAccess) -> bool:
+	var file_len := file.get_length()
+	if file.get_position() + 4 > file_len:
+		return false
+	var poly_count := int(file.get_32())
+	if poly_count < 0 or poly_count > 10000:
+		return false
+	for _i in range(poly_count):
+		if file.get_position() + 4 > file_len:
+			return false
+		var pt_count := int(file.get_32())
+		if pt_count < 0 or pt_count > 100000:
+			return false
+		var byte_skip := pt_count * 8
+		if file.get_position() + byte_skip > file_len:
+			return false
+		file.seek(file.get_position() + byte_skip)
+	return true
+
+
+static func _read_sdf_poly_list(file: FileAccess) -> Array:
+	var result: Array = []
+	var file_len := file.get_length()
+	if file.get_position() + 4 > file_len:
+		return result
+	var poly_count := int(file.get_32())
+	if poly_count < 0 or poly_count > 10000:
+		return result
+	for _i in range(poly_count):
+		if file.get_position() + 4 > file_len:
+			return result
+		var pt_count := int(file.get_32())
+		if pt_count < 0 or pt_count > 100000 or file.get_position() + pt_count * 8 > file_len:
+			return result
+		var poly := PackedVector2Array()
+		poly.resize(pt_count)
+		for j in range(pt_count):
+			var px := file.get_float()
+			var pz := file.get_float()
+			poly[j] = Vector2(px, pz)
+		if pt_count >= 3:
+			result.append(poly)
+	return result
+
+
+func _resolve_active_hole_key(active_hole: Dictionary):
+	var all_holes := get_all_holes_config()
+	if current_hole_id != "" and all_holes.has(current_hole_id):
+		return current_hole_id
+	for k in all_holes.keys():
+		if all_holes[k] == active_hole:
+			return k
+	return null
+
+
+func get_variable_path_buffer_polygon(path_list: Array, left_radii: PackedFloat32Array, right_radii: PackedFloat32Array) -> Array[Vector3]:
+	if path_list.size() < 2 or left_radii.size() != path_list.size() or right_radii.size() != path_list.size():
+		return []
+
+	var pts_2d: Array[Vector2] = []
+	pts_2d.resize(path_list.size())
+	for i in range(path_list.size()):
+		pts_2d[i] = Vector2(path_list[i].x, path_list[i].z)
+
+	var left_side: Array[Vector3] = []
+	var right_side: Array[Vector3] = []
+	for i in range(pts_2d.size()):
+		var p_xz := pts_2d[i]
+		var normal := _compute_path_normal_2d(pts_2d, i)
+		var left_xz := p_xz + normal * maxf(0.5, left_radii[i])
+		var right_xz := p_xz - normal * maxf(0.5, right_radii[i])
+		var left_y := get_height(left_xz.x, left_xz.y) + 0.3
+		var right_y := get_height(right_xz.x, right_xz.y) + 0.3
+		left_side.append(Vector3(left_xz.x, left_y, left_xz.y))
+		right_side.append(Vector3(right_xz.x, right_y, right_xz.y))
+
+	var loop: Array[Vector3] = []
+	loop.append_array(left_side)
+	right_side.reverse()
+	loop.append_array(right_side)
+	loop.append(left_side[0])
+	return loop
+
+
+static func _compute_path_normal_2d(pts: Array[Vector2], idx: int) -> Vector2:
+	var n := pts.size()
+	if n < 2:
+		return Vector2.LEFT
+	var dir := Vector2.ZERO
+	if idx == 0:
+		dir = (pts[1] - pts[0]).normalized()
+	elif idx == n - 1:
+		dir = (pts[n - 1] - pts[n - 2]).normalized()
+	else:
+		var dir1 := (pts[idx] - pts[idx - 1]).normalized()
+		var dir2 := (pts[idx + 1] - pts[idx]).normalized()
+		dir = (dir1 + dir2).normalized()
+		if dir.is_zero_approx():
+			dir = dir2 if not dir2.is_zero_approx() else dir1
+	if dir.is_zero_approx():
+		return Vector2.LEFT
+	return Vector2(-dir.y, dir.x)
+
+
+static func _poly_bbox_2d(poly: PackedVector2Array) -> Rect2:
+	var min_x := INF
+	var max_x := -INF
+	var min_y := INF
+	var max_y := -INF
+	for v in poly:
+		min_x = minf(min_x, v.x)
+		max_x = maxf(max_x, v.x)
+		min_y = minf(min_y, v.y)
+		max_y = maxf(max_y, v.y)
+	return Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+
+
+static func _dist_to_poly_2d(pt: Vector2, poly: PackedVector2Array) -> float:
+	if Geometry2D.is_point_in_polygon(pt, poly):
+		return 0.0
+	var best := INF
+	var n := poly.size()
+	for i in range(n):
+		var a: Vector2 = poly[i]
+		var b: Vector2 = poly[(i + 1) % n]
+		var d := pt.distance_to(_project_point_on_segment_2d(pt, a, b))
+		if d < best:
+			best = d
+	return best
+
+
+static func _ray_poly_max_hit_2d(origin: Vector2, dir: Vector2, poly: PackedVector2Array, max_dist: float) -> float:
+	var max_t := 0.0
+	var n := poly.size()
+	for i in range(n):
+		var p1: Vector2 = poly[i]
+		var p2: Vector2 = poly[(i + 1) % n]
+		var e := p2 - p1
+		var denom := dir.x * e.y - dir.y * e.x
+		if absf(denom) < 0.000001:
+			continue
+		var q := p1 - origin
+		var t := (q.x * e.y - q.y * e.x) / denom
+		var u := (q.x * dir.y - q.y * dir.x) / denom
+		if t >= 0.0 and t <= max_dist and u >= 0.0 and u <= 1.0 and t > max_t:
+			max_t = t
+	return max_t
+
+
+static func _ray_poly_min_hit_2d(origin: Vector2, dir: Vector2, poly: PackedVector2Array, min_dist: float, max_dist: float) -> float:
+	var min_t := INF
+	var n := poly.size()
+	for i in range(n):
+		var p1: Vector2 = poly[i]
+		var p2: Vector2 = poly[(i + 1) % n]
+		var e := p2 - p1
+		var denom := dir.x * e.y - dir.y * e.x
+		if absf(denom) < 0.000001:
+			continue
+		var q := p1 - origin
+		var t := (q.x * e.y - q.y * e.x) / denom
+		var u := (q.x * dir.y - q.y * dir.x) / denom
+		if t >= min_dist and t <= max_dist and u >= 0.0 and u <= 1.0 and t < min_t:
+			min_t = t
+	return min_t
+
+
+static func _smooth_outline_radii(
+	reqs: PackedFloat32Array,
+	raws: PackedFloat32Array,
+	caps: PackedFloat32Array,
+	min_margin: float
+) -> PackedFloat32Array:
+	var n := reqs.size()
+	var arr := reqs.duplicate()
+	for _pass in range(2):
+		var nxt := PackedFloat32Array()
+		nxt.resize(n)
+		for i in range(n):
+			var s := 0.0
+			var wsum := 0.0
+			var lo := maxi(0, i - 2)
+			var hi := mini(n - 1, i + 2)
+			for j in range(lo, hi + 1):
+				var w := float(3 - absi(j - i))
+				s += arr[j] * w
+				wsum += w
+			var val := s / wsum if wsum > 0.0 else arr[i]
+			var floor_v := (raws[i] + min_margin) if raws[i] > 0.0 else 0.0
+			var cap_v := caps[i]
+			nxt[i] = minf(cap_v, maxf(val, minf(floor_v, cap_v)))
+		arr = nxt
+	return arr
+
+
+func _lift_polyline_to_terrain(pts_2d: Array, y_offset: float) -> Array[Vector3]:
+	var out: Array[Vector3] = []
+	out.resize(pts_2d.size())
+	for i in range(pts_2d.size()):
+		var p: Vector2 = pts_2d[i]
+		out[i] = Vector3(p.x, get_height(p.x, p.y) + y_offset, p.y)
+	return out
+
+
+func _render_outline_polylines(imm: ImmediateMesh, left_3d: Array[Vector3], right_3d: Array[Vector3], half_width: float) -> void:
+	# Closed perimeter: left sideline (tee->green), right sideline (green->tee), tee/green caps
+	var loop_pts: Array[Vector3] = []
+	for p in left_3d:
+		loop_pts.append(p)
+	for i in range(right_3d.size() - 1, -1, -1):
+		loop_pts.append(right_3d[i])
+	if loop_pts.size() < 4:
+		return
+
+	var loop_2d: Array[Vector2] = []
+	loop_2d.resize(loop_pts.size())
+	for i in range(loop_pts.size()):
+		loop_2d[i] = Vector2(loop_pts[i].x, loop_pts[i].z)
+
+	var n := loop_pts.size()
+	var outer_v: Array[Vector3] = []
+	var inner_v: Array[Vector3] = []
+	outer_v.resize(n)
+	inner_v.resize(n)
+	for i in range(n):
+		var prev_2d := loop_2d[(i - 1 + n) % n]
+		var cur_2d := loop_2d[i]
+		var next_2d := loop_2d[(i + 1) % n]
+		var d1 := (cur_2d - prev_2d).normalized()
+		var d2 := (next_2d - cur_2d).normalized()
+		var n1 := Vector2(-d1.y, d1.x)
+		var n2 := Vector2(-d2.y, d2.x)
+		var miter := (n1 + n2).normalized()
+		var scale := 1.0
+		if miter.is_zero_approx():
+			miter = n2 if not n2.is_zero_approx() else n1
+		else:
+			var dot := clampf(miter.dot(n1), 0.35, 1.0)
+			scale = minf(2.0, 1.0 / dot)
+		var off := miter * (half_width * scale)
+		var o2 := cur_2d + off
+		var i2 := cur_2d - off
+		outer_v[i] = Vector3(o2.x, get_height(o2.x, o2.y) + 0.3, o2.y)
+		inner_v[i] = Vector3(i2.x, get_height(i2.x, i2.y) + 0.3, i2.y)
+
+	imm.surface_begin(Mesh.PRIMITIVE_TRIANGLES)
+	for i in range(n):
+		var nxt := (i + 1) % n
+		var o1 := outer_v[i]
+		var i1 := inner_v[i]
+		var o2 := outer_v[nxt]
+		var i2 := inner_v[nxt]
+		imm.surface_add_vertex(o1)
+		imm.surface_add_vertex(i1)
+		imm.surface_add_vertex(o2)
+		imm.surface_add_vertex(i1)
+		imm.surface_add_vertex(i2)
+		imm.surface_add_vertex(o2)
+	imm.surface_end()
+
+
+static func _simplify_path_collinear_2d(pts: Array[Vector2], tol: float = 10.0) -> Array[Vector2]:
+	if pts.size() <= 2:
+		return pts.duplicate()
+	var keep: Array[Vector2] = [pts[0]]
+	for i in range(1, pts.size() - 1):
+		var prev_pt: Vector2 = keep[keep.size() - 1]
+		if pts[i].distance_to(_project_point_on_segment_2d(pts[i], prev_pt, pts[i + 1])) > tol:
+			keep.append(pts[i])
+	keep.append(pts[pts.size() - 1])
+	return keep
+
+
+static func _extend_path_ends_past_greens_and_tees(
+	pts: Array[Vector2],
+	own_greens: Array[PackedVector2Array],
+	own_tees: Array[PackedVector2Array],
+	green_pad: float,
+	tee_pad: float
+) -> Array[Vector2]:
+	var out: Array[Vector2] = pts.duplicate()
+	if out.size() < 2:
+		return out
+	# Extend past the back of the green so the top end-cap never cuts across putting surface.
+	if not own_greens.is_empty():
+		var p_prev: Vector2 = out[out.size() - 2]
+		var p_end: Vector2 = out[out.size() - 1]
+		var fwd := (p_end - p_prev).normalized()
+		if not fwd.is_zero_approx():
+			var max_proj := 0.0
+			for g in own_greens:
+				for v in g:
+					var proj := (v - p_end).dot(fwd)
+					if proj > max_proj:
+						max_proj = proj
+			out[out.size() - 1] = p_end + fwd * (max_proj + green_pad)
+	# Extend behind the back tee box so the bottom end-cap never cuts across teeing ground.
+	if not own_tees.is_empty():
+		var p_start: Vector2 = out[0]
+		var p_next: Vector2 = out[1]
+		var back := (p_start - p_next).normalized()
+		if not back.is_zero_approx():
+			var max_proj := 0.0
+			for t in own_tees:
+				for v in t:
+					var proj := (v - p_start).dot(back)
+					if proj > max_proj:
+						max_proj = proj
+			out[0] = p_start + back * (max_proj + tee_pad)
+	return out
+
+
+static func _build_straight_outline_side(
+	stations: Array[Vector2],
+	normals: Array[Vector2],
+	own_fws: Array[PackedVector2Array],
+	own_fw_bboxes: Array[Rect2],
+	own_greens: Array[PackedVector2Array],
+	own_green_bboxes: Array[Rect2],
+	own_feats: Array[PackedVector2Array],
+	own_feat_bboxes: Array[Rect2],
+	other_fws: Array[PackedVector2Array],
+	other_fw_bboxes: Array[Rect2],
+	sgn: float,
+	base_radius: float,
+	target_margin: float,
+	min_clearance: float,
+	green_clearance: float
+) -> Array[Vector2]:
+	var n := stations.size()
+	var anchors_pt: Array[Vector2] = []
+	var floors := PackedFloat32Array()
+	var caps := PackedFloat32Array()
+	anchors_pt.resize(n)
+	floors.resize(n)
+	caps.resize(n)
+
+	for k in range(n):
+		var origin: Vector2 = stations[k]
+		var side_dir: Vector2 = normals[k] * sgn
+
+		var own_ext := 0.0
+		var fw_ext := 0.0
+		var green_ext := 0.0
+		for fi in range(own_feats.size()):
+			if not own_feat_bboxes[fi].grow(80.0).has_point(origin):
+				continue
+			var t_hit := _ray_poly_max_hit_2d(origin, side_dir, own_feats[fi], 80.0)
+			if t_hit > own_ext:
+				own_ext = t_hit
+		for fi in range(own_fws.size()):
+			if not own_fw_bboxes[fi].grow(80.0).has_point(origin):
+				continue
+			var t_fw := _ray_poly_max_hit_2d(origin, side_dir, own_fws[fi], 80.0)
+			if t_fw > fw_ext:
+				fw_ext = t_fw
+		for gi in range(own_greens.size()):
+			if not own_green_bboxes[gi].grow(80.0).has_point(origin):
+				continue
+			var t_g := _ray_poly_max_hit_2d(origin, side_dir, own_greens[gi], 80.0)
+			if t_g > green_ext:
+				green_ext = t_g
+
+		var nbr_d := INF
+		for oi in range(other_fws.size()):
+			if not other_fw_bboxes[oi].grow(90.0).has_point(origin):
+				continue
+			var t_nbr := _ray_poly_min_hit_2d(origin, side_dir, other_fws[oi], 2.0, 90.0)
+			if t_nbr < nbr_d:
+				nbr_d = t_nbr
+
+		var cap := 80.0
+		if nbr_d < 90.0:
+			if nbr_d >= own_ext + 2.0 * min_clearance:
+				cap = nbr_d - min_clearance
+			elif nbr_d > own_ext:
+				cap = (own_ext + nbr_d) * 0.5
+			else:
+				cap = maxf(own_ext, nbr_d - 1.0)
+
+		var base_fl := 0.0
+		if own_ext > 0.0 or fw_ext > 0.0 or green_ext > 0.0:
+			base_fl = maxf(own_ext + min_clearance, maxf(fw_ext + min_clearance, green_ext + green_clearance))
+		var fl := minf(cap, base_fl)
+		var tgt := minf(cap, maxf(base_radius, own_ext + target_margin)) if own_ext > 0.0 else minf(cap, base_radius)
+		var r := maxf(tgt, fl)
+		floors[k] = fl
+		caps[k] = cap
+		anchors_pt[k] = origin + side_dir * r
+
+	const SPLIT_TOL := 0.45
+	var idxs := _split_straight_side_indices(
+		0, n - 1, 0, stations, normals, anchors_pt, floors, caps,
+		own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+		other_fws, other_fw_bboxes, sgn, min_clearance, green_clearance, SPLIT_TOL
+	)
+
+	# Drop any intermediate vertex whose removal still preserves clearance on the straight chord
+	var changed := true
+	while changed and idxs.size() > 2:
+		changed = false
+		for m in range(1, idxs.size() - 1):
+			var a: int = idxs[m - 1]
+			var b: int = idxs[m + 1]
+			if _chord_satisfies_clearance(
+				a, b, stations, normals, anchors_pt, floors, caps,
+				own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+				other_fws, other_fw_bboxes, sgn, min_clearance, green_clearance, SPLIT_TOL
+			):
+				idxs.remove_at(m)
+				changed = true
+				break
+
+	var out: Array[Vector2] = []
+	out.resize(idxs.size())
+	for i in range(idxs.size()):
+		out[i] = anchors_pt[idxs[i]]
+	return out
+
+
+static func _point_clearance_deficit(
+	q: Vector2,
+	origin: Vector2,
+	side_dir: Vector2,
+	floor_v: float,
+	cap_v: float,
+	own_fws: Array[PackedVector2Array],
+	own_fw_bboxes: Array[Rect2],
+	own_greens: Array[PackedVector2Array],
+	own_green_bboxes: Array[Rect2],
+	other_fws: Array[PackedVector2Array],
+	other_fw_bboxes: Array[Rect2],
+	min_clearance: float,
+	green_clearance: float
+) -> float:
+	var lat := (q - origin).dot(side_dir)
+	var deficit := maxf(floor_v - lat, lat - cap_v)
+
+	var d_own := INF
+	for i in range(own_fws.size()):
+		if own_fw_bboxes[i].grow(min_clearance + 1.0).has_point(q):
+			var d := _dist_to_poly_2d(q, own_fws[i])
+			if d < d_own:
+				d_own = d
+
+	var d_oth := INF
+	for i in range(other_fws.size()):
+		if other_fw_bboxes[i].grow(min_clearance + 1.0).has_point(q):
+			var d := _dist_to_poly_2d(q, other_fws[i])
+			if d < d_oth:
+				d_oth = d
+
+	# Keep >=min_clearance from both fairways when space permits; otherwise split the gap evenly.
+	if d_own < min_clearance:
+		var target_own := min_clearance if d_oth >= min_clearance else (d_own + d_oth) * 0.5
+		if d_own < target_own:
+			deficit = maxf(deficit, target_own - d_own)
+	if d_oth < min_clearance and d_oth < d_own:
+		var target_oth := min_clearance if d_own >= min_clearance else (d_own + d_oth) * 0.5
+		if d_oth < target_oth:
+			deficit = maxf(deficit, target_oth - d_oth)
+
+	for i in range(own_greens.size()):
+		if own_green_bboxes[i].grow(green_clearance + 1.0).has_point(q):
+			var dg := _dist_to_poly_2d(q, own_greens[i])
+			if dg < green_clearance:
+				deficit = maxf(deficit, green_clearance - dg)
+
+	return deficit
+
+
+static func _chord_satisfies_clearance(
+	a: int,
+	b: int,
+	stations: Array[Vector2],
+	normals: Array[Vector2],
+	anchors_pt: Array[Vector2],
+	floors: PackedFloat32Array,
+	caps: PackedFloat32Array,
+	own_fws: Array[PackedVector2Array],
+	own_fw_bboxes: Array[Rect2],
+	own_greens: Array[PackedVector2Array],
+	own_green_bboxes: Array[Rect2],
+	other_fws: Array[PackedVector2Array],
+	other_fw_bboxes: Array[Rect2],
+	sgn: float,
+	min_clearance: float,
+	green_clearance: float,
+	tol: float
+) -> bool:
+	var pa: Vector2 = anchors_pt[a]
+	var pb: Vector2 = anchors_pt[b]
+	var span := float(b - a)
+	for k in range(a + 1, b):
+		var q := pa.lerp(pb, float(k - a) / span)
+		if _point_clearance_deficit(
+			q, stations[k], normals[k] * sgn, floors[k], caps[k],
+			own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+			other_fws, other_fw_bboxes, min_clearance, green_clearance
+		) > tol:
+			return false
+	return true
+
+
+static func _split_straight_side_indices(
+	a: int,
+	b: int,
+	depth: int,
+	stations: Array[Vector2],
+	normals: Array[Vector2],
+	anchors_pt: Array[Vector2],
+	floors: PackedFloat32Array,
+	caps: PackedFloat32Array,
+	own_fws: Array[PackedVector2Array],
+	own_fw_bboxes: Array[Rect2],
+	own_greens: Array[PackedVector2Array],
+	own_green_bboxes: Array[Rect2],
+	other_fws: Array[PackedVector2Array],
+	other_fw_bboxes: Array[Rect2],
+	sgn: float,
+	min_clearance: float,
+	green_clearance: float,
+	tol: float
+) -> Array[int]:
+	if b - a <= 1 or depth > 5:
+		var base_idxs: Array[int] = [a]
+		if b > a:
+			base_idxs.append(b)
+		return base_idxs
+
+	var pa: Vector2 = anchors_pt[a]
+	var pb: Vector2 = anchors_pt[b]
+	var span := float(b - a)
+	var worst_k := -1
+	var worst_deficit := 0.0
+	for k in range(a + 1, b):
+		var q := pa.lerp(pb, float(k - a) / span)
+		var deficit := _point_clearance_deficit(
+			q, stations[k], normals[k] * sgn, floors[k], caps[k],
+			own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+			other_fws, other_fw_bboxes, min_clearance, green_clearance
+		)
+		if deficit > worst_deficit:
+			worst_deficit = deficit
+			worst_k = k
+
+	if worst_k == -1 or worst_deficit <= tol:
+		var kept_idxs: Array[int] = [a, b]
+		return kept_idxs
+
+	var left: Array[int] = _split_straight_side_indices(
+		a, worst_k, depth + 1, stations, normals, anchors_pt, floors, caps,
+		own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+		other_fws, other_fw_bboxes, sgn, min_clearance, green_clearance, tol
+	)
+	var right: Array[int] = _split_straight_side_indices(
+		worst_k, b, depth + 1, stations, normals, anchors_pt, floors, caps,
+		own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+		other_fws, other_fw_bboxes, sgn, min_clearance, green_clearance, tol
+	)
+	left.resize(left.size() - 1)
+	left.append_array(right)
+	return left
+
+
+## Computes crisp piecewise-straight left/right OB outline polylines that stay at least
+## 10 yards (~9.14m; default min 9.2m / target 10.5m) outside every fairway edge (splitting
+## tight gaps between adjacent holes evenly) and extend cleanly past the green and tees.
+static func compute_adaptive_hole_outline(
+	path_pts_2d: Array[Vector2],
+	active_hole_key,
+	all_holes: Dictionary,
+	sdf_vectors: Dictionary,
+	base_radius: float = 25.0,
+	target_margin: float = 10.5,
+	min_clearance: float = 9.2,
+	green_clearance: float = 9.2
+) -> Dictionary:
+	if path_pts_2d.size() < 2 or sdf_vectors.is_empty():
+		return {}
+
+	var fairways: Array = sdf_vectors.get("fairways", [])
+	var greens: Array = sdf_vectors.get("greens", [])
+	var tees: Array = sdf_vectors.get("tees", [])
+	var bunkers: Array = sdf_vectors.get("bunkers", [])
+
+	var self_samples := _resample_path_2d(path_pts_2d, 21)
+	var other_paths: Array = []
+	for hk in all_holes.keys():
+		if active_hole_key != null and hk == active_hole_key:
+			continue
+		var hd = all_holes[hk]
+		if not (hd is Dictionary):
+			continue
+		var pa = hd.get("Hole Path", hd.get("HolePath", []))
+		if not (pa is Array) or pa.size() < 2:
+			continue
+		var opts: Array[Vector2] = []
+		for pt in pa:
+			if pt is Array and pt.size() >= 2:
+				opts.append(Vector2(float(pt[0]), float(pt[1])))
+		if opts.size() >= 2:
+			other_paths.append(_resample_path_2d(opts, 21))
+
+	var own_fws: Array[PackedVector2Array] = []
+	var other_fws: Array[PackedVector2Array] = []
+	var own_fw_bboxes: Array[Rect2] = []
+	var other_fw_bboxes: Array[Rect2] = []
+	for raw_fw in fairways:
+		if not (raw_fw is PackedVector2Array) or raw_fw.size() < 3:
+			continue
+		var fw: PackedVector2Array = raw_fw
+		var bbox := _poly_bbox_2d(fw)
+		var my_hits := 0
+		for sp in self_samples:
+			if bbox.has_point(sp) and Geometry2D.is_point_in_polygon(sp, fw):
+				my_hits += 1
+		if my_hits >= 2:
+			own_fws.append(fw)
+			own_fw_bboxes.append(bbox)
+		else:
+			var claimed_by_other := false
+			for osamples in other_paths:
+				var ohits := 0
+				for sp in osamples:
+					if bbox.has_point(sp) and Geometry2D.is_point_in_polygon(sp, fw):
+						ohits += 1
+						if ohits >= 2:
+							claimed_by_other = true
+							break
+				if claimed_by_other:
+					break
+			if claimed_by_other:
+				other_fws.append(fw)
+				other_fw_bboxes.append(bbox)
+
+	var own_feats: Array[PackedVector2Array] = []
+	var own_feat_bboxes: Array[Rect2] = []
+	for i in range(own_fws.size()):
+		own_feats.append(own_fws[i])
+		own_feat_bboxes.append(own_fw_bboxes[i])
+
+	var pin_pt: Vector2 = path_pts_2d[path_pts_2d.size() - 1]
+	var own_greens: Array[PackedVector2Array] = []
+	var own_green_bboxes: Array[Rect2] = []
+	for raw_g in greens:
+		if not (raw_g is PackedVector2Array) or raw_g.size() < 3:
+			continue
+		var g: PackedVector2Array = raw_g
+		var gbbox := _poly_bbox_2d(g)
+		if gbbox.grow(12.0).has_point(pin_pt) and _dist_to_poly_2d(pin_pt, g) <= 12.0:
+			own_greens.append(g)
+			own_green_bboxes.append(gbbox)
+			own_feats.append(g)
+			own_feat_bboxes.append(gbbox)
+
+	var tee_pt: Vector2 = path_pts_2d[0]
+	var own_tees: Array[PackedVector2Array] = []
+	for raw_t in tees:
+		if not (raw_t is PackedVector2Array) or raw_t.size() < 3:
+			continue
+		var tpoly: PackedVector2Array = raw_t
+		var tbbox := _poly_bbox_2d(tpoly)
+		if tbbox.grow(18.0).has_point(tee_pt) and _dist_to_poly_2d(tee_pt, tpoly) <= 18.0:
+			own_tees.append(tpoly)
+			own_feats.append(tpoly)
+			own_feat_bboxes.append(tbbox)
+
+	# Include bunkers belonging to this hole (adjacent to own fairway/green and closer than any neighboring fairway)
+	var ref_polys: Array[PackedVector2Array] = []
+	var ref_bboxes: Array[Rect2] = []
+	for i in range(own_fws.size()):
+		ref_polys.append(own_fws[i])
+		ref_bboxes.append(own_fw_bboxes[i])
+	for i in range(own_greens.size()):
+		ref_polys.append(own_greens[i])
+		ref_bboxes.append(own_green_bboxes[i])
+
+	if not ref_polys.is_empty():
+		for raw_b in bunkers:
+			if not (raw_b is PackedVector2Array) or raw_b.size() < 3:
+				continue
+			var b: PackedVector2Array = raw_b
+			var bbbox := _poly_bbox_2d(b)
+			var bc := bbbox.get_center()
+			var near_own_bbox := false
+			for rb in ref_bboxes:
+				if rb.grow(22.0).has_point(bc):
+					near_own_bbox = true
+					break
+			if not near_own_bbox:
+				continue
+
+			var d_own_c := INF
+			var d_own_v := INF
+			for ri in range(ref_polys.size()):
+				var rp: PackedVector2Array = ref_polys[ri]
+				var dc := _dist_to_poly_2d(bc, rp)
+				if dc < d_own_c:
+					d_own_c = dc
+				if ref_bboxes[ri].grow(6.5).intersects(bbbox):
+					for bv in b:
+						var dv := _dist_to_poly_2d(bv, rp)
+						if dv < d_own_v:
+							d_own_v = dv
+			if d_own_v > 6.0:
+				continue
+
+			var d_other_c := INF
+			for oi in range(other_fws.size()):
+				if other_fw_bboxes[oi].grow(d_own_c + 1.0).has_point(bc):
+					var do_c := _dist_to_poly_2d(bc, other_fws[oi])
+					if do_c < d_other_c:
+						d_other_c = do_c
+			if d_own_c < d_other_c:
+				own_feats.append(b)
+				own_feat_bboxes.append(bbbox)
+
+	if own_feats.is_empty():
+		return {}
+
+	var simplified := _extend_path_ends_past_greens_and_tees(
+		_simplify_path_collinear_2d(path_pts_2d, 10.0),
+		own_greens, own_tees, green_clearance, 6.0
+	)
+	var total_len := 0.0
+	for i in range(simplified.size() - 1):
+		total_len += simplified[i].distance_to(simplified[i + 1])
+	var n := clampi(int(total_len / 9.0) + 1, 18, 56)
+	var stations := _resample_path_2d(simplified, n)
+	var normals: Array[Vector2] = []
+	normals.resize(stations.size())
+	for k in range(stations.size()):
+		normals[k] = _compute_path_normal_2d(stations, k)
+
+	var left_line := _build_straight_outline_side(
+		stations, normals, own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+		own_feats, own_feat_bboxes, other_fws, other_fw_bboxes,
+		1.0, base_radius, target_margin, min_clearance, green_clearance
+	)
+	var right_line := _build_straight_outline_side(
+		stations, normals, own_fws, own_fw_bboxes, own_greens, own_green_bboxes,
+		own_feats, own_feat_bboxes, other_fws, other_fw_bboxes,
+		-1.0, base_radius, target_margin, min_clearance, green_clearance
+	)
+
+	return {
+		"left_line": left_line,
+		"right_line": right_line
+	}
+
+
+static func _load_sdf_vectors(course_dir: String) -> Dictionary:
+	if course_dir.is_empty():
+		return {}
+	var sidecar_path := course_dir.path_join("sdf_vectors.bin")
+	if not FileAccess.file_exists(sidecar_path):
+		return {}
+	var file := FileAccess.open(sidecar_path, FileAccess.READ)
+	if file == null:
+		return {}
+	if file.get_length() < 16:
+		file.close()
+		return {}
+	var magic := int(file.get_32())
+	var version := int(file.get_32())
+	if magic != 0x56464453 or version != 1:
+		file.close()
+		return {}
+	var greens := _read_sdf_poly_list(file)
+	var fairways := _read_sdf_poly_list(file)
+	var tees := _read_sdf_poly_list(file)
+	var bunkers := _read_sdf_poly_list(file)
+	file.close()
+	return {
+		"greens": greens,
+		"fairways": fairways,
+		"tees": tees,
+		"bunkers": bunkers
+	}
+
+
+static func _load_sdf_fairways(course_dir: String) -> Array:
+	return _load_sdf_vectors(course_dir).get("fairways", [])
+
+
+static func _resample_path_2d(pts: Array[Vector2], num_points: int) -> Array[Vector2]:
+	if pts.size() < 2 or num_points < 2:
+		return pts
+	var seg_lengths: Array[float] = []
+	seg_lengths.resize(pts.size() - 1)
+	var total_len := 0.0
+	for i in range(pts.size() - 1):
+		var d := pts[i].distance_to(pts[i + 1])
+		seg_lengths[i] = d
+		total_len += d
+	if total_len < 0.1:
+		return pts
+	var out: Array[Vector2] = [pts[0]]
+	var step := total_len / float(num_points - 1)
+	var seg_idx := 0
+	var seg_start := 0.0
+	for i in range(1, num_points - 1):
+		var target := float(i) * step
+		while seg_idx < seg_lengths.size() - 1 and seg_start + seg_lengths[seg_idx] < target:
+			seg_start += seg_lengths[seg_idx]
+			seg_idx += 1
+		var span := seg_lengths[seg_idx]
+		var t := clampf((target - seg_start) / span, 0.0, 1.0) if span > 0.0 else 0.0
+		out.append(pts[seg_idx].lerp(pts[seg_idx + 1], t))
+	out.append(pts[pts.size() - 1])
+	return out
+
+
+## Repairs legacy generated Hole Path vertices that snapped sideways onto a neighboring hole's fairway.
+## Returns the number of repaired vertices.
+static func repair_hole_paths_with_fairways(hole_info_dict: Dictionary, fairways: Array) -> int:
+	if hole_info_dict.is_empty() or fairways.is_empty():
+		return 0
+
+	var orig_paths: Dictionary = {}
+	for hk in hole_info_dict.keys():
+		var h_data = hole_info_dict[hk]
+		if not (h_data is Dictionary):
+			continue
+		var path_arr = h_data.get("Hole Path", h_data.get("HolePath", []))
+		if not (path_arr is Array) or path_arr.size() < 2:
+			continue
+		var pts: Array[Vector2] = []
+		for pt in path_arr:
+			if pt is Array and pt.size() >= 2:
+				pts.append(Vector2(float(pt[0]), float(pt[1])))
+		if pts.size() >= 2:
+			orig_paths[hk] = pts
+
+	if orig_paths.size() < 2:
+		return 0
+
+	# Precompute fairway AABBs and sample-based hole ownership once before any mutation.
+	var fw_data: Array = []
+	for raw_poly in fairways:
+		if not (raw_poly is PackedVector2Array) or raw_poly.size() < 3:
+			continue
+		var poly: PackedVector2Array = raw_poly
+		var min_x := INF
+		var max_x := -INF
+		var min_y := INF
+		var max_y := -INF
+		for v in poly:
+			min_x = minf(min_x, v.x)
+			max_x = maxf(max_x, v.x)
+			min_y = minf(min_y, v.y)
+			max_y = maxf(max_y, v.y)
+		var bbox := Rect2(min_x, min_y, max_x - min_x, max_y - min_y)
+
+		var hits_by_hole: Dictionary = {}
+		var owner_key = null
+		var owner_hits := 0
+		for hk in orig_paths.keys():
+			var samples := _resample_path_2d(orig_paths[hk], 21)
+			var cnt := 0
+			for sp in samples:
+				if bbox.has_point(sp) and Geometry2D.is_point_in_polygon(sp, poly):
+					cnt += 1
+			if cnt > 0:
+				hits_by_hole[hk] = cnt
+				if cnt > owner_hits:
+					owner_hits = cnt
+					owner_key = hk
+		if owner_hits > 0:
+			fw_data.append({
+				"poly": poly,
+				"bbox": bbox,
+				"hits": hits_by_hole,
+				"owner_key": owner_key,
+				"owner_hits": owner_hits
+			})
+
+	var repaired_count := 0
+	for hk in orig_paths.keys():
+		var orig_pts: Array[Vector2] = orig_paths[hk]
+		if orig_pts.size() < 3:
+			continue
+		var h_data: Dictionary = hole_info_dict[hk]
+		var path_key := "Hole Path" if h_data.has("Hole Path") else "HolePath"
+		var path_arr = h_data.get(path_key, [])
+		if not (path_arr is Array) or path_arr.size() != orig_pts.size():
+			continue
+
+		for i in range(1, orig_pts.size() - 1):
+			var prev_pt: Vector2 = orig_pts[i - 1]
+			var cur_pt: Vector2 = orig_pts[i]
+			var next_pt: Vector2 = orig_pts[i + 1]
+			var chord_pt := _project_point_on_segment_2d(cur_pt, prev_pt, next_pt)
+			if cur_pt.distance_to(chord_pt) < 12.0:
+				continue
+
+			for fw in fw_data:
+				var bbox: Rect2 = fw["bbox"]
+				if not bbox.has_point(cur_pt):
+					continue
+				var poly: PackedVector2Array = fw["poly"]
+				if not Geometry2D.is_point_in_polygon(cur_pt, poly):
+					continue
+
+				var owner_hits: int = fw["owner_hits"]
+				var my_hits: int = int(fw["hits"].get(hk, 0))
+				if fw["owner_key"] == hk or owner_hits < 5 or my_hits > 4 or my_hits * 2 > owner_hits:
+					continue
+				if Geometry2D.is_point_in_polygon(chord_pt, poly):
+					continue
+
+				var other_vert_in_fw := false
+				for j in range(orig_pts.size()):
+					if j != i and bbox.has_point(orig_pts[j]) and Geometry2D.is_point_in_polygon(orig_pts[j], poly):
+						other_vert_in_fw = true
+						break
+				if other_vert_in_fw:
+					continue
+
+				path_arr[i] = [chord_pt.x, chord_pt.y]
+				repaired_count += 1
+				break
+
+	if repaired_count > 0:
+		print("[range.gd] Repaired %d Hole Path vertex spike(s) snapped onto neighboring fairways." % repaired_count)
+	return repaired_count
 
 
 func get_all_holes_config() -> Dictionary:
@@ -4478,6 +5562,10 @@ func update_camera_fov(value: float) -> void:
 func update_camera_far(value: float) -> void:
 	if MobilePerformance.is_mobile():
 		value = minf(value, 600.0)
+	else:
+		var gs = GlobalSettings if GlobalSettings != null else (get_node_or_null("/root/GlobalSettings") if is_inside_tree() else null)
+		if gs != null and gs.has_method("get_graphics_quality") and str(gs.get_graphics_quality()) == "Ultra":
+			value = maxf(value, 16000.0 if is_driving_range else 28000.0)
 	if has_node("PhantomCamera3D") and $PhantomCamera3D.camera_3d_resource != null:
 		$PhantomCamera3D.camera_3d_resource.far = value
 	if has_node("Camera3D"):
@@ -4502,21 +5590,58 @@ func setup_depth_of_field() -> void:
 	if has_node("Camera3D"):
 		$Camera3D.attributes = camera_attributes
 	
-	var dof_on = GlobalSettings.range_settings.dof_enabled.value
+	var dof_on := false
 	var blur_amt = GlobalSettings.range_settings.dof_blur_amount.value
+	if GlobalSettings.range_settings.dof_enabled.value and has_node("HoleFlyoverCamera") and get_node("HoleFlyoverCamera").get("is_active") == true:
+		dof_on = true
 	
 	camera_attributes.dof_blur_far_enabled = dof_on
 	camera_attributes.dof_blur_far_distance = 150.0
 	camera_attributes.dof_blur_far_transition = 100.0
-	camera_attributes.dof_blur_amount = blur_amt
+	camera_attributes.dof_blur_amount = minf(float(blur_amt), 0.055)
 	update_dof_focus()
 	print("[VisualFX] DOF initialized: enabled=%s, blur=%.3f" % [str(dof_on), blur_amt])
+
+
+func _get_active_broadcast_cam_mode() -> int:
+	var fly := get_node_or_null("HoleFlyoverCamera")
+	if fly != null and bool(fly.get("is_active")):
+		return BroadcastCameraControllerGD.CameraMode.MODE_FLYOVER
+	if has_node("PhantomCamera3D") and $PhantomCamera3D.follow_mode == PhantomCamera3D.FollowMode.SIMPLE:
+		if bool(get_meta("is_shot_replay_active", false)):
+			return BroadcastCameraControllerGD.CameraMode.MODE_REPLAY
+		return BroadcastCameraControllerGD.CameraMode.MODE_TRACKING
+	if bool(get_meta("is_ball_lie_inspect", false)):
+		return BroadcastCameraControllerGD.CameraMode.MODE_LIE_INSPECT
+	return BroadcastCameraControllerGD.CameraMode.MODE_ADDRESS
+
+
+func _apply_broadcast_telephoto_follow(delta: float) -> void:
+	if not has_node("Player") or $Player.ball == null or not has_node("PhantomCamera3D"):
+		return
+	var base_fov := 58.0
+	if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "camera_fov" in GlobalSettings.range_settings:
+		base_fov = float(GlobalSettings.range_settings.camera_fov.value)
+	var b: Node3D = $Player.ball
+	var cam_dist: float = $PhantomCamera3D.global_position.distance_to(b.global_position)
+	var speed := 0.0
+	if "linear_velocity" in b:
+		speed = (b.linear_velocity as Vector3).length()
+	var mode := _get_active_broadcast_cam_mode()
+	var target_fov := BroadcastCameraControllerGD.compute_telephoto_fov(base_fov, cam_dist, speed, mode)
+	if $PhantomCamera3D.camera_3d_resource != null:
+		$PhantomCamera3D.camera_3d_resource.fov = lerpf($PhantomCamera3D.camera_3d_resource.fov, target_fov, clampf(delta * 4.5, 0.02, 0.35))
+	if has_node("Camera3D"):
+		$Camera3D.fov = lerpf($Camera3D.fov, target_fov, clampf(delta * 4.5, 0.02, 0.35))
 
 
 func update_dof_focus() -> void:
 	if camera_attributes == null:
 		return
-	if not GlobalSettings.range_settings.dof_enabled.value:
+	var mode := _get_active_broadcast_cam_mode()
+	var permit_dof := bool(GlobalSettings.range_settings.dof_enabled.value) and BroadcastCameraControllerGD.is_dof_permitted_for_mode(mode)
+	camera_attributes.dof_blur_far_enabled = permit_dof
+	if not permit_dof:
 		return
 	
 	var focus_dist: float = 150.0
@@ -4551,8 +5676,9 @@ func update_dof_focus() -> void:
 func update_dof_enabled(value) -> void:
 	if camera_attributes == null:
 		return
-	camera_attributes.dof_blur_far_enabled = value
-	if value:
+	var mode := _get_active_broadcast_cam_mode()
+	camera_attributes.dof_blur_far_enabled = bool(value) and BroadcastCameraControllerGD.is_dof_permitted_for_mode(mode)
+	if camera_attributes.dof_blur_far_enabled:
 		update_dof_focus()
 
 
@@ -5243,6 +6369,11 @@ func is_default_club_putter() -> bool:
 	if is_ball_on_wrong_green():
 		return false
 	return get_default_club().to_lower() in ["pt", "putt", "putter"]
+
+
+func _enforce_ultra_range_after_spawn() -> void:
+	if is_driving_range and has_node("UltraFlagshipRange"):
+		UltraFlagshipRangeGD.apply(self, true)
 
 
 func update_auto_club(force_auto: bool = false) -> String:
@@ -6295,7 +7426,7 @@ func is_point_in_fairway(pos_2d: Vector2) -> bool:
 	return false
 
 
-func _project_point_on_segment_2d(p: Vector2, a: Vector2, b: Vector2) -> Vector2:
+static func _project_point_on_segment_2d(p: Vector2, a: Vector2, b: Vector2) -> Vector2:
 	var ab := b - a
 	var ap := p - a
 	var ab_len_sq := ab.length_squared()

@@ -8,7 +8,9 @@ signal deactivated
 @export var elevation_speed: float = 20.0
 @export var turn_speed: float = 2.0
 @export var mouse_sensitivity: float = 0.003
-@export var joy_look_speed: float = 2.2
+@export var joy_look_speed: float = 1.2
+@export var joy_deadzone: float = 0.15
+@export var joy_look_curve: float = 1.8
 @export var boost_multiplier: float = 2.5
 @export var min_height_above_ground: float = 1.2
 @export var max_height: float = 250.0
@@ -41,6 +43,13 @@ const DRAG_THRESHOLD: float = 6.0
 var _hud_canvas: CanvasLayer = null
 var _ui_elev_up_pressed: bool = false
 var _ui_elev_down_pressed: bool = false
+
+# Phase 3 Change 3.4: Quick Tree-Removal Override tool state
+const TreeClearanceValidatorScript := preload("res://HighFidelity/Foliage/tree_clearance_validator.gd")
+var _prune_tree_mode: bool = false
+var _prune_btn: Button = null
+var _prune_undo_stack: Array[Dictionary] = []
+var _prune_undo_btn: Button = null
 
 
 func _ready() -> void:
@@ -102,6 +111,7 @@ func deactivate() -> void:
 
 	_ui_elev_up_pressed = false
 	_ui_elev_down_pressed = false
+	_prune_tree_mode = false
 
 	# Restore previous camera
 	if _previous_camera != null and is_instance_valid(_previous_camera):
@@ -151,6 +161,8 @@ func _process(delta: float) -> void:
 	var move_input := Vector3.ZERO
 	var turn_input := 0.0
 	var pitch_input := 0.0
+	var joy_yaw_rate := 0.0
+	var joy_pitch_rate := 0.0
 
 	# 1. Arrow Keys & Keyboard Input
 	if Input.is_key_pressed(KEY_UP) or Input.is_key_pressed(KEY_W):
@@ -222,10 +234,8 @@ func _process(delta: float) -> void:
 		# Right Analog Stick: Rotate (Yaw & Pitch)
 		var rx := Input.get_joy_axis(joy_id, JOY_AXIS_RIGHT_X)
 		var ry := Input.get_joy_axis(joy_id, JOY_AXIS_RIGHT_Y)
-		if absf(rx) > 0.15:
-			turn_input -= rx * joy_look_speed
-		if absf(ry) > 0.15:
-			pitch_input -= ry * joy_look_speed
+		joy_yaw_rate += compute_joy_look_rate(rx)
+		joy_pitch_rate += compute_joy_look_rate(ry)
 
 		# Triggers & D-Pad: Elevation
 		var rt := Input.get_joy_axis(joy_id, JOY_AXIS_TRIGGER_RIGHT)
@@ -240,7 +250,9 @@ func _process(delta: float) -> void:
 		if Input.is_joy_button_pressed(joy_id, JOY_BUTTON_DPAD_DOWN):
 			move_input.y -= 1.0
 
-	var has_manual_input := move_input.length_squared() > 0.001 or absf(turn_input) > 0.001 or absf(pitch_input) > 0.001
+	var yaw_rate := turn_input * turn_speed + joy_yaw_rate
+	var pitch_rate := pitch_input * turn_speed + joy_pitch_rate
+	var has_manual_input := move_input.length_squared() > 0.001 or absf(yaw_rate) > 0.0001 or absf(pitch_rate) > 0.0001
 
 	# If player provides manual input, cancel click-to-move autopilot
 	if has_manual_input and _is_flying_to_target:
@@ -248,10 +260,10 @@ func _process(delta: float) -> void:
 		if _waypoint_marker != null and is_instance_valid(_waypoint_marker):
 			_waypoint_marker.visible = false
 
-	# Apply rotation
-	if absf(turn_input) > 0.001 or absf(pitch_input) > 0.001:
-		_yaw += turn_input * turn_speed * delta
-		_pitch += pitch_input * turn_speed * delta
+	# Apply rotation (keyboard uses turn_speed; gamepad uses joy_look_speed directly)
+	if absf(yaw_rate) > 0.0001 or absf(pitch_rate) > 0.0001:
+		_yaw += yaw_rate * delta
+		_pitch += pitch_rate * delta
 		_pitch = clampf(_pitch, -deg_to_rad(85.0), deg_to_rad(85.0))
 		_apply_rotation()
 
@@ -298,6 +310,16 @@ func _clamp_to_terrain() -> void:
 		global_position.y = max_height
 
 
+func _apply_stick_response(raw_value: float) -> float:
+	var abs_val := absf(raw_value)
+	if abs_val <= joy_deadzone:
+		return 0.0
+	var normalized := clampf((abs_val - joy_deadzone) / (1.0 - joy_deadzone), 0.0, 1.0)
+	return signf(raw_value) * pow(normalized, joy_look_curve)
+
+func compute_joy_look_rate(raw_axis: float) -> float:
+	return -_apply_stick_response(raw_axis) * joy_look_speed
+
 func _apply_rotation() -> void:
 	var b := Basis()
 	b = b.rotated(Vector3.UP, _yaw)
@@ -329,8 +351,11 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				_is_mouse_left_down = false
 				if not _mouse_dragged:
-					# Click to Move
-					perform_click_to_move(event.position)
+					if _prune_tree_mode:
+						perform_quick_tree_prune(event.position)
+					else:
+						# Click to Move
+						perform_click_to_move(event.position)
 					get_viewport().set_input_as_handled()
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			_is_mouse_right_down = event.pressed
@@ -376,6 +401,57 @@ func _unhandled_input(event: InputEvent) -> void:
 				_pitch = clampf(_pitch, -deg_to_rad(85.0), deg_to_rad(85.0))
 				_apply_rotation()
 				get_viewport().set_input_as_handled()
+
+
+func perform_quick_tree_prune(screen_pos: Vector2) -> void:
+	if course_node == null:
+		return
+	var ray_start := project_ray_origin(screen_pos)
+	var ray_dir := project_ray_normal(screen_pos)
+	var ray_end := ray_start + ray_dir * 800.0
+	var space_state := get_world_3d().direct_space_state
+	var query := PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+	query.collision_mask = 0xFFFFFFFF
+	var hit := space_state.intersect_ray(query)
+	var hit_pos := Vector3.ZERO
+	if not hit.is_empty():
+		hit_pos = hit["position"]
+	elif course_node.has_method("get_height") and ray_dir.y < -0.01:
+		var gy: float = course_node.call("get_height", ray_start.x, ray_start.z)
+		var t := (gy - ray_start.y) / ray_dir.y
+		if t > 0.0 and t < 800.0:
+			hit_pos = ray_start + ray_dir * t
+		else:
+			return
+	else:
+		return
+
+	var res: Dictionary = TreeClearanceValidatorScript.prune_nearest_tree(course_node, hit_pos, 12.0)
+	if bool(res.get("ok", false)):
+		_prune_undo_stack.append(res)
+		if _prune_undo_btn != null and is_instance_valid(_prune_undo_btn):
+			_prune_undo_btn.disabled = false
+		_show_waypoint(res["pos"])
+
+
+func _toggle_prune_tree_mode() -> void:
+	_prune_tree_mode = not _prune_tree_mode
+	if _prune_btn != null and is_instance_valid(_prune_btn):
+		_prune_btn.text = "🌲 Prune: ON" if _prune_tree_mode else "🌲 Prune Tree"
+		_apply_hud_button_style(
+			_prune_btn,
+			Color(0.75, 0.25, 0.22, 0.95) if _prune_tree_mode else Color(0.24, 0.36, 0.30, 0.90),
+			Color(0.88, 0.34, 0.30, 1.0) if _prune_tree_mode else Color(0.32, 0.48, 0.40, 1.0)
+		)
+
+
+func _undo_last_tree_prune() -> void:
+	if _prune_undo_stack.is_empty() or course_node == null:
+		return
+	var rec: Dictionary = _prune_undo_stack.pop_back()
+	TreeClearanceValidatorScript.undo_last_override(course_node, rec)
+	if _prune_undo_btn != null and is_instance_valid(_prune_undo_btn):
+		_prune_undo_btn.disabled = _prune_undo_stack.is_empty()
 
 
 func perform_click_to_move(screen_pos: Vector2) -> void:
@@ -511,7 +587,7 @@ func _create_hud() -> void:
 	panel.anchor_bottom = 1.0
 	panel.offset_left = -285.0
 	panel.offset_right = -15.0
-	panel.offset_top = -140.0
+	panel.offset_top = -180.0
 	panel.offset_bottom = -15.0
 	root_ctrl.add_child(panel)
 
@@ -574,7 +650,31 @@ func _create_hud() -> void:
 	down_btn.button_up.connect(func(): _ui_elev_down_pressed = false)
 	elev_hbox.add_child(down_btn)
 
-	# Row 3: Shortcut tips
+	# Row 3: Quick Tree-Removal Override (Phase 3 Change 3.4)
+	var prune_hbox := HBoxContainer.new()
+	prune_hbox.add_theme_constant_override("separation", 8)
+	vbox.add_child(prune_hbox)
+
+	_prune_btn = Button.new()
+	_prune_btn.name = "PruneTreeToolButton"
+	_prune_btn.text = "🌲 Prune Tree"
+	_prune_btn.tooltip_text = "Click any stray autogenerated tree to hide/remove it (saved per course)"
+	_prune_btn.custom_minimum_size = Vector2(130, 30)
+	_apply_hud_button_style(_prune_btn, Color(0.24, 0.36, 0.30, 0.90), Color(0.32, 0.48, 0.40, 1.0))
+	_prune_btn.pressed.connect(_toggle_prune_tree_mode)
+	prune_hbox.add_child(_prune_btn)
+
+	_prune_undo_btn = Button.new()
+	_prune_undo_btn.name = "UndoPruneTreeButton"
+	_prune_undo_btn.text = "↩ Undo"
+	_prune_undo_btn.tooltip_text = "Restore the last hidden tree"
+	_prune_undo_btn.custom_minimum_size = Vector2(80, 30)
+	_prune_undo_btn.disabled = _prune_undo_stack.is_empty()
+	_apply_hud_button_style(_prune_undo_btn, Color(0.28, 0.32, 0.38, 0.90), Color(0.38, 0.44, 0.52, 1.0))
+	_prune_undo_btn.pressed.connect(_undo_last_tree_prune)
+	prune_hbox.add_child(_prune_undo_btn)
+
+	# Row 4: Shortcut tips
 	var hint_lbl := Label.new()
 	hint_lbl.text = "Wheel/Space/Ctrl • WASD/Arrows"
 	hint_lbl.add_theme_font_size_override("font_size", 10)

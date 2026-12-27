@@ -466,7 +466,7 @@ func _ready() -> void:
 		var imm_menu_btn = Button.new()
 		imm_menu_btn.name = "ImmersionMenuButton"
 		imm_menu_btn.text = "Immersion Menu"
-		imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Putting Cam, Screen Offset)"
+		imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Screen Offset)"
 		imm_menu_btn.custom_minimum_size = Vector2(180, 52)
 		apply_material_button_style(imm_menu_btn, Color(0.11, 0.18, 0.28, 0.92))
 		_UIIcons.apply_button_icon(imm_menu_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
@@ -548,50 +548,6 @@ func _ready() -> void:
 		imm_menu_container.add_child(announcer_btn)
 		_announcer_btn = announcer_btn
 
-		# Putting Camera Toggle Row (with explicit Setup gear button)
-		var putting_cam_row := HBoxContainer.new()
-		putting_cam_row.name = "PuttingCamRow"
-		putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		putting_cam_row.add_theme_constant_override("separation", 6)
-
-		var putting_cam_btn = Button.new()
-		putting_cam_btn.name = "PuttingCamButton"
-		putting_cam_btn.text = "Putting Cam: OFF"
-		putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
-		putting_cam_btn.custom_minimum_size = Vector2(0, 52)
-		putting_cam_btn.clip_text = true
-		putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		apply_material_button_style(putting_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
-		_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
-		putting_cam_btn.pressed.connect(func():
-			if not is_putting_camera_enabled():
-				set_putting_camera_visible(true)
-			elif is_putting_camera_minimized():
-				restore_putting_camera()
-			else:
-				set_putting_camera_visible(false)
-		)
-		putting_cam_btn.gui_input.connect(func(ev: InputEvent):
-			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
-				open_camera_setup(true)
-				get_viewport().set_input_as_handled()
-		)
-		putting_cam_row.add_child(putting_cam_btn)
-
-		var putting_setup_btn := Button.new()
-		putting_setup_btn.name = "PuttingCamSetupButton"
-		putting_setup_btn.text = ""
-		putting_setup_btn.tooltip_text = "Putting Camera Setup"
-		putting_setup_btn.custom_minimum_size = Vector2(42, 52)
-		putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		apply_material_button_style(putting_setup_btn, Color(0.10, 0.15, 0.22, 0.90))
-		_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
-		putting_setup_btn.pressed.connect(func(): open_camera_setup(true))
-		putting_cam_row.add_child(putting_setup_btn)
-
-		imm_menu_container.add_child(putting_cam_row)
-		_putting_cam_btn = putting_cam_btn
-
 		# Screen Offset Toggle & Slider
 		var so_script = load("res://UI/ScreenOffset/screen_offset_control.gd")
 		var so_ctrl = so_script.new()
@@ -611,7 +567,7 @@ func _ready() -> void:
 		var train_menu_btn = Button.new()
 		train_menu_btn.name = "TrainingMenuButton"
 		train_menu_btn.text = "Training Menu"
-		train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Shot Analysis, Track Averages, Rollout)"
+		train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Putting Cam, Ball Cam, Shot Analysis, Shot Traces, Track Averages, Rollout, Practice Drills)"
 		train_menu_btn.custom_minimum_size = Vector2(180, 52)
 		apply_material_button_style(train_menu_btn, Color(0.08, 0.22, 0.28, 0.92))
 		_UIIcons.apply_button_icon(train_menu_btn, "target_reticle", 16, ThemeManager.COLOR_ACCENT_EMERALD)
@@ -680,6 +636,50 @@ func _ready() -> void:
 
 		train_menu_container.add_child(golfer_cam_row)
 		_golfer_cam_btn = golfer_cam_btn
+
+		# Putting Camera Toggle Row (with explicit Setup gear button)
+		var putting_cam_row := HBoxContainer.new()
+		putting_cam_row.name = "PuttingCamRow"
+		putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		putting_cam_row.add_theme_constant_override("separation", 6)
+
+		var putting_cam_btn = Button.new()
+		putting_cam_btn.name = "PuttingCamButton"
+		putting_cam_btn.text = "Putting Cam: OFF"
+		putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
+		putting_cam_btn.custom_minimum_size = Vector2(0, 52)
+		putting_cam_btn.clip_text = true
+		putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		apply_material_button_style(putting_cam_btn, Color(0.14, 0.18, 0.25, 0.88))
+		_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 16, ThemeManager.COLOR_ACCENT_CYAN)
+		putting_cam_btn.pressed.connect(func():
+			if not is_putting_camera_enabled():
+				set_putting_camera_visible(true)
+			elif is_putting_camera_minimized():
+				restore_putting_camera()
+			else:
+				set_putting_camera_visible(false)
+		)
+		putting_cam_btn.gui_input.connect(func(ev: InputEvent):
+			if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+				open_camera_setup(true)
+				get_viewport().set_input_as_handled()
+		)
+		putting_cam_row.add_child(putting_cam_btn)
+
+		var putting_setup_btn := Button.new()
+		putting_setup_btn.name = "PuttingCamSetupButton"
+		putting_setup_btn.text = ""
+		putting_setup_btn.tooltip_text = "Putting Camera Setup"
+		putting_setup_btn.custom_minimum_size = Vector2(42, 52)
+		putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		apply_material_button_style(putting_setup_btn, Color(0.10, 0.15, 0.22, 0.90))
+		_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+		putting_setup_btn.pressed.connect(func(): open_camera_setup(true))
+		putting_cam_row.add_child(putting_setup_btn)
+
+		train_menu_container.add_child(putting_cam_row)
+		_putting_cam_btn = putting_cam_btn
 
 		# Ball Impact Cam Toggle Row (with explicit Setup gear button)
 		var ball_cam_row := HBoxContainer.new()
@@ -2560,7 +2560,11 @@ func is_stats_visible() -> bool:
 	return dist_panel.visible if dist_panel != null else true
 
 
-func set_stats_visible(show_stats: bool) -> void:
+func _get_logical_stats_visible() -> bool:
+	return _stats_were_visible_before_aerial if _is_aerial_view_active else is_stats_visible()
+
+
+func _apply_stats_display(show_stats: bool) -> void:
 	var grid = get_grid_canvas()
 	if grid != null:
 		for child in grid.get_children():
@@ -2579,7 +2583,18 @@ func set_stats_visible(show_stats: bool) -> void:
 	stats_visibility_changed.emit(show_stats)
 
 
+func set_stats_visible(show_stats: bool) -> void:
+	if _is_aerial_view_active:
+		_stats_were_visible_before_aerial = show_stats
+		_apply_stats_display(false)
+		return
+	_apply_stats_display(show_stats)
+
+
 func toggle_stats_visibility() -> void:
+	if _is_aerial_view_active:
+		_stats_were_visible_before_aerial = not _stats_were_visible_before_aerial
+		return
 	set_stats_visible(not is_stats_visible())
 
 
@@ -2949,6 +2964,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func update_map_button_text(is_aerial: bool) -> void:
+	set_aerial_view_active(is_aerial)
 	var target_btn = _map_btn
 	if target_btn == null and has_node("OverlayLayer/MapButton"):
 		target_btn = $OverlayLayer/MapButton
@@ -2960,6 +2976,21 @@ func update_map_button_text(is_aerial: bool) -> void:
 		else:
 			target_btn.tooltip_text = "Toggle Map View"
 			apply_circular_button_style(target_btn, Color(0.18, 0.45, 0.25, 0.85))
+
+
+func set_aerial_view_active(is_aerial: bool) -> void:
+	if _is_aerial_view_active == is_aerial:
+		return
+	if is_aerial:
+		_stats_were_visible_before_aerial = is_stats_visible()
+		_is_aerial_view_active = true
+		_close_camera_setup_dialog()
+		_apply_stats_display(false)
+		_sync_overlay_visibility()
+	else:
+		_is_aerial_view_active = false
+		_sync_overlay_visibility()
+		_apply_stats_display(_stats_were_visible_before_aerial)
 
 
 func show_skip_button() -> void:
@@ -3335,16 +3366,49 @@ func _setup_golfer_camera_ui() -> void:
 
 
 var _hud_elements_suppressed: bool = false
+var _is_aerial_view_active: bool = false
+var _stats_were_visible_before_aerial: bool = true
+
+
+func _is_overlay_suppressed() -> bool:
+	return _hud_elements_suppressed or _is_aerial_view_active
+
+
+func _is_any_camera_panel_requested() -> bool:
+	var golfer_req := (_is_golfer_cam_enabled and not _is_golfer_cam_minimized) or (_is_putting_cam_enabled and not _is_putting_cam_minimized)
+	var ball_req := _is_ball_cam_enabled and not _is_ball_cam_minimized
+	return golfer_req or ball_req
+
+
+func _should_golfer_cam_panel_be_visible() -> bool:
+	if _is_overlay_suppressed():
+		return false
+	if _golfer_popout_window != null and is_instance_valid(_golfer_popout_window):
+		return false
+	return (_is_golfer_cam_enabled and not _is_golfer_cam_minimized) \
+		or (_is_putting_cam_enabled and not _is_putting_cam_minimized)
+
+
+func _sync_overlay_visibility() -> void:
+	var was_modal_open := is_camera_modal_open()
+	var suppressed := _is_overlay_suppressed()
+	if _golfer_cam_panel != null and is_instance_valid(_golfer_cam_panel):
+		_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
+	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
+		if _ball_cam_panel.has_method("set_display_suppressed"):
+			_ball_cam_panel.set_display_suppressed(suppressed)
+		else:
+			_ball_cam_panel.visible = not suppressed and _is_ball_cam_enabled and not _is_ball_cam_minimized
+	_update_restore_pill_visibility()
+	_update_button_shifts()
+	var now_modal_open := is_camera_modal_open()
+	if was_modal_open != now_modal_open:
+		golfer_cam_modal_state_changed.emit(now_modal_open)
 
 
 func set_hud_elements_visible(is_vis: bool) -> void:
 	_hud_elements_suppressed = not is_vis
-	_update_restore_pill_visibility()
-	if _golfer_cam_panel != null and is_instance_valid(_golfer_cam_panel):
-		if not is_vis:
-			_golfer_cam_panel.visible = false
-		else:
-			_golfer_cam_panel.visible = is_camera_modal_open()
+	_sync_overlay_visibility()
 	if _stats_btn != null and is_instance_valid(_stats_btn):
 		_stats_btn.visible = is_vis
 	if _shot_data_btn != null and is_instance_valid(_shot_data_btn):
@@ -3354,11 +3418,12 @@ func set_hud_elements_visible(is_vis: bool) -> void:
 
 
 func _update_restore_pill_visibility() -> void:
-	var golfer_pill_vis := (_is_golfer_cam_minimized or _is_putting_cam_minimized) and not _hud_elements_suppressed
+	var suppressed := _is_overlay_suppressed()
+	var golfer_pill_vis := (_is_golfer_cam_minimized or _is_putting_cam_minimized) and not suppressed
 	if _camera_restore_pill != null and is_instance_valid(_camera_restore_pill):
 		_camera_restore_pill.visible = golfer_pill_vis
 	if _ball_cam_restore_pill != null and is_instance_valid(_ball_cam_restore_pill):
-		_ball_cam_restore_pill.visible = _is_ball_cam_enabled and _is_ball_cam_minimized and not _hud_elements_suppressed
+		_ball_cam_restore_pill.visible = _is_ball_cam_enabled and _is_ball_cam_minimized and not suppressed
 		var left_x := 220 if golfer_pill_vis else 30
 		_ball_cam_restore_pill.offset_left = left_x
 		_ball_cam_restore_pill.offset_right = left_x + 170
@@ -3475,13 +3540,14 @@ func set_ball_camera_visible(enabled: bool) -> void:
 	if enabled:
 		_is_ball_cam_enabled = true
 		_is_ball_cam_minimized = false
-		_stats_were_visible_before_ball_cam = is_stats_visible()
-		if is_stats_visible():
+		var was_vis := _get_logical_stats_visible()
+		_stats_were_visible_before_ball_cam = was_vis
+		if was_vis:
 			set_stats_visible(false)
 	else:
 		_is_ball_cam_enabled = false
 		_is_ball_cam_minimized = false
-		if _stats_were_visible_before_ball_cam and not is_stats_visible() and not is_camera_modal_open():
+		if _stats_were_visible_before_ball_cam and not _get_logical_stats_visible() and not _is_any_camera_panel_requested():
 			set_stats_visible(true)
 	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
 		_ball_cam_panel.set_camera_active(enabled)
@@ -3497,7 +3563,7 @@ func minimize_ball_camera() -> void:
 	_is_ball_cam_minimized = true
 	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
 		_ball_cam_panel.set_minimized(true)
-	if _stats_were_visible_before_ball_cam and not is_stats_visible() and not is_camera_modal_open():
+	if _stats_were_visible_before_ball_cam and not _get_logical_stats_visible() and not _is_any_camera_panel_requested():
 		set_stats_visible(true)
 	_update_restore_pill_visibility()
 	_update_ball_cam_button_state()
@@ -3509,8 +3575,9 @@ func restore_ball_camera() -> void:
 		set_ball_camera_visible(true)
 		return
 	_is_ball_cam_minimized = false
-	_stats_were_visible_before_ball_cam = is_stats_visible()
-	if is_stats_visible():
+	var was_vis := _get_logical_stats_visible()
+	_stats_were_visible_before_ball_cam = was_vis
+	if was_vis:
 		set_stats_visible(false)
 	if _ball_cam_panel != null and is_instance_valid(_ball_cam_panel):
 		_ball_cam_panel.set_minimized(false)
@@ -3552,9 +3619,10 @@ func _pop_out_golfer_camera() -> void:
 		if _golfer_popout_window != null and is_instance_valid(_golfer_popout_window):
 			_golfer_popout_window.queue_free()
 		_golfer_popout_window = null
-		if _golfer_cam_panel != null and (_is_golfer_cam_enabled or _is_putting_cam_enabled):
-			_golfer_cam_panel.visible = true
+		if _golfer_cam_panel != null:
+			_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 		_update_button_shifts()
+		golfer_cam_modal_state_changed.emit(is_camera_modal_open())
 	)
 	get_tree().root.add_child(_golfer_popout_window)
 	if _camera_feed_rect != null:
@@ -3622,11 +3690,11 @@ func restore_golfer_camera() -> void:
 		return
 	_is_golfer_cam_minimized = false
 	if _golfer_cam_panel != null:
-		_golfer_cam_panel.visible = not _hud_elements_suppressed
+		_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 	_update_restore_pill_visibility()
 	_update_golfer_cam_button_state()
 	_update_button_shifts()
-	golfer_cam_modal_state_changed.emit(true)
+	golfer_cam_modal_state_changed.emit(is_camera_modal_open())
 
 
 func minimize_putting_camera() -> void:
@@ -3651,11 +3719,11 @@ func restore_putting_camera() -> void:
 		return
 	_is_putting_cam_minimized = false
 	if _golfer_cam_panel != null:
-		_golfer_cam_panel.visible = not _hud_elements_suppressed
+		_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 	_update_restore_pill_visibility()
 	_update_putting_cam_button_state()
 	_update_button_shifts()
-	golfer_cam_modal_state_changed.emit(true)
+	golfer_cam_modal_state_changed.emit(is_camera_modal_open())
 
 
 func _update_golfer_cam_button_state() -> void:
@@ -3714,18 +3782,19 @@ func set_golfer_camera_visible(enabled: bool) -> void:
 
 		_is_golfer_cam_enabled = true
 		_is_golfer_cam_minimized = false
-		_stats_were_visible_before_cam = is_stats_visible()
-		if is_stats_visible():
+		var was_vis := _get_logical_stats_visible()
+		_stats_were_visible_before_cam = was_vis
+		if was_vis:
 			set_stats_visible(false)
 	else:
 		_is_golfer_cam_enabled = false
 		_is_golfer_cam_minimized = false
 		_close_camera_setup_dialog()
-		if _stats_were_visible_before_cam and not is_stats_visible():
+		if _stats_were_visible_before_cam and not _get_logical_stats_visible():
 			set_stats_visible(true)
 
 	if _golfer_cam_panel != null:
-		_golfer_cam_panel.visible = enabled and not _hud_elements_suppressed
+		_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 		_update_camera_feed(enabled)
 	
 	_update_restore_pill_visibility()
@@ -3743,8 +3812,9 @@ func set_putting_camera_visible(enabled: bool) -> void:
 			set_golfer_camera_visible(false)
 
 		_is_putting_cam_enabled = true
-		_stats_were_visible_before_cam = is_stats_visible()
-		if is_stats_visible():
+		var was_vis := _get_logical_stats_visible()
+		_stats_were_visible_before_cam = was_vis
+		if was_vis:
 			set_stats_visible(false)
 
 		var is_putt = _is_putter_selected()
@@ -3756,7 +3826,7 @@ func set_putting_camera_visible(enabled: bool) -> void:
 			minimize_putting_camera()
 		else:
 			if _golfer_cam_panel != null:
-				_golfer_cam_panel.visible = not _hud_elements_suppressed
+				_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 			_update_restore_pill_visibility()
 			_update_putting_cam_button_state()
 			_update_button_shifts()
@@ -3767,7 +3837,7 @@ func set_putting_camera_visible(enabled: bool) -> void:
 		_is_putting_cam_minimized = false
 		_close_camera_setup_dialog()
 		_show_putting_camera_overlay(false)
-		if _stats_were_visible_before_cam and not is_stats_visible():
+		if _stats_were_visible_before_cam and not _get_logical_stats_visible():
 			set_stats_visible(true)
 
 		# Only stop camera feed if golfer cam is also off
@@ -3789,7 +3859,7 @@ func set_putting_camera_visible(enabled: bool) -> void:
 func _show_putting_camera_overlay(enabled: bool) -> void:
 	if enabled:
 		if _golfer_cam_panel != null and not _is_putting_cam_minimized:
-			_golfer_cam_panel.visible = not _hud_elements_suppressed
+			_golfer_cam_panel.visible = _should_golfer_cam_panel_be_visible()
 
 		var skel = _golfer_cam_panel.find_child("LiveGolferSkeletonOverlay", true, false) if _golfer_cam_panel != null else null
 		if skel != null:

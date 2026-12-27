@@ -11,12 +11,64 @@ const HighFidelityLightingScript = preload("res://HighFidelity/Lighting/high_fid
 const HighFidelityOverlayScript = preload("res://HighFidelity/Core/high_fidelity_overlay.gd")
 const HighFidelityGrassScript = preload("res://HighFidelity/Foliage/high_fidelity_grass.gd")
 const UltraFidelityGrassScript = preload("res://HighFidelity/Foliage/ultra_fidelity_grass.gd")
+const GPUComputeTurfScript = preload("res://HighFidelity/Foliage/gpu_compute_turf.gd")
+const DivotAndTurfFXScript = preload("res://HighFidelity/Terrain/divot_and_turf_fx.gd")
 const CourseDetailEnhancerScript = preload("res://HighFidelity/Terrain/course_detail_enhancer.gd")
 const UltraCourseEnhancerScript = preload("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
+const UltraImpostorForestScript = preload("res://HighFidelity/Foliage/ultra_impostor_forest.gd")
+const UltraSurroundingsEnhancerScript = preload("res://HighFidelity/Terrain/ultra_surroundings_enhancer.gd")
+const UltraCoursePropsScript = preload("res://HighFidelity/Terrain/ultra_course_props.gd")
+const UltraAmbientLifeScript = preload("res://HighFidelity/Terrain/ultra_ambient_life.gd")
+const UltraFlagshipRangeScript = preload("res://HighFidelity/Range/ultra_flagship_range.gd")
+const UltraPracticeEnhancerScript = preload("res://HighFidelity/Range/ultra_practice_enhancer.gd")
+const UltraAdaptiveDensityScript = preload("res://HighFidelity/Core/ultra_adaptive_density.gd")
+const HighFidelityShaderPrewarmerScript = preload("res://HighFidelity/Core/high_fidelity_shader_prewarmer.gd")
+const REFLECTION_EXCLUDED_SCATTER_NODES := [
+	"UltraBunkerLipGrass",
+	"UltraWildflowersAndCrests",
+	"UltraBankFlora",
+	"UltraForestUnderstory",
+	"UltraRockOutcrops",
+	"ThickRoughBushes",
+	"DesertRoughFlora",
+	"UltraAmbientLife",
+]
+
+
+static func _is_practice_or_minigame_scene(scene_root: Node) -> bool:
+	if scene_root == null:
+		return false
+	if MobilePerformance.is_putting_minigame_node(scene_root):
+		return true
+	var p := str(scene_root.scene_file_path).to_lower()
+	var n := str(scene_root.name).to_lower()
+	for kw in ["chipping", "closest_to_pin", "closesttopin", "loft_control", "loftcontrol", "shape_practice", "shapepractice", "training_arena", "trainingarena", "putting"]:
+		if p.contains(kw) or n.contains(kw):
+			return true
+	return false
 
 var overlay_node: CanvasLayer = null
 var grass_node: Node3D = null
+var divot_fx_node: Node3D = null
+var cloud_shadow_mgr: UltraCloudShadowManager = null
+var hybrid_gi_node: UltraHybridGI = null
+var planar_water_node: UltraPlanarWater = null
+var adaptive_density_node: Node = null
 var active_mode: String = "High"
+
+
+func _has_other_builder_in_tree() -> bool:
+	var ml := Engine.get_main_loop()
+	if ml is SceneTree and (ml as SceneTree).root != null:
+		for node in (ml as SceneTree).root.find_children("HighFidelityBuilder", "Node", true, false):
+			if node != self and is_instance_valid(node) and not node.is_queued_for_deletion():
+				return true
+	return false
+
+
+func _exit_tree() -> void:
+	if not _has_other_builder_in_tree():
+		HighFidelityLightingScript.cleanup_static_resources(get_parent())
 
 
 static func is_supported() -> bool:
@@ -39,12 +91,15 @@ static func _resolve_course_root(scene_root: Node) -> Node:
 		else:
 			return null
 
+	if MobilePerformance.is_driving_range_node(root) or _is_practice_or_minigame_scene(root) or root.has_meta("hole_paths"):
+		return root
+
 	# If root is a wrapper (e.g. CourseManager containing the loaded course scene as a child),
 	# resolve down to the actual course scene holding UnifiedTerrain / MultiMeshFoliageContainer
 	# so HighFidelityBuilder, Ultra* nodes, and course metadata live on the same root.
 	if root.get_node_or_null("UnifiedTerrain") == null and root.get_node_or_null("MultiMeshFoliageContainer") == null:
 		for child in root.get_children():
-			if child is Node3D:
+			if child is Node3D and child.name != "TreesFolder":
 				if child.get_node_or_null("UnifiedTerrain") != null \
 					or child.get_node_or_null("MultiMeshFoliageContainer") != null \
 					or child.get_node_or_null("HighFidelityBuilder") != null \
@@ -138,26 +193,161 @@ static func remove_high_fidelity(scene_root: Node) -> void:
 
 func _apply_ultra_course_enhancers(scene_root: Node, is_ultra: bool) -> Dictionary:
 	var is_ultra_course := is_ultra and MobilePerformance.is_ultra_course_scene(scene_root)
+	var is_range := MobilePerformance.is_driving_range_node(scene_root)
+	var is_practice := (not is_range) and _is_practice_or_minigame_scene(scene_root)
 	var show_ultra_fescue := is_ultra_course and MobilePerformance.is_ultra_fescue_enabled_for_quality(scene_root, "Ultra")
 	var show_ultra_mtn := is_ultra_course and MobilePerformance.is_ultra_mountain_scenery_enabled_for_quality(scene_root, "Ultra")
 	if is_ultra_course:
+		if is_range:
+			UltraFlagshipRangeScript.apply(scene_root, true)
+			UltraPracticeEnhancerScript.apply(scene_root, false)
+			UltraSurroundingsEnhancerScript.apply(scene_root, false)
+			UltraCoursePropsScript.apply(scene_root, false, true)
+			UltraAmbientLifeScript.apply(scene_root, false)
+		elif is_practice:
+			UltraPracticeEnhancerScript.apply(scene_root, true)
+			UltraFlagshipRangeScript.apply(scene_root, false)
+			UltraSurroundingsEnhancerScript.apply(scene_root, false)
+			UltraCoursePropsScript.apply(scene_root, false, true)
+			UltraAmbientLifeScript.apply(scene_root, false)
+		else:
+			UltraFlagshipRangeScript.apply(scene_root, false)
+			UltraPracticeEnhancerScript.apply(scene_root, false)
+		UltraCourseEnhancerScript.ensure_unwatered_lake_and_dike_repair(scene_root, true)
 		UltraCourseEnhancerScript.ensure_ultra_shoreline_map(scene_root)
-		UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
+		if not is_range and not is_practice:
+			UltraCourseEnhancerScript.ensure_ultra_bunkers(scene_root, false)
 		UltraCourseEnhancerScript.ensure_ultra_bunker_lip_grass(scene_root, false)
 		UltraCourseEnhancerScript.ensure_ultra_rock_outcrops(scene_root, false)
 		UltraCourseEnhancerScript.ensure_ultra_forest_understory(scene_root, false)
 		UltraCourseEnhancerScript.ensure_ultra_bank_flora(scene_root, false)
+		if not is_range and not is_practice:
+			UltraSurroundingsEnhancerScript.apply(scene_root, true)
+			UltraCoursePropsScript.apply(scene_root, true)
+			UltraAmbientLifeScript.apply(scene_root, true)
+	else:
+		UltraFlagshipRangeScript.apply(scene_root, false)
+		UltraPracticeEnhancerScript.apply(scene_root, false)
+		UltraSurroundingsEnhancerScript.apply(scene_root, false)
+		UltraCoursePropsScript.apply(scene_root, false)
+		UltraAmbientLifeScript.apply(scene_root, false)
+	if not is_range and not is_practice:
+		UltraCourseEnhancerScript.ensure_desert_rough_flora(scene_root, true, false, active_mode)
+		_sync_reflection_layer_exclusions(scene_root, true)
 	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, is_ultra_course)
+	if not is_ultra_course:
+		UltraCourseEnhancerScript.ensure_unwatered_lake_and_dike_repair(scene_root, false)
 	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, is_ultra_course)
-	if show_ultra_fescue:
+	if show_ultra_fescue and not is_range:
 		UltraCourseEnhancerScript.ensure_ultra_wildflowers_and_crests(scene_root, false)
 	if show_ultra_mtn:
 		UltraCourseEnhancerScript.ensure_ultra_mountain_backdrop(scene_root, false)
+	# Phase 3: Pre-baked botanical 3D glTF LODs + 2.5km-12km hemi-octahedral impostor forests + playable clearance
+	if is_ultra_course:
+		UltraImpostorForestScript.apply_ultra_trees_and_impostors(scene_root, true)
+	else:
+		UltraImpostorForestScript.apply_ultra_trees_and_impostors(scene_root, false)
+	# Phase 4: Contact Shadows + Volumetric Clouds + Cloud Shadow Map + Hybrid GI + Planar Reflection Water
+	_apply_ultra_phase4_lighting(scene_root, is_ultra_course)
 	return {
 		"is_ultra_course": is_ultra_course,
 		"show_ultra_fescue": show_ultra_fescue,
 		"show_ultra_mtn": show_ultra_mtn,
 	}
+
+
+func _apply_ultra_phase4_lighting(scene_root: Node, enabled: bool) -> void:
+	if not enabled:
+		if cloud_shadow_mgr != null and is_instance_valid(cloud_shadow_mgr):
+			cloud_shadow_mgr.teardown()
+			cloud_shadow_mgr.queue_free()
+			cloud_shadow_mgr = null
+		if hybrid_gi_node != null and is_instance_valid(hybrid_gi_node):
+			hybrid_gi_node.teardown()
+			hybrid_gi_node.queue_free()
+			hybrid_gi_node = null
+		if planar_water_node != null and is_instance_valid(planar_water_node):
+			planar_water_node.teardown()
+			planar_water_node.queue_free()
+			planar_water_node = null
+		UltraLightingGlobals.reset_globals_for_non_ultra()
+		return
+
+	var fx := HighFidelityLightingScript.get_active_ultra_compositor_effects()
+	if cloud_shadow_mgr == null or not is_instance_valid(cloud_shadow_mgr):
+		cloud_shadow_mgr = UltraCloudShadowManager.new()
+		cloud_shadow_mgr.name = UltraCloudShadowManager.NODE_NAME
+		add_child(cloud_shadow_mgr)
+	cloud_shadow_mgr.setup(scene_root, fx.get("clouds"), fx.get("contact_shadows"))
+
+	if hybrid_gi_node == null or not is_instance_valid(hybrid_gi_node):
+		hybrid_gi_node = UltraHybridGI.new()
+		hybrid_gi_node.name = UltraHybridGI.NODE_NAME
+		add_child(hybrid_gi_node)
+	hybrid_gi_node.setup(scene_root, false)
+
+	if planar_water_node == null or not is_instance_valid(planar_water_node):
+		planar_water_node = UltraPlanarWater.new()
+		planar_water_node.name = UltraPlanarWater.NODE_NAME
+		add_child(planar_water_node)
+	planar_water_node.setup(scene_root)
+	UltraLightingGlobals.bind_lighting_textures_to_scene(scene_root)
+	_sync_reflection_layer_exclusions(scene_root, true)
+
+
+static func _sync_reflection_layer_exclusions(scene_root: Node, exclude: bool) -> void:
+	if scene_root == null or not is_instance_valid(scene_root):
+		return
+	for node_name in REFLECTION_EXCLUDED_SCATTER_NODES:
+		var direct := scene_root.get_node_or_null(node_name)
+		if direct != null:
+			UltraPlanarWater.mark_reflection_excluded(direct, exclude)
+		for found in scene_root.find_children(node_name, "Node3D", true, false):
+			UltraPlanarWater.mark_reflection_excluded(found, exclude)
+
+
+func _rebuild_adaptive_density(is_ultra_course: bool) -> void:
+	var grass_cfg: Dictionary = HighFidelityLightingScript.get_grass_density_config()
+	var base_scale := float(grass_cfg.get("scale", 1.0))
+	var adaptive_on := is_ultra_course and bool(HighFidelityLightingScript.get_ultra_setting("ultra_adaptive_density_enabled", false))
+	if not is_ultra_course:
+		if adaptive_density_node != null and is_instance_valid(adaptive_density_node):
+			adaptive_density_node.call("set_enabled", false)
+			adaptive_density_node.queue_free()
+			adaptive_density_node = null
+		return
+	if adaptive_density_node == null or not is_instance_valid(adaptive_density_node):
+		adaptive_density_node = UltraAdaptiveDensityScript.new()
+		adaptive_density_node.name = UltraAdaptiveDensityScript.NODE_NAME
+		add_child(adaptive_density_node)
+	adaptive_density_node.call("setup", self, adaptive_on, base_scale)
+
+
+func apply_live_sub_toggles(scene_root: Node) -> void:
+	var target_root := _resolve_course_root(scene_root) if scene_root != null else get_parent()
+	if target_root == null or not is_instance_valid(target_root):
+		return
+	var is_ultra := (active_mode == "Ultra")
+	var is_ultra_course := is_ultra and MobilePerformance.is_ultra_course_scene(target_root)
+	HighFidelityLightingScript.sync_compositor_sub_toggles()
+	if cloud_shadow_mgr != null and is_instance_valid(cloud_shadow_mgr):
+		cloud_shadow_mgr._sync_weather_and_sun(true)
+	if hybrid_gi_node != null and is_instance_valid(hybrid_gi_node):
+		hybrid_gi_node.set_sdfgi_mode(UltraHybridGI.is_sdfgi_requested())
+		hybrid_gi_node.set_voxel_gi_enabled(UltraHybridGI.is_voxel_gi_requested())
+	if planar_water_node != null and is_instance_valid(planar_water_node):
+		planar_water_node.set_reflection_enabled(UltraPlanarWater.is_planar_water_requested())
+	var grass_cfg: Dictionary = HighFidelityLightingScript.get_grass_density_config()
+	if grass_node != null and is_instance_valid(grass_node):
+		if grass_node.has_method("set_turf_visible"):
+			grass_node.call("set_turf_visible", bool(grass_cfg.get("visible", true)))
+		if grass_node.has_method("set_density_scale"):
+			grass_node.call("set_density_scale", float(grass_cfg.get("scale", 1.0)))
+	if is_ultra_course and not MobilePerformance.is_driving_range_node(target_root) and not _is_practice_or_minigame_scene(target_root):
+		var ambient_on := bool(HighFidelityLightingScript.get_ultra_setting("ultra_ambient_life_enabled", true))
+		UltraAmbientLifeScript.apply(target_root, ambient_on)
+		_sync_reflection_layer_exclusions(target_root, true)
+	_rebuild_adaptive_density(is_ultra_course)
 
 
 func setup(scene_root: Node, mode: String = "High") -> void:
@@ -172,9 +362,11 @@ func setup(scene_root: Node, mode: String = "High") -> void:
 	var reeds := scene_root.get_node_or_null("ShorelineReedsMultiMesh")
 	var bunkers := scene_root.get_node_or_null("HighFidelityBunkers")
 	var details_baked := bool(scene_root.get_meta("course_details_baked", false))
-	if not details_baked and (reeds == null or bunkers == null):
+	var skip_details := MobilePerformance.is_driving_range_node(scene_root) or _is_practice_or_minigame_scene(scene_root)
+	if not skip_details and not details_baked and (reeds == null or bunkers == null):
 		CourseDetailEnhancerScript.enhance_course_scene(scene_root, false)
-	CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(scene_root)
+	if not skip_details:
+		CourseDetailEnhancerScript.prune_shoreline_reeds_on_playable_surfaces(scene_root)
 
 	var ultra_state := _apply_ultra_course_enhancers(scene_root, is_ultra)
 	var is_ultra_course: bool = bool(ultra_state["is_ultra_course"])
@@ -184,6 +376,10 @@ func setup(scene_root: Node, mode: String = "High") -> void:
 	_set_detail_nodes_visible(scene_root, true, show_ultra_fescue, show_ultra_mtn, is_ultra_course)
 
 	_rebuild_grass_for_mode(scene_root, is_ultra, show_ultra_fescue)
+	_rebuild_divot_fx(scene_root, is_ultra_course)
+	_rebuild_adaptive_density(is_ultra_course)
+	apply_live_sub_toggles(scene_root)
+	HighFidelityShaderPrewarmerScript.warm_up_scene_async(scene_root, false)
 
 	if overlay_node == null:
 		overlay_node = HighFidelityOverlayScript.new()
@@ -200,7 +396,8 @@ func refresh(scene_root: Node, mode: String = "High") -> void:
 	else:
 		HighFidelityLightingScript.apply(scene_root)
 
-	if not bool(scene_root.get_meta("course_details_baked", false)) and scene_root.get_node_or_null("HighFidelityBunkers") == null and scene_root.get_node_or_null("ShorelineReedsMultiMesh") == null:
+	var skip_details_ref := MobilePerformance.is_driving_range_node(scene_root) or _is_practice_or_minigame_scene(scene_root)
+	if not skip_details_ref and not bool(scene_root.get_meta("course_details_baked", false)) and scene_root.get_node_or_null("HighFidelityBunkers") == null and scene_root.get_node_or_null("ShorelineReedsMultiMesh") == null:
 		CourseDetailEnhancerScript.enhance_course_scene(scene_root, false)
 
 	var ultra_state := _apply_ultra_course_enhancers(scene_root, is_ultra)
@@ -213,8 +410,7 @@ func refresh(scene_root: Node, mode: String = "High") -> void:
 	if prev_mode != active_mode or grass_node == null:
 		_rebuild_grass_for_mode(scene_root, is_ultra, show_ultra_fescue)
 	else:
-		var is_range := MobilePerformance.is_driving_range_node(scene_root)
-		if is_range or (is_ultra and not is_ultra_course):
+		if is_ultra and not is_ultra_course:
 			if grass_node != null:
 				grass_node.queue_free()
 				grass_node = null
@@ -223,6 +419,10 @@ func refresh(scene_root: Node, mode: String = "High") -> void:
 				grass_node.call("set_fescue_enabled", show_ultra_fescue)
 			elif grass_node.has_method("_refresh_anchor"):
 				grass_node.call("_refresh_anchor", true)
+	_rebuild_divot_fx(scene_root, is_ultra_course)
+	_rebuild_adaptive_density(is_ultra_course)
+	apply_live_sub_toggles(scene_root)
+	HighFidelityShaderPrewarmerScript.warm_up_scene_async(scene_root, false)
 
 
 func _rebuild_grass_for_mode(scene_root: Node, is_ultra: bool, show_ultra_fescue: bool) -> void:
@@ -233,11 +433,25 @@ func _rebuild_grass_for_mode(scene_root: Node, is_ultra: bool, show_ultra_fescue
 		grass_node = null
 
 	var is_range := MobilePerformance.is_driving_range_node(scene_root)
-	if is_range:
+	if not is_ultra and (is_range or MobilePerformance.is_putting_minigame_node(scene_root)):
 		return
 
 	if is_ultra:
 		if not MobilePerformance.is_ultra_course_scene(scene_root):
+			return
+		# Phase 5.1: Prefer GPU compute indirect multi-cut turf (0.0 ms CPU scatter loops!)
+		# Fall back to CPU UltraFidelityGrass only if RenderingDevice is unavailable (e.g. headless/GL).
+		if GPUComputeTurfScript.is_supported():
+			var gpu_turf := GPUComputeTurfScript.new() as Node3D
+			gpu_turf.name = GPUComputeTurfScript.NODE_NAME
+			add_child(gpu_turf)
+			if bool(gpu_turf.call("setup", scene_root)):
+				gpu_turf.call("set_fescue_enabled", show_ultra_fescue)
+				grass_node = gpu_turf
+				return
+			remove_child(gpu_turf)
+			gpu_turf.queue_free()
+		if is_range or _is_practice_or_minigame_scene(scene_root):
 			return
 		grass_node = UltraFidelityGrassScript.new()
 		grass_node.name = "UltraFidelityGrass"
@@ -251,10 +465,46 @@ func _rebuild_grass_for_mode(scene_root: Node, is_ultra: bool, show_ultra_fescue
 		grass_node.setup(scene_root)
 
 
+func _rebuild_divot_fx(scene_root: Node, enabled: bool) -> void:
+	if not enabled:
+		if divot_fx_node != null and is_instance_valid(divot_fx_node):
+			if divot_fx_node.has_method("teardown"):
+				divot_fx_node.call("teardown")
+			if divot_fx_node.get_parent() != null:
+				divot_fx_node.get_parent().remove_child(divot_fx_node)
+			divot_fx_node.queue_free()
+			divot_fx_node = null
+		return
+	if divot_fx_node == null or not is_instance_valid(divot_fx_node):
+		divot_fx_node = DivotAndTurfFXScript.new() as Node3D
+		divot_fx_node.name = DivotAndTurfFXScript.NODE_NAME
+		add_child(divot_fx_node)
+		divot_fx_node.call("setup", scene_root)
+
+
 func teardown(scene_root: Node) -> void:
+	if scene_root != null and is_instance_valid(scene_root):
+		var pw_node := scene_root.get_node_or_null(HighFidelityShaderPrewarmerScript.NODE_NAME)
+		if pw_node != null and is_instance_valid(pw_node):
+			if pw_node.has_method("teardown"):
+				pw_node.call("teardown")
+			pw_node.queue_free()
+	_sync_reflection_layer_exclusions(scene_root, false)
+	_rebuild_adaptive_density(false)
+	_rebuild_divot_fx(scene_root, false)
+	_apply_ultra_phase4_lighting(scene_root, false)
 	HighFidelityLightingScript.remove(scene_root)
+	if not _has_other_builder_in_tree():
+		HighFidelityLightingScript.cleanup_static_resources(scene_root)
+	UltraFlagshipRangeScript.apply(scene_root, false)
+	UltraPracticeEnhancerScript.apply(scene_root, false)
+	UltraSurroundingsEnhancerScript.apply(scene_root, false)
+	UltraCoursePropsScript.apply(scene_root, false)
+	UltraAmbientLifeScript.apply(scene_root, false)
 	UltraCourseEnhancerScript.apply_ultra_horizon_skirt(scene_root, false)
+	UltraCourseEnhancerScript.ensure_unwatered_lake_and_dike_repair(scene_root, false)
 	UltraCourseEnhancerScript.apply_ultra_water_and_reeds(scene_root, false)
+	UltraImpostorForestScript.apply_ultra_trees_and_impostors(scene_root, false)
 	_set_detail_nodes_visible(scene_root, false, false, false, false)
 	if grass_node != null:
 		grass_node.queue_free()
@@ -307,15 +557,21 @@ static func _set_detail_nodes_visible(scene_root: Node, vis: bool, show_ultra_fe
 	for uc in scene_root.find_children("UltraWildflowersAndCrests", "Node3D", true, false):
 		(uc as Node3D).visible = vis and show_ultra_fescue
 	for um in scene_root.find_children("UltraDistantMountains", "Node3D", true, false):
-		(um as Node3D).visible = vis and show_ultra_mtn
-	for u_name in ["UltraRockOutcrops", "UltraForestUnderstory", "UltraBunkerLipGrass", "UltraBankFlora"]:
+		(um as Node3D).visible = vis and show_ultra_mtn and (scene_root.find_child("RegionalDemSkirt", true, false) == null)
+	var direct_reg := scene_root.find_child("RegionalDemSkirt", true, false) as Node3D
+	if direct_reg != null:
+		direct_reg.visible = vis
+	var direct_lips := scene_root.find_child("BunkerLipStrips", true, false) as Node3D
+	if direct_lips != null:
+		direct_lips.visible = vis
+	for u_name in ["UltraRockOutcrops", "UltraForestUnderstory", "UltraBunkerLipGrass", "UltraBankFlora", "UltraHeroClubhouses", "UltraParkingLots", "UltraHilltopBuildings", "UltraNeighborhoodInfill", "UltraCourseProps", "UltraAmbientLife", "UltraFlagshipRange", "UltraPracticeEnhancer"]:
 		for un in scene_root.find_children(u_name, "Node3D", true, false):
 			(un as Node3D).visible = vis and show_ultra_bunkers
 		var direct_un := scene_root.get_node_or_null(u_name) as Node3D
 		if direct_un != null:
 			direct_un.visible = vis and show_ultra_bunkers
 
-	for tname in ["UnifiedTerrain", "DynamicGround", "RoughGround", "Terrain", "TerrainMesh"]:
+	for tname in ["UnifiedTerrain", "DynamicGround", "RangeFairwayGround", "GroundTurfMesh", "PuttingRoughMesh", "RoughGround", "TeeRoughTurf", "Terrain", "TerrainMesh"]:
 		var terrain := scene_root.find_child(tname, true, false) as MeshInstance3D
 		if terrain != null:
 			var mats: Array[ShaderMaterial] = []

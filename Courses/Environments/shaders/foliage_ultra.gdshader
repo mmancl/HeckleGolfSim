@@ -2,12 +2,12 @@ shader_type spatial;
 render_mode depth_prepass_alpha, cull_disabled, diffuse_burley, specular_schlick_ggx;
 
 // ============================================================================
-// Ultra Cinema-Realistic Conifer & Broadleaf Foliage Shader (Iteration 3)
-//   - Hardware Early-Z `ALPHA_SCISSOR_THRESHOLD` + mip alpha-coverage preservation
-//   - Eliminates canopy double-darkening so shaded foliage keeps cool sky fill
-//   - Sky-hemisphere cool shadow fill + sunlit warm crown tip boost
-//   - Twig-masked subsurface leaf translucency (`BACKLIGHT`)
-//   - Normal- & roughness-mapped waxy broadleaf sheen vs matte evergreen needles
+// Ultra Cinema-Realistic Conifer & Broadleaf Foliage Shader (Phase 2 Physical)
+//   - Hardware Early-Z ALPHA_SCISSOR_THRESHOLD + alpha-to-coverage antialiasing
+//   - Packed noise LUTs (zero per-pixel analytic gnoise())
+//   - All non-physical hacks stripped: NO baked sun_tint, NO 2D cloud_shade,
+//     NO manual aerial_haze_color double-fogging (unified Environment depth fog)
+//   - Strict physical linear ALBEDO + calibrated directional BACKLIGHT SSS
 // ============================================================================
 
 uniform vec4 albedo : source_color = vec4(1.0, 1.0, 1.0, 1.0);
@@ -20,16 +20,17 @@ uniform bool use_roughness_texture = false;
 uniform float roughness : hint_range(0.0, 1.0) = 0.84;
 uniform float specular : hint_range(0.0, 1.0) = 0.06;
 
+uniform sampler2D noise_macro_lut  : hint_default_white, filter_linear_mipmap, repeat_enable;
+uniform sampler2D noise_detail_lut : hint_default_white, filter_linear_mipmap, repeat_enable;
+
 uniform vec3 sun_direction = vec3(-0.45, -0.75, -0.45);
 uniform vec3 backlight_color : source_color = vec3(0.48, 0.70, 0.17);
-uniform float backlight_strength : hint_range(0.0, 2.0) = 0.82;
-uniform vec3 aerial_haze_color : source_color = vec3(0.64, 0.77, 0.92);
+uniform float backlight_strength : hint_range(0.0, 2.0) = 0.86;
 
 uniform float canopy_depth_ao : hint_range(0.0, 1.0) = 0.62;
-uniform float sun_top_boost : hint_range(0.0, 1.0) = 0.28;
+uniform float sun_top_boost : hint_range(0.0, 1.0) = 0.22;
 uniform float spherical_normal_blend : hint_range(0.0, 1.0) = 0.65;
 uniform float is_conifer : hint_range(0.0, 1.0) = 0.0;
-// When true (CosmoTreeGen meshes), use the mesh's baked ellipsoid canopy normals & vertex COLOR.r inner AO
 uniform bool use_vertex_canopy_ao = false;
 
 uniform vec2 wind_direction = vec2(0.85, 0.52);
@@ -39,8 +40,19 @@ uniform float leaf_flutter_speed : hint_range(0.0, 15.0) = 3.8;
 uniform float leaf_flutter_strength : hint_range(0.0, 0.08) = 0.020;
 
 uniform float alpha_scissor_threshold : hint_range(0.0, 1.0) = 0.40;
-// Alpha-to-coverage edge softness (requires MSAA; smooths jagged leaf/needle cut-outs)
+// Alpha-to-coverage edge softness (smooths jagged leaf/needle cut-outs)
 uniform float alpha_antialiasing_edge : hint_range(0.0, 1.0) = 0.32;
+
+// Phase 4: Synchronized world-space cloud shadows & rain wetness
+global uniform float ultra_cloud_shadow_strength;
+global uniform vec2 ultra_cloud_shadow_offset;
+global uniform float ultra_cloud_coverage;
+global uniform float ultra_cloud_scale;
+global uniform float ultra_cloud_altitude;
+global uniform vec3 ultra_cloud_sun_dir;
+global uniform float ultra_weather_wetness;
+
+uniform sampler2D ultra_cloud_shadow_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -50,20 +62,6 @@ varying float v_tree_seed;
 varying float v_cam_dist;
 varying float v_canopy_ao;
 varying vec3 v_cam_pos;
-
-vec2 hash2(vec2 p) {
-	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-	return -1.0 + 2.0 * fract(sin(p) * 43758.5453123);
-}
-float gnoise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = fract(p);
-	vec2 u = f * f * (3.0 - 2.0 * f);
-	return mix(mix(dot(hash2(i + vec2(0.0, 0.0)), f - vec2(0.0, 0.0)),
-	               dot(hash2(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x),
-	           mix(dot(hash2(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)),
-	               dot(hash2(i + vec2(1.0, 1.0)), f - vec2(1.0, 1.0)), u.x), u.y);
-}
 
 void vertex() {
 	v_local_vertex = VERTEX;
@@ -78,7 +76,6 @@ void vertex() {
 		? INSTANCE_CUSTOM.a
 		: fract(sin(dot(floor(instance_origin.xz * 0.25), vec2(12.9898, 78.233))) * 43758.5453);
 
-	// Height-adaptive crown normal sphere for legacy meshes; CosmoTreeGen meshes already carry exact ellipsoid canopy normals
 	if (!use_vertex_canopy_ao && VERTEX.y > 0.8 && spherical_normal_blend > 0.001) {
 		vec3 canopy_center = vec3(0.0, clamp(VERTEX.y, 2.5, 11.0) - 0.6, 0.0);
 		vec3 radial_dir = normalize(VERTEX - canopy_center + vec3(0.0, 0.15, 0.0));
@@ -92,16 +89,18 @@ void vertex() {
 	float phase = dot(instance_origin.xz, vec2(0.08, 0.06)) + v_tree_seed * 6.28318;
 	float gust = sin(TIME * wind_speed + phase) * 0.72 + sin(TIME * (wind_speed * 1.55) + phase * 1.3) * 0.28;
 
-	// Primary slow trunk & limb sway (matched to trunk_ultra.gdshader)
-	float sway = gust * wind_strength * flex;
-	VERTEX.xz += wind_dir * sway;
-	VERTEX.y -= abs(sway) * 0.06;
+	// Trees 80+ yd away stay rock-still; leaf flutter only animates up close (<45 yd)
+	float sway_dist = 1.0 - smoothstep(32.0, 72.0, v_cam_dist);
+	if (wind_strength > 0.0001 && sway_dist > 0.001) {
+		float sway = gust * wind_strength * flex * sway_dist;
+		VERTEX.xz += wind_dir * sway;
+		VERTEX.y -= abs(sway) * 0.06;
+	}
 
-	// Secondary outer-branch bob + tertiary stem-anchored leaf-tip flutter (masked by vertex AO & tip UV)
-	if (leaf_flutter_strength > 0.0001 && v_cam_dist < 135.0) {
+	if (leaf_flutter_strength > 0.0001 && v_cam_dist < 42.0) {
 		float tip_mask = clamp(1.0 - UV.y, 0.0, 1.0);
 		float outer_mask = use_vertex_canopy_ao ? smoothstep(0.28, 0.92, v_canopy_ao) : height_norm;
-		float flutter_dist = 1.0 - smoothstep(85.0, 135.0, v_cam_dist);
+		float flutter_dist = 1.0 - smoothstep(18.0, 42.0, v_cam_dist);
 		float branch_bob = sin(TIME * (wind_speed * 2.1) + dot(VERTEX, vec3(0.95, 0.70, 0.85)) + phase) * (wind_strength * 0.32) * outer_mask;
 		float flutter_phase = TIME * leaf_flutter_speed + dot(VERTEX, vec3(3.8, 5.1, 3.2)) + v_tree_seed * 11.3;
 		float flutter = (sin(flutter_phase) * 0.65 + cos(flutter_phase * 1.73 + 1.1) * 0.35) * leaf_flutter_strength * tip_mask * outer_mask * flutter_dist;
@@ -110,17 +109,16 @@ void vertex() {
 }
 
 void fragment() {
-	// Crisp mip sampling with minimal bias so mid-range leaves never blur into soft cotton blobs
 	vec2 tex_size = vec2(max(textureSize(texture_albedo, 0), ivec2(1)));
 	vec2 texel_uv = UV * tex_size;
 	float mip = 0.5 * log2(max(max(dot(dFdx(texel_uv), dFdx(texel_uv)), dot(dFdy(texel_uv), dFdy(texel_uv))), 1.0));
-	float dist_mip_bias = smoothstep(55.0, 260.0, v_cam_dist) * 0.15;
+	float dist_mip_bias = smoothstep(30.0, 160.0, v_cam_dist) * 0.85;
 	float max_mip = max(log2(min(tex_size.x, tex_size.y)) - 1.5, 0.0);
 	float clamped_mip = clamp(mip + dist_mip_bias, 0.0, max_mip);
 	vec4 tex = textureLod(texture_albedo, UV, clamped_mip);
-	float alpha_mip_boost = 1.0 + clamp(mip, 0.0, 3.5) * 0.03;
+	float alpha_mip_boost = 1.0 + clamp(mip * smoothstep(22.0, 120.0, v_cam_dist), 0.0, 3.0) * 0.06;
 	ALPHA = clamp(tex.a * albedo.a * alpha_mip_boost, 0.0, 1.0);
-	ALPHA_SCISSOR_THRESHOLD = mix(alpha_scissor_threshold, alpha_scissor_threshold * 0.92, smoothstep(90.0, 280.0, v_cam_dist));
+	ALPHA_SCISSOR_THRESHOLD = mix(alpha_scissor_threshold, alpha_scissor_threshold * 0.88, smoothstep(65.0, 220.0, v_cam_dist));
 	ALPHA_ANTIALIASING_EDGE = mix(alpha_antialiasing_edge, min(alpha_antialiasing_edge + 0.04, 0.34), smoothstep(40.0, 180.0, v_cam_dist));
 	ALPHA_TEXTURE_COORDINATE = texel_uv;
 
@@ -128,7 +126,7 @@ void fragment() {
 		NORMAL = -NORMAL;
 	}
 
-	// Preserve authentic branch/needle texture detail while guarding against pale matte edge fringes
+	// Guard against pale matte cutout edge fringes without altering physical pigment
 	vec3 raw_rgb = tex.rgb;
 	float raw_min = min(raw_rgb.r, min(raw_rgb.g, raw_rgb.b));
 	float raw_max = max(raw_rgb.r, max(raw_rgb.g, raw_rgb.b));
@@ -137,14 +135,18 @@ void fragment() {
 	raw_rgb = mix(raw_rgb, raw_rgb * vec3(0.52, 0.68, 0.40), fringe_mask * 0.85);
 	vec3 base_col = raw_rgb * albedo.rgb;
 
+	// Natural botanical chlorophyll saturation (eliminates neon cyan spruce & chalky white birch!)
+	float raw_luma = dot(base_col, vec3(0.2126, 0.7152, 0.0722));
+	base_col = mix(vec3(raw_luma), base_col, mix(0.76, 0.78, is_conifer));
+
 	vec3 species_grade = mix(
-		vec3(0.96, 1.00, 0.91),
-		vec3(0.93, 0.99, 0.90),
+		vec3(0.95, 0.96, 0.84),
+		vec3(0.95, 0.96, 0.86),
 		is_conifer
 	);
 	base_col *= species_grade;
 
-	// Single-calibrated volumetric 3D crown self-occlusion (rich shadowed core + luminous sunlit outer shell)
+	// Physical crown self-occlusion factor (routed into AO; subtle pigment deepening inside deep canopy core)
 	float ao_t = 1.0;
 	if (use_vertex_canopy_ao) {
 		ao_t = clamp(v_canopy_ao, 0.0, 1.0);
@@ -156,86 +158,67 @@ void fragment() {
 	}
 	float ao_curve = smoothstep(0.06, 0.96, ao_t);
 
-	// 3D Branch-cluster dapple self-shadowing: breaks smooth "egg/lollipop" volume into realistic sunlit bough lobes & deep shadow pockets
-	float bough_macro = gnoise(v_local_vertex.xz * 0.68 + vec2(v_local_vertex.y * 0.55, v_tree_seed * 13.7)) * 0.5 + 0.5;
-	float bough_mid = gnoise(v_local_vertex.xz * 1.65 - vec2(v_local_vertex.y * 1.15, v_tree_seed * 29.3)) * 0.5 + 0.5;
-	float bough_pocket = smoothstep(0.18, 0.84, bough_macro * 0.60 + bough_mid * 0.40);
-	float cluster_ao = mix(0.68, 1.06, bough_pocket);
-	float albedo_depth = clamp(mix(1.0 - canopy_depth_ao * 0.68, 1.00, ao_curve) * cluster_ao, 0.30, 1.04);
-
-	// Sky-hemisphere cool shadow fill & natural warm sunlit crown modulation (grounded PBR values, zero pastel blow-out)
-	vec3 light_dir = normalize(-sun_direction);
-	vec3 wn = normalize(v_world_normal);
-	float sky_up = clamp(wn.y * 0.5 + 0.5, 0.0, 1.0);
-	float sun_facing = clamp(dot(wn, light_dir) * 0.5 + 0.5, 0.0, 1.0);
-	float height_grad = smoothstep(1.4, 9.2, v_local_vertex.y);
-	float crown_sun = clamp(sun_facing * ao_curve * 0.68 + height_grad * 0.22 + bough_pocket * 0.10, 0.0, 1.0);
-	vec3 sun_tint = mix(vec3(0.68, 0.78, 0.90), vec3(1.02, 1.00, 0.84), crown_sun);
-	sun_tint *= mix(0.84, 1.02 + sun_top_boost * 0.10, sky_up * 0.56 + height_grad * 0.44);
+	// Branch-cluster variation from packed noise LUTs (zero gnoise!)
+	vec2 b_uv = v_local_vertex.xz * 0.09 + vec2(v_local_vertex.y * 0.07, v_tree_seed * 0.73);
+	vec4 m_lut = texture(noise_macro_lut, b_uv);
+	vec4 d_lut = texture(noise_detail_lut, b_uv * 2.4);
+	float bough_pocket = smoothstep(0.18, 0.84, m_lut.r * 0.60 + d_lut.r * 0.40);
+	float cluster_ao = mix(0.76, 1.04, bough_pocket);
 
 	vec3 instance_tint = v_instance_custom.a > 0.001 ? v_instance_custom.rgb : vec3(1.0);
 	float conifer_mask = clamp(is_conifer, 0.0, 1.0);
 	vec3 conifer_seed_tint = mix(
-		vec3(0.74, 0.86, 0.86),
-		mix(vec3(0.86, 0.92, 0.80), vec3(0.96, 0.94, 0.72), smoothstep(0.50, 0.94, v_tree_seed)),
+		vec3(0.84, 0.88, 0.78),
+		mix(vec3(0.88, 0.92, 0.80), vec3(0.92, 0.90, 0.76), smoothstep(0.50, 0.94, v_tree_seed)),
 		smoothstep(0.05, 0.52, v_tree_seed)
 	);
 	float bl_t = clamp(v_tree_seed / 0.92, 0.0, 1.0);
-	// Grounded real-world deciduous woodland palette (deep oak, rich summer emerald, warm olive-sage — never chalky mint)
 	vec3 broadleaf_base_tint = mix(
-		vec3(0.66, 0.74, 0.58),
+		vec3(0.80, 0.84, 0.72),
 		mix(
-			vec3(0.78, 0.84, 0.62),
-			mix(vec3(0.88, 0.90, 0.64), vec3(0.86, 0.80, 0.54), smoothstep(0.72, 0.98, bl_t)),
+			vec3(0.85, 0.89, 0.73),
+			mix(vec3(0.90, 0.90, 0.72), vec3(0.92, 0.88, 0.68), smoothstep(0.72, 0.98, bl_t)),
 			smoothstep(0.36, 0.74, bl_t)
 		),
 		smoothstep(0.04, 0.38, bl_t)
 	);
+	// Subtle warm late-summer variation instead of jarring orange autumn blotches in summer
 	float accent_mask = step(0.92, v_tree_seed);
 	float accent_sub = fract(v_tree_seed * 37.3);
-	vec3 accent_tint = mix(vec3(0.96, 0.78, 0.44), vec3(0.98, 0.64, 0.38), smoothstep(0.35, 0.68, accent_sub));
+	vec3 accent_tint = mix(vec3(0.88, 0.86, 0.66), vec3(0.92, 0.82, 0.60), smoothstep(0.35, 0.68, accent_sub));
 	vec3 tree_species_var = mix(mix(broadleaf_base_tint, accent_tint, accent_mask), conifer_seed_tint, conifer_mask);
 
-	// Multi-scale intra-canopy chlorophyll & sunlit shoot variation
-	float cluster_n = gnoise(v_local_vertex.xz * 1.15 + vec2(v_local_vertex.y * 0.75, v_tree_seed * 17.0));
-	float shoot_n = gnoise(v_local_vertex.xz * 3.4 + vec2(v_local_vertex.y * 2.1, v_tree_seed * 31.0));
-	float young_tip = smoothstep(0.28, 0.86, cluster_n * 0.6 + shoot_n * 0.4) * ao_curve * bough_pocket;
+	// Natural chlorophyll pigment variation across branches & young shoot tips (no fake sun lighting!)
+	float cluster_n = (m_lut.g - 0.5) * 2.0;
+	float young_tip = smoothstep(0.28, 0.86, m_lut.g * 0.6 + d_lut.g * 0.4) * ao_curve * bough_pocket;
 	vec3 organic_var = tree_species_var * vec3(
-		1.0 + cluster_n * 0.09 + young_tip * 0.06,
-		1.0 + cluster_n * 0.07 + young_tip * 0.06,
-		1.0 - cluster_n * 0.08 - young_tip * 0.08
+		1.0 + cluster_n * 0.08 + young_tip * 0.05,
+		1.0 + cluster_n * 0.06 + young_tip * 0.05,
+		1.0 - cluster_n * 0.07 - young_tip * 0.06
 	);
 
-	vec2 cloud_uv = v_world_pos.xz * 0.0028 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	float cloud_shade = mix(1.0, 0.90, smoothstep(0.18, 0.62, cloud_n));
+	// Strict physical pigment reflectance only — lighting, sky IBL, shadows, clouds & fog come from engine!
+	vec3 final_albedo = base_col * instance_tint * organic_var;
+	ALBEDO = clamp(final_albedo, vec3(0.02), vec3(0.78));
 
-	vec3 lit_col = base_col * albedo_depth * sun_tint * instance_tint * organic_var * cloud_shade;
-
-	// Far-horizon aerial lift ONLY (Godot's Environment depth fog handles mid-course 165m+ perspective cleanly without double-fogging!)
-	float aerial = smoothstep(280.0, 980.0, v_cam_dist) * 0.18;
-	float luma_lit = dot(lit_col, vec3(0.2126, 0.7152, 0.0722));
-	lit_col = mix(lit_col, vec3(luma_lit), aerial * 0.35);
-	lit_col = mix(lit_col, aerial_haze_color, aerial);
-
-	ALBEDO = clamp(lit_col, 0.0, 1.0);
-
-	// Physically directional subsurface transmittance (`BACKLIGHT`): glows warm golden-green when backlit without washing out sun-facing foliage
+	// Restrained directional translucency (keeps sunlit leaves lush green instead of glowing white into the sun!)
+	vec3 light_dir = normalize(-sun_direction);
 	float leaf_mask = smoothstep(0.01, 0.09, raw_rgb.g - raw_rgb.r * 0.72);
-	float outer_leaf = smoothstep(0.28, 0.92, ao_curve) * mix(0.55, 1.0, bough_pocket);
+	float outer_leaf = smoothstep(0.22, 0.90, ao_curve) * mix(0.55, 1.0, bough_pocket);
 	vec3 v_dir = normalize(v_cam_pos - v_world_pos);
-	float sun_sss = pow(clamp(dot(-v_dir, light_dir), 0.0, 1.0), 3.2);
-	float wrap_sss = mix(0.12, 1.15, sun_sss);
-	vec3 sss_tint = mix(backlight_color, backlight_color * vec3(1.24, 1.24, 0.72), sun_sss * 0.78);
-	BACKLIGHT = sss_tint * instance_tint * (backlight_strength * albedo_depth * outer_leaf * wrap_sss * leaf_mask * (1.0 - aerial * 0.85));
+	float sun_sss = pow(clamp(dot(-v_dir, light_dir), 0.0, 1.0), 3.0);
+	float wrap_sss = mix(0.12, 0.62, sun_sss);
+	vec3 sss_tint = mix(backlight_color, backlight_color * vec3(1.12, 1.12, 0.76), sun_sss * 0.55);
+	BACKLIGHT = sss_tint * instance_tint * (backlight_strength * outer_leaf * wrap_sss * leaf_mask);
 
-	float relief_fade = 1.0 - smoothstep(18.0, 62.0, v_cam_dist);
+	float relief_fade = 1.0 - smoothstep(32.0, 115.0, v_cam_dist);
 	float h_center = dot(raw_rgb, vec3(0.25, 0.62, 0.13)) * tex.a;
 	if (use_normal_texture) {
 		vec3 norm_tex = texture(texture_normal, UV).rgb * 2.0 - 1.0;
-		float edge_guard = smoothstep(0.35, 0.82, tex.a);
-		norm_tex.xy *= mix(0.40, 1.0, relief_fade) * edge_guard;
-		norm_tex = normalize(vec3(norm_tex.xy, max(norm_tex.z, 0.2)));
+		// Do NOT kill normals on thin pine needles / airy leaf cutouts (alpha 0.44..0.80)!
+		float edge_guard = smoothstep(0.28, 0.46, tex.a);
+		norm_tex.xy *= mix(0.55, 1.0, relief_fade) * edge_guard;
+		norm_tex = normalize(vec3(norm_tex.xy, max(norm_tex.z, 0.25)));
 		NORMAL_MAP = norm_tex * 0.5 + 0.5;
 		NORMAL_MAP_DEPTH = normal_depth;
 	} else if (relief_fade > 0.02) {
@@ -255,27 +238,41 @@ void fragment() {
 		NORMAL_MAP_DEPTH = mix(0.55, 0.30, is_conifer);
 	}
 
-	// Waxy sunlit broadleaf specular sheen vs matte interior shade and evergreen needles
+	// Waxy sunlit cuticle sheen vs matte interior shade (breaks flat card look on needles & leaves)
 	ivec2 rough_tex_size = textureSize(texture_roughness, 0);
 	bool has_rough_tex = use_roughness_texture || (rough_tex_size.x > 16 && rough_tex_size.y > 16);
 	float rough_tex = has_rough_tex ? texture(texture_roughness, UV).r : 0.60;
-	float outer_sun = smoothstep(0.28, 0.88, ao_curve);
+	float outer_sun = smoothstep(0.24, 0.86, ao_curve);
+	float height_grad = smoothstep(1.4, 9.2, v_local_vertex.y);
 
-	float leaf_tex_rough_mod = has_rough_tex ? clamp(rough_tex / 0.60, 0.78, 1.24) : 1.0;
-	float outer_broadleaf_rough = clamp(roughness * leaf_tex_rough_mod - (h_center - 0.30) * 0.06 * relief_fade - height_grad * 0.04, 0.54, 0.82);
-	float interior_matte_rough = clamp(0.84 + (1.0 - ao_curve) * 0.10, 0.82, 0.94);
+	float leaf_tex_rough_mod = has_rough_tex ? clamp(rough_tex / 0.56, 0.80, 1.25) : 1.0;
+	float outer_broadleaf_rough = clamp(roughness * leaf_tex_rough_mod - (h_center - 0.28) * 0.06 * relief_fade - height_grad * 0.02, 0.72, 0.92);
+	float interior_matte_rough = clamp(0.86 + (1.0 - ao_curve) * 0.08, 0.84, 0.95);
 	float broadleaf_rough = mix(interior_matte_rough, outer_broadleaf_rough, outer_sun);
 
-	float outer_broadleaf_spec = clamp(mix(0.06, 0.15, outer_sun) * (has_rough_tex ? clamp(1.14 - (rough_tex - 0.50) * 0.45, 0.80, 1.20) : 1.0) * leaf_mask, 0.05, 0.16);
-	float broadleaf_spec = mix(0.045, outer_broadleaf_spec, outer_sun);
+	float outer_broadleaf_spec = clamp(mix(0.05, 0.11, outer_sun) * leaf_mask, 0.04, 0.12);
+	float broadleaf_spec = mix(0.04, outer_broadleaf_spec, outer_sun);
 
-	float conifer_rough = clamp(roughness * leaf_tex_rough_mod - (h_center - 0.32) * 0.04 * relief_fade, 0.76, 0.92);
-	float conifer_spec = clamp(specular, 0.035, 0.065);
+	float conifer_rough = clamp(roughness * leaf_tex_rough_mod - (h_center - 0.28) * 0.06 * relief_fade, 0.78, 0.94);
+	float conifer_spec = clamp(specular * mix(0.55, 0.95, outer_sun), 0.03, 0.08);
 
-	ROUGHNESS = mix(broadleaf_rough, conifer_rough, conifer_mask);
-	SPECULAR = mix(broadleaf_spec, conifer_spec, conifer_mask);
+	float cloud_sh = 1.0;
+	if (ultra_cloud_shadow_strength > 0.005) {
+		vec3 c_to_sun = normalize(-ultra_cloud_sun_dir);
+		vec2 c_hit_xz = v_world_pos.xz + c_to_sun.xz * ((ultra_cloud_altitude - v_world_pos.y) / max(c_to_sun.y, 0.12));
+		vec2 c_uv = c_hit_xz / max(ultra_cloud_scale, 200.0) + ultra_cloud_shadow_offset;
+		float c_s = textureLod(ultra_cloud_shadow_tex, c_uv, 1.5).b;
+		float c_thr = mix(0.82, 0.18, clamp(ultra_cloud_coverage, 0.0, 1.0));
+		cloud_sh = 1.0 - smoothstep(c_thr, c_thr + 0.24, c_s) * ultra_cloud_shadow_strength;
+	}
+	float wet_f = clamp(ultra_weather_wetness, 0.0, 1.0);
+	ALBEDO *= mix(1.0, cloud_sh, 0.50) * mix(1.0, 0.82, wet_f);
+	BACKLIGHT *= cloud_sh;
+	ROUGHNESS = clamp(mix(broadleaf_rough, conifer_rough, conifer_mask) - wet_f * 0.10, 0.62, 0.95);
+	SPECULAR = clamp(mix(broadleaf_spec, conifer_spec, conifer_mask) * mix(0.50, 1.0, cloud_sh) + wet_f * 0.05, 0.03, 0.16);
 
-	float micro_ao = mix(1.0, clamp(0.84 + h_center * 0.30, 0.82, 1.02), relief_fade * 0.65);
-	AO = clamp(mix(1.0 - canopy_depth_ao * 0.78, 1.0, ao_curve) * mix(0.76, 1.0, bough_pocket) * micro_ao, 0.28, 1.0);
-	AO_LIGHT_AFFECT = 0.28;
+	// Soft crown ambient occlusion (eliminates ink-black shadow-side deciduous trees on hillsides!)
+	float micro_ao = mix(1.0, clamp(0.86 + h_center * 0.24, 0.84, 1.04), relief_fade * 0.55);
+	AO = clamp(mix(1.0 - canopy_depth_ao * 0.52, 1.0, ao_curve) * cluster_ao * micro_ao, 0.56, 1.0);
+	AO_LIGHT_AFFECT = 0.44;
 }

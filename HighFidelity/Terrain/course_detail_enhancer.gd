@@ -13,7 +13,7 @@ const ProceduralTreeGeneratorScript = preload("res://HighFidelity/Foliage/proced
 const HighFidelityGrassScript = preload("res://HighFidelity/Foliage/high_fidelity_grass.gd")
 const UltraCourseEnhancerScript = preload("res://HighFidelity/Terrain/ultra_course_enhancer.gd")
 
-const CURRENT_REEDS_VERSION: int = 4
+const CURRENT_REEDS_VERSION: int = 5
 const REED_TEE_CLEARANCE_M: float = 3.5
 const REED_GREEN_CLEARANCE_M: float = 2.0
 const REED_FAIRWAY_CLEARANCE_M: float = 0.75
@@ -83,6 +83,7 @@ static func enhance_course_scene(scene_root: Node, persist_for_save: bool = fals
 
 	if gen_cart_paths:
 		result["cart_paths"] = _build_cart_paths(scene_root, height_map, persist_for_save, force_rebuild)
+		clear_cart_paths_from_tee_boxes(scene_root)
 	else:
 		result["cart_paths"] = false
 
@@ -149,7 +150,7 @@ static func _find_terrain_mesh_instance(scene_root: Node) -> MeshInstance3D:
 	if scene_root == null:
 		return null
 	var terrain: MeshInstance3D = null
-	for tname in ["UnifiedTerrain", "DynamicGround", "RoughGround", "Terrain", "TerrainMesh"]:
+	for tname in ["UnifiedTerrain", "DynamicGround", "RangeFairwayGround", "GroundTurfMesh", "PuttingRoughMesh", "RoughGround", "TeeRoughTurf", "Terrain", "TerrainMesh"]:
 		terrain = scene_root.find_child(tname, true, false) as MeshInstance3D
 		if terrain != null and terrain.mesh != null and terrain.mesh.get_surface_count() > 0:
 			return terrain
@@ -163,6 +164,10 @@ static func _find_terrain_mesh_instance(scene_root: Node) -> MeshInstance3D:
 
 
 static func _build_terrain_height_lookup(scene_root: Node) -> Dictionary:
+	if scene_root != null and scene_root.has_meta("ultra_range_height_lookup"):
+		var rinfo = scene_root.get_meta("ultra_range_height_lookup")
+		if rinfo is Dictionary:
+			return rinfo as Dictionary
 	var info := {
 		"min_x": -300.0,
 		"max_x": 300.0,
@@ -174,6 +179,67 @@ static func _build_terrain_height_lookup(scene_root: Node) -> Dictionary:
 	var terrain := _find_terrain_mesh_instance(scene_root)
 	if terrain == null or terrain.mesh == null or terrain.mesh.get_surface_count() == 0:
 		return info
+
+	# Phase 1: Fast O(1) height-grid sidecar for adaptive 2:1 quadtree terrain meshes
+	if terrain.has_meta("terrain_height_grid_file"):
+		var hg_rel := str(terrain.get_meta("terrain_height_grid_file"))
+		var base_dir := ""
+		if terrain.has_meta("course_dir_path"):
+			base_dir = str(terrain.get_meta("course_dir_path"))
+		if base_dir == "":
+			var walk: Node = terrain
+			while walk != null:
+				if walk.scene_file_path != "" and (walk.scene_file_path.ends_with(".scn") or walk.scene_file_path.ends_with("course.tscn")):
+					base_dir = walk.scene_file_path.get_base_dir()
+					break
+				walk = walk.get_parent()
+		if base_dir == "" and terrain.owner != null and terrain.owner.scene_file_path != "":
+			base_dir = terrain.owner.scene_file_path.get_base_dir()
+		if base_dir == "" and scene_root != null and scene_root.scene_file_path != "":
+			base_dir = scene_root.scene_file_path.get_base_dir()
+		var hg_path := base_dir.path_join(hg_rel) if base_dir != "" else ""
+		if hg_path != "" and FileAccess.file_exists(hg_path):
+			var fa := FileAccess.open(hg_path, FileAccess.READ)
+			if fa != null and fa.get_length() >= 28:
+				var magic := fa.get_32()
+				if magic == 0x44474831: # "1HGD"
+					var cols_g := int(fa.get_32())
+					var rows_g := int(fa.get_32())
+					var g_min_x := fa.get_float()
+					var g_max_x := fa.get_float()
+					var g_min_z := fa.get_float()
+					var g_max_z := fa.get_float()
+					var count_g := cols_g * rows_g
+					if cols_g >= 2 and rows_g >= 2 and fa.get_length() >= 28 + count_g * 4:
+						var raw_bytes := fa.get_buffer(count_g * 4)
+						var h_arr_g := raw_bytes.to_float32_array()
+						var edge_sum_g := 0.0
+						var edge_cnt_g := 0
+						var min_y_g := INF
+						for r_g in range(rows_g):
+							for c_g in range(cols_g):
+								var hv := h_arr_g[r_g * cols_g + c_g]
+								if hv < min_y_g: min_y_g = hv
+								if r_g == 0 or r_g == rows_g - 1 or c_g == 0 or c_g == cols_g - 1:
+									edge_sum_g += hv
+									edge_cnt_g += 1
+						info["is_regular_grid"] = true
+						info["diag_ur_dl"] = true
+						info["cols"] = cols_g
+						info["rows"] = rows_g
+						info["grid_min_x"] = g_min_x
+						info["grid_max_x"] = g_max_x
+						info["grid_min_z"] = g_min_z
+						info["grid_max_z"] = g_max_z
+						info["min_x"] = g_min_x
+						info["max_x"] = g_max_x
+						info["min_z"] = g_min_z
+						info["max_z"] = g_max_z
+						info["min_y"] = min_y_g
+						info["height_array"] = h_arr_g
+						if edge_cnt_g > 0:
+							info["avg_edge_y"] = edge_sum_g / float(edge_cnt_g)
+						return info
 
 	var aabb := terrain.mesh.get_aabb()
 	var t_xform := terrain.global_transform if terrain.is_inside_tree() else terrain.transform
@@ -278,6 +344,42 @@ static func _build_terrain_height_lookup(scene_root: Node) -> Dictionary:
 
 
 static func _sample_height(wx: float, wz: float, info: Dictionary, fallback_y: float = 0.0) -> float:
+	if info.get("is_tri_grid", false):
+		var cell: float = float(info.get("cell_size", 16.0))
+		var grid_t: Dictionary = info.get("tri_grid", {})
+		var key_t := Vector2i(int(floor(wx / cell)), int(floor(wz / cell)))
+		if grid_t.has(key_t):
+			var tris_a: PackedVector3Array = info["tris_a"]
+			var tris_b: PackedVector3Array = info["tris_b"]
+			var tris_c: PackedVector3Array = info["tris_c"]
+			var bucket: PackedInt32Array = grid_t[key_t]
+			for bi in range(bucket.size()):
+				var ti := bucket[bi]
+				var a := tris_a[ti]
+				var b := tris_b[ti]
+				var c := tris_c[ti]
+				var v0x := c.x - a.x
+				var v0z := c.z - a.z
+				var v1x := b.x - a.x
+				var v1z := b.z - a.z
+				var v2x := wx - a.x
+				var v2z := wz - a.z
+				var denom := v0x * v1z - v1x * v0z
+				if absf(denom) < 1e-10:
+					continue
+				var inv_d := 1.0 / denom
+				var u_b := (v2x * v1z - v1x * v2z) * inv_d
+				if u_b < -0.001 or u_b > 1.001:
+					continue
+				var v_b := (v0x * v2z - v2x * v0z) * inv_d
+				if v_b < -0.001 or u_b + v_b > 1.001:
+					continue
+				return a.y + u_b * (c.y - a.y) + v_b * (b.y - a.y)
+		var fb_info = info.get("fallback_info", null)
+		if fb_info is Dictionary:
+			return _sample_height(wx, wz, fb_info as Dictionary, fallback_y)
+		return fallback_y
+
 	if info.get("is_regular_grid", false):
 		var cols: int = info.get("cols", 0)
 		var rows: int = info.get("rows", 0)
@@ -336,6 +438,537 @@ static func _sample_height(wx: float, wz: float, info: Dictionary, fallback_y: f
 	return lerpf(lerpf(h00, h10, tx), lerpf(h01, h11, tx), tz)
 
 
+static func _build_terrain_triangle_lookup(scene_root: Node, filter_aabbs: Array[Rect2] = [], fallback_info: Dictionary = {}) -> Dictionary:
+	var terrain := _find_terrain_mesh_instance(scene_root)
+	if terrain == null or terrain.mesh == null or terrain.mesh.get_surface_count() == 0:
+		return fallback_info if not fallback_info.is_empty() else _build_terrain_height_lookup(scene_root)
+
+	# Non-adaptive regular grids already have exact 0.000m barycentric lookup via _build_terrain_height_lookup.
+	if not bool(terrain.get_meta("adaptive_quadtree_v2", false)):
+		return _build_terrain_height_lookup(scene_root)
+
+	var arrays := terrain.mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return fallback_info if not fallback_info.is_empty() else _build_terrain_height_lookup(scene_root)
+	var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	if verts.size() < 3:
+		return fallback_info if not fallback_info.is_empty() else _build_terrain_height_lookup(scene_root)
+	var indices_var = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX else null
+	var has_idx: bool = indices_var is PackedInt32Array and (indices_var as PackedInt32Array).size() >= 3
+	var idx_arr: PackedInt32Array = indices_var if has_idx else PackedInt32Array()
+	var tri_count: int = (idx_arr.size() / 3) if has_idx else (verts.size() / 3)
+
+	var t_xform := terrain.global_transform if terrain.is_inside_tree() else terrain.transform
+	var use_filter := not filter_aabbs.is_empty()
+	const FILTER_CELL := 32.0
+	var filter_cells := {}
+	if use_filter:
+		for ab in filter_aabbs:
+			var fx0 := int(floor(ab.position.x / FILTER_CELL))
+			var fx1 := int(floor(ab.end.x / FILTER_CELL))
+			var fz0 := int(floor(ab.position.y / FILTER_CELL))
+			var fz1 := int(floor(ab.end.y / FILTER_CELL))
+			for fz in range(fz0, fz1 + 1):
+				for fx in range(fx0, fx1 + 1):
+					filter_cells[Vector2i(fx, fz)] = true
+
+	const CELL_SIZE := 16.0
+	var tris_a := PackedVector3Array()
+	var tris_b := PackedVector3Array()
+	var tris_c := PackedVector3Array()
+	var tri_grid := {}
+	var tmp_grid := {}
+
+	for t in range(tri_count):
+		var a := t_xform * verts[idx_arr[t * 3] if has_idx else t * 3]
+		var b := t_xform * verts[idx_arr[t * 3 + 1] if has_idx else t * 3 + 1]
+		var c := t_xform * verts[idx_arr[t * 3 + 2] if has_idx else t * 3 + 2]
+		var mn_x := minf(a.x, minf(b.x, c.x))
+		var mx_x := maxf(a.x, maxf(b.x, c.x))
+		var mn_z := minf(a.z, minf(b.z, c.z))
+		var mx_z := maxf(a.z, maxf(b.z, c.z))
+
+		if use_filter:
+			var fx0 := int(floor(mn_x / FILTER_CELL))
+			var fx1 := int(floor(mx_x / FILTER_CELL))
+			var fz0 := int(floor(mn_z / FILTER_CELL))
+			var fz1 := int(floor(mx_z / FILTER_CELL))
+			var touches := false
+			for fz in range(fz0, fz1 + 1):
+				for fx in range(fx0, fx1 + 1):
+					if filter_cells.has(Vector2i(fx, fz)):
+						touches = true
+						break
+				if touches:
+					break
+			if not touches:
+				continue
+
+		var ti := tris_a.size()
+		tris_a.append(a)
+		tris_b.append(b)
+		tris_c.append(c)
+
+		var gx0 := int(floor(mn_x / CELL_SIZE))
+		var gx1 := int(floor(mx_x / CELL_SIZE))
+		var gz0 := int(floor(mn_z / CELL_SIZE))
+		var gz1 := int(floor(mx_z / CELL_SIZE))
+		for gz in range(gz0, gz1 + 1):
+			for gx in range(gx0, gx1 + 1):
+				var key := Vector2i(gx, gz)
+				if not tmp_grid.has(key):
+					tmp_grid[key] = [ti]
+				else:
+					(tmp_grid[key] as Array).append(ti)
+
+	for k in tmp_grid.keys():
+		tri_grid[k] = PackedInt32Array(tmp_grid[k] as Array)
+
+	return {
+		"is_tri_grid": true,
+		"cell_size": CELL_SIZE,
+		"tri_grid": tri_grid,
+		"tris_a": tris_a,
+		"tris_b": tris_b,
+		"tris_c": tris_c,
+		"fallback_info": fallback_info,
+		"tri_count": tris_a.size(),
+	}
+
+
+static func _get_road_half_width_from_mesh(mi: MeshInstance3D) -> float:
+	var mats: Array = []
+	if mi.material_override != null:
+		mats.append(mi.material_override)
+	if mi.has_meta("orig_ultra_mat_override") and mi.get_meta("orig_ultra_mat_override") != null:
+		mats.append(mi.get_meta("orig_ultra_mat_override"))
+	if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+		var sm := mi.mesh.surface_get_material(0)
+		if sm != null:
+			mats.append(sm)
+	for m in mats:
+		if m is ShaderMaterial:
+			var v = (m as ShaderMaterial).get_shader_parameter("road_half_width")
+			if v != null:
+				return maxf(float(v), 1.0)
+	return 3.5
+
+
+static func _conform_road_mesh_to_terrain(mi: MeshInstance3D, tri_info: Dictionary) -> int:
+	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return 0
+	var arrays := mi.mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_TEX_UV:
+		return 0
+	var verts_local: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs_var = arrays[Mesh.ARRAY_TEX_UV]
+	var cols_var = arrays[Mesh.ARRAY_COLOR] if arrays.size() > Mesh.ARRAY_COLOR else null
+	if verts_local.size() < 3 or not (uvs_var is PackedVector2Array):
+		return 0
+	var uvs: PackedVector2Array = uvs_var
+	if uvs.size() != verts_local.size():
+		return 0
+	var has_cols: bool = cols_var is PackedColorArray and (cols_var as PackedColorArray).size() == verts_local.size()
+	var cols: PackedColorArray = cols_var if has_cols else PackedColorArray()
+
+	var indices_var = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX else null
+	var has_idx: bool = indices_var is PackedInt32Array and (indices_var as PackedInt32Array).size() >= 3
+	var idx_arr: PackedInt32Array = indices_var if has_idx else PackedInt32Array()
+
+	var half_w := _get_road_half_width_from_mesh(mi)
+	var edge_inset := minf(0.35, half_w * 0.25)
+	var edge_lat := maxf(0.1, half_w - edge_inset)
+	const CROWN_LIFT := 0.056
+	const EDGE_LIFT := 0.032
+	const GUTTER_LIFT := 0.024
+	const CURB_LIFT := 0.160
+	const SKIRT_DROP := -0.060
+
+	var xf := mi.global_transform if mi.is_inside_tree() else mi.transform
+	var inv_xf := xf.affine_inverse()
+	var n := verts_local.size()
+
+	var world_verts := PackedVector3Array()
+	world_verts.resize(n)
+	var v_kind := PackedByteArray() # 0 = asphalt, 1 = curb, 2 = skirt
+	v_kind.resize(n)
+	var v_key: Array[Vector4i] = []
+	v_key.resize(n)
+	var v_row_key: Array[Vector2i] = []
+	v_row_key.resize(n)
+
+	for i in range(n):
+		var wv := xf * verts_local[i]
+		var uv := uvs[i]
+		var abs_lat := absf(uv.x)
+		var ty := _sample_height(wv.x, wv.z, tri_info, wv.y)
+		var kind := 0
+		var new_y := ty + GUTTER_LIFT
+
+		if abs_lat <= half_w + 0.01:
+			kind = 0
+			var lift := CROWN_LIFT
+			if abs_lat <= edge_lat:
+				lift = lerpf(CROWN_LIFT, EDGE_LIFT, abs_lat / edge_lat)
+			else:
+				lift = lerpf(EDGE_LIFT, GUTTER_LIFT, clampf((abs_lat - edge_lat) / maxf(0.01, half_w - edge_lat), 0.0, 1.0))
+			new_y = ty + lift
+		elif abs_lat <= half_w + 0.22:
+			kind = 1
+			var jb := 0.0
+			if has_cols:
+				var c := cols[i]
+				# Detect grass skirt blend vertex vs concrete/junction curb vertex
+				if c.g > c.r + 0.015 and c.r < 0.25:
+					kind = 2
+					new_y = ty + SKIRT_DROP
+				else:
+					jb = clampf((0.78 - c.r) / (0.78 - 0.18), 0.0, 1.0)
+					new_y = ty + lerpf(CURB_LIFT, EDGE_LIFT, jb)
+			else:
+				new_y = ty + CURB_LIFT
+		else:
+			kind = 2
+			new_y = ty + SKIRT_DROP
+
+		world_verts[i] = Vector3(wv.x, new_y, wv.z)
+		v_kind[i] = kind
+		v_key[i] = Vector4i(roundi(wv.x * 100.0), roundi(wv.z * 100.0), roundi(uv.x * 100.0), kind)
+		v_row_key[i] = Vector2i(roundi(uv.y * 200.0), -1 if uv.x < 0.0 else 1)
+
+	# 2-pass exact convex-crease edge & centroid clearance lift across asphalt triangles
+	var tri_count: int = (idx_arr.size() / 3) if has_idx else (n / 3)
+	for _pass in range(2):
+		var lifts_by_key := {}
+		var gutter_row_lifts := {}
+		for t in range(tri_count):
+			var i0 := idx_arr[t * 3] if has_idx else t * 3
+			var i1 := idx_arr[t * 3 + 1] if has_idx else t * 3 + 1
+			var i2 := idx_arr[t * 3 + 2] if has_idx else t * 3 + 2
+			if v_kind[i0] != 0 or v_kind[i1] != 0 or v_kind[i2] != 0:
+				continue
+			var p0 := world_verts[i0]
+			var p1 := world_verts[i1]
+			var p2 := world_verts[i2]
+			var pair_list := [[i0, i1, p0, p1], [i1, i2, p1, p2], [i2, i0, p2, p0]]
+			for pr in pair_list:
+				var ia: int = pr[0]
+				var ib: int = pr[1]
+				var pa: Vector3 = pr[2]
+				var pb: Vector3 = pr[3]
+				for s in range(1, 4):
+					var frac := float(s) * 0.25
+					var mp := pa.lerp(pb, frac)
+					var deficit := (_sample_height(mp.x, mp.z, tri_info, mp.y) + 0.024) - mp.y
+					if deficit > 0.0:
+						var ka := v_key[ia]
+						var kb := v_key[ib]
+						if deficit > float(lifts_by_key.get(ka, 0.0)):
+							lifts_by_key[ka] = deficit
+						if deficit > float(lifts_by_key.get(kb, 0.0)):
+							lifts_by_key[kb] = deficit
+			var cen := (p0 + p1 + p2) * (1.0 / 3.0)
+			var c_def := (_sample_height(cen.x, cen.z, tri_info, cen.y) + 0.024) - cen.y
+			if c_def > 0.0:
+				for ic in [i0, i1, i2]:
+					var kc := v_key[ic]
+					if c_def > float(lifts_by_key.get(kc, 0.0)):
+						lifts_by_key[kc] = c_def
+
+		if lifts_by_key.is_empty():
+			break
+
+		for i in range(n):
+			if v_kind[i] == 0:
+				var lift := float(lifts_by_key.get(v_key[i], 0.0))
+				if lift > 0.0:
+					world_verts[i].y += lift
+					if absf(uvs[i].x) >= half_w - 0.05:
+						var rk := v_row_key[i]
+						if lift > float(gutter_row_lifts.get(rk, 0.0)):
+							gutter_row_lifts[rk] = lift
+
+		# Keep curb top & back raised cleanly above any lifted gutter on the same station row
+		if not gutter_row_lifts.is_empty():
+			for i in range(n):
+				if v_kind[i] == 1:
+					var rk := v_row_key[i]
+					if gutter_row_lifts.has(rk):
+						world_verts[i].y += float(gutter_row_lifts[rk])
+
+	var new_local := PackedVector3Array()
+	new_local.resize(n)
+	for i in range(n):
+		new_local[i] = inv_xf * world_verts[i]
+	arrays[Mesh.ARRAY_VERTEX] = new_local
+
+	var old_mat: Material = mi.mesh.surface_get_material(0)
+	var new_mesh := ArrayMesh.new()
+	new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if old_mat != null:
+		new_mesh.surface_set_material(0, old_mat)
+	mi.mesh = new_mesh
+
+	# Keep paired road_Static_* collision shape 1:1 with conformed road deck (excluding grass skirts)
+	var parent := mi.get_parent()
+	if parent is StaticBody3D and (parent.name.to_lower().begins_with("road_static_") or bool(parent.get_meta("is_road", false))):
+		var col_faces := PackedVector3Array()
+		for t in range(tri_count):
+			var i0 := idx_arr[t * 3] if has_idx else t * 3
+			var i1 := idx_arr[t * 3 + 1] if has_idx else t * 3 + 1
+			var i2 := idx_arr[t * 3 + 2] if has_idx else t * 3 + 2
+			if v_kind[i0] == 2 or v_kind[i1] == 2 or v_kind[i2] == 2:
+				continue
+			col_faces.append(new_local[i0])
+			col_faces.append(new_local[i1])
+			col_faces.append(new_local[i2])
+		if col_faces.size() >= 3:
+			for sub in parent.get_children():
+				if sub is CollisionShape3D:
+					var concave := ConcavePolygonShape3D.new()
+					concave.backface_collision = true
+					concave.set_faces(col_faces)
+					(sub as CollisionShape3D).shape = concave
+					break
+
+	return 1
+
+
+static func _conform_cart_path_mesh_in_place(mi: MeshInstance3D, static_body: StaticBody3D, tri_info: Dictionary) -> int:
+	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return 0
+	var arrays := mi.mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_TEX_UV:
+		return 0
+	var verts_local: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var uvs_var = arrays[Mesh.ARRAY_TEX_UV]
+	if verts_local.size() < 3 or not (uvs_var is PackedVector2Array):
+		return 0
+	var uvs: PackedVector2Array = uvs_var
+	if uvs.size() != verts_local.size():
+		return 0
+
+	var indices_var = arrays[Mesh.ARRAY_INDEX] if arrays.size() > Mesh.ARRAY_INDEX else null
+	var has_idx: bool = indices_var is PackedInt32Array and (indices_var as PackedInt32Array).size() >= 3
+	var idx_arr: PackedInt32Array = indices_var if has_idx else PackedInt32Array()
+
+	var xf := mi.global_transform if mi.is_inside_tree() else mi.transform
+	var inv_xf := xf.affine_inverse()
+	var n := verts_local.size()
+	var world_verts := PackedVector3Array()
+	world_verts.resize(n)
+	for i in range(n):
+		var wv := xf * verts_local[i]
+		var ty := _sample_height(wv.x, wv.z, tri_info, wv.y)
+		var edge_d := absf(uvs[i].x - 0.5) * 2.0 # 0 at center -> +0.034, 1 at edge -> +0.022
+		var lift := lerpf(0.034, 0.022, clampf(edge_d, 0.0, 1.0))
+		world_verts[i] = Vector3(wv.x, ty + lift, wv.z)
+
+	var tri_count: int = (idx_arr.size() / 3) if has_idx else (n / 3)
+	for _pass in range(2):
+		var lifts := PackedFloat32Array()
+		lifts.resize(n)
+		lifts.fill(0.0)
+		for t in range(tri_count):
+			var i0 := idx_arr[t * 3] if has_idx else t * 3
+			var i1 := idx_arr[t * 3 + 1] if has_idx else t * 3 + 1
+			var i2 := idx_arr[t * 3 + 2] if has_idx else t * 3 + 2
+			var p0 := world_verts[i0]
+			var p1 := world_verts[i1]
+			var p2 := world_verts[i2]
+			for pr in [[i0, i1, p0, p1], [i1, i2, p1, p2], [i2, i0, p2, p0]]:
+				var ia: int = pr[0]
+				var ib: int = pr[1]
+				var pa: Vector3 = pr[2]
+				var pb: Vector3 = pr[3]
+				for s in range(1, 4):
+					var mp := pa.lerp(pb, float(s) * 0.25)
+					var deficit := (_sample_height(mp.x, mp.z, tri_info, mp.y) + 0.020) - mp.y
+					if deficit > 0.0:
+						if deficit > lifts[ia]: lifts[ia] = deficit
+						if deficit > lifts[ib]: lifts[ib] = deficit
+			var cen := (p0 + p1 + p2) * (1.0 / 3.0)
+			var c_def := (_sample_height(cen.x, cen.z, tri_info, cen.y) + 0.020) - cen.y
+			if c_def > 0.0:
+				for ic in [i0, i1, i2]:
+					if c_def > lifts[ic]: lifts[ic] = c_def
+		var any_lift := false
+		for i in range(n):
+			if lifts[i] > 0.0:
+				world_verts[i].y += lifts[i]
+				any_lift = true
+		if not any_lift:
+			break
+
+	var new_local := PackedVector3Array()
+	new_local.resize(n)
+	for i in range(n):
+		new_local[i] = inv_xf * world_verts[i]
+	arrays[Mesh.ARRAY_VERTEX] = new_local
+
+	var old_mat: Material = mi.mesh.surface_get_material(0)
+	var new_mesh := ArrayMesh.new()
+	new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if old_mat != null:
+		new_mesh.surface_set_material(0, old_mat)
+	mi.mesh = new_mesh
+	if static_body != null:
+		_update_cart_path_collision(static_body, new_mesh)
+	return 1
+
+
+static func _conform_bunker_lip_mesh(mi: MeshInstance3D, tri_info: Dictionary, old_hg_info: Dictionary) -> int:
+	if mi == null or mi.mesh == null or mi.mesh.get_surface_count() == 0:
+		return 0
+	var arrays := mi.mesh.surface_get_arrays(0)
+	if arrays.size() <= Mesh.ARRAY_VERTEX:
+		return 0
+	var verts_local: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+	var cols_var = arrays[Mesh.ARRAY_COLOR] if arrays.size() > Mesh.ARRAY_COLOR else null
+	if verts_local.is_empty():
+		return 0
+	var has_cols: bool = cols_var is PackedColorArray and (cols_var as PackedColorArray).size() == verts_local.size()
+	var cols: PackedColorArray = cols_var if has_cols else PackedColorArray()
+
+	var xf := mi.global_transform if mi.is_inside_tree() else mi.transform
+	var inv_xf := xf.affine_inverse()
+	var new_local := PackedVector3Array()
+	new_local.resize(verts_local.size())
+	for i in range(verts_local.size()):
+		var wv := xf * verts_local[i]
+		var ty := _sample_height(wv.x, wv.z, tri_info, wv.y)
+		var new_y := wv.y
+		if has_cols and cols[i].r > 0.99 and cols[i].g < 0.01:
+			new_y = ty - 0.015
+		elif not old_hg_info.is_empty():
+			var old_ty := _sample_height(wv.x, wv.z, old_hg_info, ty)
+			var authored_off := clampf(wv.y - old_ty, -0.35, 0.35)
+			new_y = ty + authored_off
+		else:
+			new_y = ty + 0.02
+		new_local[i] = inv_xf * Vector3(wv.x, new_y, wv.z)
+
+	arrays[Mesh.ARRAY_VERTEX] = new_local
+	var old_mat: Material = mi.mesh.surface_get_material(0)
+	var new_mesh := ArrayMesh.new()
+	new_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	if old_mat != null:
+		new_mesh.surface_set_material(0, old_mat)
+	mi.mesh = new_mesh
+	return 1
+
+
+## Conforms existing saved roads (and cart paths / bunker lips on adaptive quadtree courses)
+## flush onto exact rendered UnifiedTerrain triangles once per loaded course scene.
+static func conform_course_elements_to_terrain(scene_root: Node, force: bool = false) -> Dictionary:
+	var stats := { "roads": 0, "cart_paths": 0, "bunker_lips": 0, "skipped": false }
+	if scene_root == null:
+		stats["skipped"] = true
+		return stats
+
+	var target_root := scene_root
+	if target_root is Window:
+		var hf_script = load("res://HighFidelity/Core/high_fidelity_builder.gd")
+		if hf_script != null and hf_script.has_method("_resolve_course_root"):
+			target_root = hf_script._resolve_course_root(target_root)
+		if target_root == null:
+			stats["skipped"] = true
+			return stats
+
+	if MobilePerformance.is_driving_range_node(target_root):
+		stats["skipped"] = true
+		return stats
+	if not force and bool(target_root.get_meta("grounding_v2_conformed", false)):
+		stats["skipped"] = true
+		return stats
+
+	var terrain := _find_terrain_mesh_instance(target_root)
+	if terrain == null or terrain.mesh == null or terrain.mesh.get_surface_count() == 0:
+		stats["skipped"] = true
+		return stats
+
+	var is_adaptive := bool(terrain.get_meta("adaptive_quadtree_v2", false))
+	var road_meshes: Array[MeshInstance3D] = []
+	var cart_meshes: Array[MeshInstance3D] = []
+	var lip_meshes: Array[MeshInstance3D] = []
+	var cart_static_by_suffix := {}
+
+	var stack: Array[Node] = [target_root]
+	while not stack.is_empty():
+		var nd: Node = stack.pop_back()
+		if nd is MeshInstance3D:
+			var mi := nd as MeshInstance3D
+			var nl: String = mi.name.to_lower()
+			if nl.begins_with("road_mesh_") or (bool(mi.get_meta("is_road", false)) and mi.mesh != null):
+				road_meshes.append(mi)
+			elif is_adaptive and (nl.begins_with("cartpath_") or nl == "cartpaths"):
+				cart_meshes.append(mi)
+			elif is_adaptive and nl.begins_with("bunkerlip_"):
+				lip_meshes.append(mi)
+		elif is_adaptive and nd is StaticBody3D:
+			var snl: String = nd.name.to_lower()
+			if snl.begins_with("cartpath_static_"):
+				cart_static_by_suffix[snl.substr(16)] = nd
+			elif snl == "cartpath_static":
+				cart_static_by_suffix[""] = nd
+		for ch in nd.get_children():
+			stack.append(ch)
+
+	if road_meshes.is_empty() and cart_meshes.is_empty() and lip_meshes.is_empty():
+		target_root.set_meta("grounding_v2_conformed", true)
+		return stats
+
+	var old_hg_info := _build_terrain_height_lookup(target_root) if is_adaptive else {}
+
+	# Prefer native C# CourseGroundingHelper (~50-200ms even on 2.4km courses with 750k tris & 1M+ road verts)
+	if ResourceLoader.exists("res://Courses/Terrain/CourseGroundingHelper.cs"):
+		var helper_script = load("res://Courses/Terrain/CourseGroundingHelper.cs")
+		if helper_script != null:
+			var helper: Node = helper_script.new()
+			var cs_stats_v = helper.call(
+				"ConformCourseMeshesInstance",
+				terrain,
+				is_adaptive,
+				road_meshes,
+				cart_meshes,
+				cart_static_by_suffix,
+				lip_meshes,
+				old_hg_info
+			)
+			helper.free()
+			if cs_stats_v is Dictionary:
+				target_root.set_meta("grounding_v2_conformed", true)
+				return cs_stats_v as Dictionary
+
+	var filter_aabbs: Array[Rect2] = []
+	var collect_aabb := func(mi: MeshInstance3D) -> void:
+		if mi.mesh == null:
+			return
+		var aabb := mi.mesh.get_aabb()
+		var xf := mi.global_transform if mi.is_inside_tree() else mi.transform
+		var world_bb := xf * aabb
+		filter_aabbs.append(Rect2(world_bb.position.x - 4.0, world_bb.position.z - 4.0, world_bb.size.x + 8.0, world_bb.size.z + 8.0))
+
+	for rm in road_meshes: collect_aabb.call(rm)
+	for cm in cart_meshes: collect_aabb.call(cm)
+	for lm in lip_meshes: collect_aabb.call(lm)
+
+	var tri_info := _build_terrain_triangle_lookup(target_root, filter_aabbs, old_hg_info)
+
+	for rm in road_meshes:
+		stats["roads"] = int(stats["roads"]) + _conform_road_mesh_to_terrain(rm, tri_info)
+	for cm in cart_meshes:
+		var cnl: String = cm.name.to_lower()
+		var sfx: String = cnl.substr(9) if cnl.begins_with("cartpath_") else ""
+		var sb: StaticBody3D = cart_static_by_suffix.get(sfx, null) as StaticBody3D
+		stats["cart_paths"] = int(stats["cart_paths"]) + _conform_cart_path_mesh_in_place(cm, sb, tri_info)
+	for lm in lip_meshes:
+		stats["bunker_lips"] = int(stats["bunker_lips"]) + _conform_bunker_lip_mesh(lm, tri_info, old_hg_info)
+
+	target_root.set_meta("grounding_v2_conformed", true)
+	return stats
+
+
 static func _sample_normal(wx: float, wz: float, info: Dictionary) -> Vector3:
 	var eps := 0.5
 	var center := _sample_height(wx, wz, info, 0.0)
@@ -347,6 +980,10 @@ static func _sample_normal(wx: float, wz: float, info: Dictionary) -> Vector3:
 
 
 static func _build_recessed_3d_bunkers(scene_root: Node, height_info: Dictionary, persist_for_save: bool, force_rebuild: bool = false) -> int:
+	# Phase 1: True terrain-carved 3D concave bunkers + BunkerLipStrips replace floating sticker overlays
+	var terrain_b := _find_terrain_mesh_instance(scene_root)
+	if terrain_b != null and bool(terrain_b.get_meta("carved_bunkers_v2", false)):
+		return 0
 	var existing_bunkers = scene_root.get_node_or_null("HighFidelityBunkers")
 	if existing_bunkers != null and not force_rebuild and existing_bunkers.get_child_count() > 0:
 		return existing_bunkers.get_child_count()
@@ -1894,6 +2531,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 	# Staggered 3-tier dense wetland band (shoreline margin + mid bank + upper rough buffer)
 	var min_step := 0.48
 	var step_jitter := 0.20
+	var terrain_bounds := _get_unified_terrain_xz_bounds(scene_root)
 
 	for p_idx in range(water_polygons.size()):
 		var raw_poly := water_polygons[p_idx]
@@ -1908,7 +2546,7 @@ static func _build_shoreline_reeds(scene_root: Node, height_info: Dictionary, pe
 			var p1_3d: Vector3 = poly_3d[i] if i < poly_3d.size() else Vector3(p1.x, water_fallback_y[p_idx], p1.y)
 			var p2_3d: Vector3 = poly_3d[(i + 1) % num_pts] if ((i + 1) % num_pts) < poly_3d.size() else Vector3(p2.x, water_fallback_y[p_idx], p2.y)
 			var seg_len := p1.distance_to(p2)
-			if seg_len < 0.05:
+			if seg_len < 0.05 or _is_artificial_water_boundary_segment(p1, p2, seg_len, terrain_bounds):
 				continue
 
 			var dir := (p2 - p1) / seg_len
@@ -2179,7 +2817,10 @@ static func prune_shoreline_reeds_on_playable_surfaces(scene_root: Node) -> int:
 		return 0
 
 	var surface_grid_info := _build_reed_playable_surface_grid(scene_root)
-	if (surface_grid_info.get("grid", {}) as Dictionary).is_empty():
+	var has_surface_grid := not (surface_grid_info.get("grid", {}) as Dictionary).is_empty()
+	var terrain_bounds := _get_unified_terrain_xz_bounds(scene_root)
+	var chord_segments := _collect_water_long_chord_segments(scene_root, terrain_bounds)
+	if not has_surface_grid and chord_segments.is_empty():
 		reeds_mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
 		return 0
 
@@ -2197,7 +2838,10 @@ static func prune_shoreline_reeds_on_playable_surfaces(scene_root: Node) -> int:
 			var orig := mm.get_instance_transform(i).origin
 			rx = orig.x
 			rz = orig.z
-		if not _is_pt_on_playable_surface(Vector2(rx, rz), surface_grid_info):
+		var pt := Vector2(rx, rz)
+		var on_surface := has_surface_grid and _is_pt_on_playable_surface(pt, surface_grid_info)
+		var on_chord := not chord_segments.is_empty() and _is_pt_near_water_chord(pt, chord_segments, 7.0)
+		if not on_surface and not on_chord:
 			kept_indices.append(i)
 
 	var pruned_count := count - kept_indices.size()
@@ -2228,6 +2872,79 @@ static func prune_shoreline_reeds_on_playable_surfaces(scene_root: Node) -> int:
 
 	reeds_mmi.set_meta("reeds_version", CURRENT_REEDS_VERSION)
 	return pruned_count
+
+
+static func _get_unified_terrain_xz_bounds(scene_root: Node) -> Dictionary:
+	if scene_root == null:
+		return {"valid": false}
+	for cname in ["UnifiedTerrain", "CourseTerrain"]:
+		var tn := scene_root.get_node_or_null(cname)
+		if tn is MeshInstance3D and (tn as MeshInstance3D).mesh != null:
+			var aabb := (tn as MeshInstance3D).mesh.get_aabb()
+			var gp := (tn as Node3D).position
+			return {
+				"valid": true,
+				"min_x": gp.x + aabb.position.x,
+				"max_x": gp.x + aabb.end.x,
+				"min_z": gp.z + aabb.position.z,
+				"max_z": gp.z + aabb.end.z
+			}
+	return {"valid": false}
+
+
+static func _is_artificial_water_boundary_segment(p1: Vector2, p2: Vector2, seg_len: float, terrain_bounds: Dictionary) -> bool:
+	if seg_len > 110.0:
+		return true
+	if terrain_bounds.get("valid", false):
+		var min_x: float = terrain_bounds["min_x"]
+		var max_x: float = terrain_bounds["max_x"]
+		var min_z: float = terrain_bounds["min_z"]
+		var max_z: float = terrain_bounds["max_z"]
+		var tol := 2.0
+		if (absf(p1.x - min_x) <= tol and absf(p2.x - min_x) <= tol) or \
+		   (absf(p1.x - max_x) <= tol and absf(p2.x - max_x) <= tol) or \
+		   (absf(p1.y - min_z) <= tol and absf(p2.y - min_z) <= tol) or \
+		   (absf(p1.y - max_z) <= tol and absf(p2.y - max_z) <= tol):
+			return true
+	return false
+
+
+static func _collect_water_long_chord_segments(scene_root: Node, terrain_bounds: Dictionary) -> Array:
+	var chords: Array = []
+	if scene_root == null:
+		return chords
+	for child in scene_root.find_children("*", "StaticBody3D", true, false):
+		var sb := child as StaticBody3D
+		if sb == null:
+			continue
+		if not bool(sb.get_meta("is_water", false)) and not sb.name.to_lower().begins_with("water_static"):
+			continue
+		var wp_var: Variant = sb.get_meta("water_points", PackedVector2Array())
+		if not (wp_var is PackedVector2Array):
+			continue
+		var wp := wp_var as PackedVector2Array
+		var n := wp.size()
+		if n < 3:
+			continue
+		for i in range(n):
+			var p1 := wp[i]
+			var p2 := wp[(i + 1) % n]
+			var slen := p1.distance_to(p2)
+			if _is_artificial_water_boundary_segment(p1, p2, slen, terrain_bounds):
+				chords.append([p1, p2, minf(p1.x, p2.x), maxf(p1.x, p2.x), minf(p1.y, p2.y), maxf(p1.y, p2.y)])
+	return chords
+
+
+static func _is_pt_near_water_chord(pt: Vector2, chord_segments: Array, radius: float) -> bool:
+	var r2 := radius * radius
+	for ch in chord_segments:
+		if pt.x < float(ch[2]) - radius or pt.x > float(ch[3]) + radius or \
+		   pt.y < float(ch[4]) - radius or pt.y > float(ch[5]) + radius:
+			continue
+		var closest := Geometry2D.get_closest_point_to_segment(pt, ch[0], ch[1])
+		if pt.distance_squared_to(closest) <= r2:
+			return true
+	return false
 
 
 static func _get_relative_transform_to_root(node: Node3D, root_node: Node) -> Transform3D:
@@ -2494,13 +3211,25 @@ static func _extract_runs_from_existing_cart_path(am: ArrayMesh) -> Array:
 	var cols := 2
 	if uvs != null and uvs.size() == verts.size() and verts.size() >= 5 and is_equal_approx(uvs[0].x, 0.0) and is_equal_approx(uvs[1].x, 0.25) and is_equal_approx(uvs[4].x, 1.0):
 		cols = 5
-	if (verts.size() % cols) != 0:
-		return runs
 
-	var num_rows := verts.size() / cols
+	var num_rows := 0
+	if uvs != null and uvs.size() == verts.size() and verts.size() >= cols * 2:
+		var max_r_scan := verts.size() / cols
+		while num_rows < max_r_scan:
+			var base_i := num_rows * cols
+			if cols == 5:
+				if absf(uvs[base_i].x - 0.0) > 0.02 or absf(uvs[base_i + 1].x - 0.25) > 0.02 or absf(uvs[base_i + 4].x - 1.0) > 0.02:
+					break
+			else:
+				if absf(uvs[base_i].x - 0.0) > 0.02 or absf(uvs[base_i + 1].x - 1.0) > 0.02:
+					break
+			num_rows += 1
+	elif (verts.size() % cols) == 0:
+		num_rows = verts.size() / cols
 	if num_rows < 2:
 		return runs
 
+	var strip_vert_limit := num_rows * cols
 	var connected := PackedByteArray()
 	connected.resize(num_rows - 1)
 	if indices != null and indices is PackedInt32Array and (indices as PackedInt32Array).size() >= 3:
@@ -2508,9 +3237,14 @@ static func _extract_runs_from_existing_cart_path(am: ArrayMesh) -> Array:
 		var idx_arr: PackedInt32Array = indices
 		var tri_count := idx_arr.size() / 3
 		for t in range(tri_count):
-			var r0 := idx_arr[t * 3] / cols
-			var r1 := idx_arr[t * 3 + 1] / cols
-			var r2 := idx_arr[t * 3 + 2] / cols
+			var i0 := idx_arr[t * 3]
+			var i1 := idx_arr[t * 3 + 1]
+			var i2 := idx_arr[t * 3 + 2]
+			if i0 >= strip_vert_limit or i1 >= strip_vert_limit or i2 >= strip_vert_limit:
+				continue
+			var r0 := i0 / cols
+			var r1 := i1 / cols
+			var r2 := i2 / cols
 			var min_r := mini(r0, mini(r1, r2))
 			var max_r := maxi(r0, maxi(r1, r2))
 			if max_r == min_r + 1 and min_r < connected.size():
@@ -3108,6 +3842,420 @@ static func _synthesize_hole_cart_paths(scene_root: Node) -> Array:
 		path_pts.append(p0 + dir * minf(dist * 0.55, 75.0) + side * (14.0 * offset_sign))
 		result.append(path_pts)
 	return result
+
+
+static func _collect_tee_keepout_zones(scene_root: Node, features: Dictionary) -> Array[Dictionary]:
+	var zones: Array[Dictionary] = []
+	if scene_root == null:
+		return zones
+
+	const TEE_POLY_PAD := 2.6
+	const TEE_CENTER_KEEP_OUT := 4.6
+
+	for t in features.get("tees", []):
+		var poly: PackedVector2Array = t.get("poly", PackedVector2Array())
+		if poly.size() < 3:
+			continue
+		var aabb: Rect2 = t.get("aabb", Rect2())
+		var c := aabb.position + aabb.size * 0.5
+		zones.append({
+			"poly": poly,
+			"aabb": aabb.grow(TEE_POLY_PAD + 0.5),
+			"center": c,
+			"center_r": TEE_CENTER_KEEP_OUT,
+			"circle_aabb": Rect2(c - Vector2(TEE_CENTER_KEEP_OUT + 0.5, TEE_CENTER_KEEP_OUT + 0.5), Vector2.ONE * (TEE_CENTER_KEEP_OUT * 2.0 + 1.0)),
+		})
+
+	var tee_points: Array[Vector2] = []
+	var json_path := ""
+	if scene_root.is_inside_tree():
+		var course_mgr := scene_root.get_node_or_null("/root/CourseManager")
+		if course_mgr != null and course_mgr.has_method("get_current_config_path"):
+			json_path = str(course_mgr.get_current_config_path())
+	if json_path.is_empty() and scene_root.has_meta("course_dir"):
+		json_path = str(scene_root.get_meta("course_dir")).path_join("course.json")
+	if json_path.is_empty() and scene_root.scene_file_path != "":
+		json_path = scene_root.scene_file_path.get_base_dir().path_join("course.json")
+	if not json_path.is_empty() and FileAccess.file_exists(json_path):
+		var f := FileAccess.open(json_path, FileAccess.READ)
+		if f != null:
+			var parsed = JSON.parse_string(f.get_as_text())
+			if parsed is Dictionary and parsed.has("Hole Info"):
+				var h_dict: Dictionary = parsed["Hole Info"]
+				for hk in h_dict.keys():
+					var hd = h_dict[hk]
+					if hd is Dictionary and hd.has("Tee Boxes") and hd["Tee Boxes"] is Dictionary:
+						var tbs: Dictionary = hd["Tee Boxes"]
+						for tk in tbs.keys():
+							var tv = tbs[tk]
+							if tv is Array and tv.size() >= 2:
+								tee_points.append(Vector2(float(tv[0]), float(tv[1])))
+
+	for child in scene_root.get_children():
+		if child.name.begins_with("Hole_"):
+			var tnode := child.get_node_or_null("TeeSpawn") as Node3D
+			if tnode == null:
+				tnode = child.get_node_or_null("Tee") as Node3D
+			if tnode != null:
+				tee_points.append(Vector2(tnode.position.x, tnode.position.z))
+
+	for pt in tee_points:
+		var dup := false
+		for z in zones:
+			if pt.distance_squared_to(z["center"] as Vector2) < 0.25 and z["poly"].is_empty():
+				dup = true
+				break
+		if dup:
+			continue
+		zones.append({
+			"poly": PackedVector2Array(),
+			"aabb": Rect2(),
+			"center": pt,
+			"center_r": TEE_CENTER_KEEP_OUT,
+			"circle_aabb": Rect2(pt - Vector2(TEE_CENTER_KEEP_OUT + 0.5, TEE_CENTER_KEEP_OUT + 0.5), Vector2.ONE * (TEE_CENTER_KEEP_OUT * 2.0 + 1.0)),
+		})
+
+	return zones
+
+
+static func _is_pt_in_tee_zones(pt: Vector2, zones: Array[Dictionary], extra_pad: float = 0.0) -> bool:
+	for z in zones:
+		var r: float = float(z["center_r"]) + extra_pad
+		var c: Vector2 = z["center"]
+		if pt.distance_squared_to(c) <= r * r:
+			return true
+		var poly: PackedVector2Array = z["poly"]
+		if poly.size() >= 3:
+			var bb: Rect2 = (z["aabb"] as Rect2).grow(extra_pad)
+			if bb.has_point(pt):
+				if Geometry2D.is_point_in_polygon(pt, poly) or _distance_to_polygon_2d(pt, poly) <= 2.6 + extra_pad:
+					return true
+	return false
+
+
+static func _point_in_poly_entries(pt: Vector2, entries: Array) -> bool:
+	for e in entries:
+		var ab: Rect2 = e["aabb"]
+		if ab.has_point(pt) and Geometry2D.is_point_in_polygon(pt, e["poly"]):
+			return true
+	return false
+
+
+static func _resample_polyline_2d(pts: PackedVector2Array, max_step: float = 0.75) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	if pts.is_empty():
+		return out
+	out.append(pts[0])
+	for i in range(pts.size() - 1):
+		var a := pts[i]
+		var b := pts[i + 1]
+		var d := a.distance_to(b)
+		if d < 0.02:
+			continue
+		var steps := maxi(1, int(ceil(d / max_step)))
+		for s in range(1, steps + 1):
+			out.append(a.lerp(b, float(s) / float(steps)))
+	return out
+
+
+static func _detour_polyline_around_tees(
+	raw_pts: PackedVector2Array,
+	tee_zones: Array[Dictionary],
+	water_polys: Array = [],
+	green_polys: Array = [],
+	bunker_polys: Array = [],
+	fairway_polys: Array = []
+) -> Variant:
+	if raw_pts.size() < 2 or tee_zones.is_empty():
+		return null
+
+	var sampled := _resample_polyline_2d(raw_pts, 0.75)
+	if sampled.size() < 2:
+		return null
+
+	var any_hit := false
+	for p in sampled:
+		if _is_pt_in_tee_zones(p, tee_zones):
+			any_hit = true
+			break
+	if not any_hit:
+		return null
+
+	var modified := false
+	for _pass_idx in range(4):
+		var n := sampled.size()
+		var blocked := PackedByteArray()
+		blocked.resize(n)
+		blocked.fill(0)
+		var first_b := -1
+		for i in range(n):
+			if _is_pt_in_tee_zones(sampled[i], tee_zones):
+				blocked[i] = 1
+				if first_b < 0:
+					first_b = i
+		if first_b < 0:
+			break
+
+		var b_start := first_b
+		var b_end := first_b
+		while true:
+			var scan := b_end + 1
+			var bridged := -1
+			while scan < n and scan - b_end <= 14:
+				if blocked[scan] == 1:
+					bridged = scan
+					break
+				scan += 1
+			if bridged >= 0:
+				b_end = bridged
+				while b_end + 1 < n and blocked[b_end + 1] == 1:
+					b_end += 1
+			else:
+				break
+
+		var a_start := maxi(0, b_start - 14)
+		var a_end := mini(n - 1, b_end + 14)
+		var span_pts := PackedVector2Array()
+		for i in range(a_start, a_end + 1):
+			span_pts.append(sampled[i])
+
+		var fwd := sampled[a_end] - sampled[a_start]
+		if fwd.length_squared() < 1.0:
+			var t0 := sampled[mini(n - 1, b_start + 1)] - sampled[maxi(0, b_start - 1)]
+			fwd = t0 if t0.length_squared() > 0.01 else Vector2(1.0, 0.0)
+		fwd = fwd.normalized()
+		var perp := Vector2(-fwd.y, fwd.x)
+
+		# Restrict candidate checks to tee zones near this detour span
+		var s_min := span_pts[0]
+		var s_max := span_pts[0]
+		for sp in span_pts:
+			s_min.x = minf(s_min.x, sp.x); s_min.y = minf(s_min.y, sp.y)
+			s_max.x = maxf(s_max.x, sp.x); s_max.y = maxf(s_max.y, sp.y)
+		var span_bb := Rect2(s_min, s_max - s_min).grow(28.0)
+		var local_tees: Array[Dictionary] = []
+		for z in tee_zones:
+			if span_bb.intersects(z["circle_aabb"] as Rect2) or (not (z["poly"] as PackedVector2Array).is_empty() and span_bb.intersects(z["aabb"] as Rect2)):
+				local_tees.append(z)
+		if local_tees.is_empty():
+			break
+
+		var p0 := span_pts[0]
+		var m := span_pts.size()
+		var u_arr := PackedFloat32Array()
+		u_arr.resize(m)
+		for k in range(m):
+			u_arr[k] = (span_pts[k] - p0).dot(fwd)
+
+		var best_side := 1.0
+		var best_score := 1e18
+		var best_detour := PackedVector2Array()
+
+		for side_val in [1.0, -1.0]:
+			var side: float = float(side_val)
+			var side_dir: Vector2 = perp * side
+			var v_orig := PackedFloat32Array()
+			var v_req := PackedFloat32Array()
+			v_orig.resize(m)
+			v_req.resize(m)
+			for k in range(m):
+				var vo := (span_pts[k] - p0).dot(side_dir)
+				v_orig[k] = vo
+				var pt := span_pts[k]
+				var push := 0.0
+				if _is_pt_in_tee_zones(pt, local_tees, 0.35):
+					while push < 36.0 and _is_pt_in_tee_zones(pt + side_dir * push, local_tees, 0.35):
+						push += 0.35
+				v_req[k] = vo + push
+
+			# Smooth curved detour pinning clear endpoints so path joins seamlessly with zero kinks
+			var env := v_req.duplicate()
+			var pin_start := (v_req[0] <= v_orig[0] + 0.001)
+			var pin_end := (v_req[m - 1] <= v_orig[m - 1] + 0.001)
+			for _sm in range(10):
+				var next_sm := env.duplicate()
+				if pin_start:
+					next_sm[0] = v_orig[0]
+				if pin_end:
+					next_sm[m - 1] = v_orig[m - 1]
+				for k in range(1, m - 1):
+					var avg := env[k - 1] * 0.25 + env[k] * 0.50 + env[k + 1] * 0.25
+					next_sm[k] = maxf(avg, v_req[k])
+				env = next_sm
+			var smoothed := env
+
+			var cand_pts := PackedVector2Array()
+			cand_pts.resize(m)
+			var score := 0.0
+			for k in range(m):
+				var uk := u_arr[k]
+				var vk := smoothed[k]
+				var wp: Vector2 = p0 + fwd * uk + side_dir * vk
+				cand_pts[k] = wp
+				score += absf(vk - v_orig[k])
+				if _point_in_poly_entries(wp, water_polys):
+					score += 5000.0
+				elif _point_in_poly_entries(wp, green_polys):
+					score += 2500.0
+				elif _point_in_poly_entries(wp, bunker_polys):
+					score += 1000.0
+				elif _point_in_poly_entries(wp, fairway_polys):
+					score += 120.0
+
+			if score < best_score:
+				best_score = score
+				best_side = side
+				best_detour = cand_pts
+
+		var next_sampled := PackedVector2Array()
+		for i in range(a_start):
+			next_sampled.append(sampled[i])
+		for dp in best_detour:
+			next_sampled.append(dp)
+		for i in range(a_end + 1, n):
+			next_sampled.append(sampled[i])
+		sampled = _resample_polyline_2d(next_sampled, 0.75)
+		modified = true
+
+	return sampled if modified else null
+
+
+static func clear_cart_paths_from_tee_boxes(scene_root: Node) -> int:
+	if scene_root == null:
+		return 0
+	if bool(scene_root.get_meta("tee_cartpath_clearance_v1", false)):
+		return 0
+	scene_root.set_meta("tee_cartpath_clearance_v1", true)
+
+	var features := _extract_course_features(scene_root)
+	var tee_zones := _collect_tee_keepout_zones(scene_root, features)
+	if tee_zones.is_empty():
+		return 0
+
+	var water_polys: Array = features.get("water", [])
+	var green_polys: Array = features.get("greens", [])
+	var bunker_polys: Array = features.get("bunkers", [])
+	var fairway_polys: Array = features.get("fairways", [])
+
+	var cart_meshes: Array[MeshInstance3D] = []
+	for child in scene_root.get_children():
+		if child is MeshInstance3D:
+			var lname := child.name.to_lower()
+			if lname.begins_with("cartpath_") and not lname.begins_with("cartpath_static_"):
+				cart_meshes.append(child as MeshInstance3D)
+			elif lname == "cartpaths":
+				cart_meshes.append(child as MeshInstance3D)
+
+	var static_by_suffix := {}
+	for child in scene_root.get_children():
+		if child is StaticBody3D:
+			var sl := child.name.to_lower()
+			if sl.begins_with("cartpath_static_"):
+				static_by_suffix[sl.substr(16)] = child
+			elif sl == "cartpath_static":
+				static_by_suffix[""] = child
+
+	var height_info := {}
+	var base_y := 0.0
+	var fixed_count := 0
+	var rebuilt_polylines: Array = []
+
+	for cp_mi in cart_meshes:
+		if not (cp_mi.mesh is ArrayMesh) or (cp_mi.mesh as ArrayMesh).get_surface_count() == 0:
+			continue
+		var am := cp_mi.mesh as ArrayMesh
+		var extracted_runs := _extract_runs_from_existing_cart_path(am)
+		if extracted_runs.is_empty():
+			continue
+
+		var mesh_changed := false
+		var new_runs: Array = []
+		for run in extracted_runs:
+			var left_pts: PackedVector2Array = run["left"]
+			var right_pts: PackedVector2Array = run["right"]
+			var count := mini(left_pts.size(), right_pts.size())
+			if count < 2:
+				new_runs.append(run)
+				continue
+
+			var centers := PackedVector2Array()
+			centers.resize(count)
+			var half_w_sum := 0.0
+			for i in range(count):
+				centers[i] = (left_pts[i] + right_pts[i]) * 0.5
+				half_w_sum += left_pts[i].distance_to(right_pts[i]) * 0.5
+			var half_w := clampf(half_w_sum / float(count), 0.9, 1.8)
+
+			var detoured = _detour_polyline_around_tees(centers, tee_zones, water_polys, green_polys, bunker_polys, fairway_polys)
+			if detoured == null:
+				new_runs.append(run)
+				rebuilt_polylines.append(centers)
+				continue
+
+			mesh_changed = true
+			var d_pts: PackedVector2Array = detoured
+			rebuilt_polylines.append(d_pts)
+			var new_left := PackedVector2Array()
+			var new_right := PackedVector2Array()
+			var dm := d_pts.size()
+			for i in range(dm):
+				var cur := d_pts[i]
+				var prev_d := (cur - d_pts[i - 1]).normalized() if i > 0 else (d_pts[1] - cur).normalized()
+				var next_d := (d_pts[i + 1] - cur).normalized() if i < dm - 1 else prev_d
+				var prev_n := Vector2(-prev_d.y, prev_d.x)
+				var next_n := Vector2(-next_d.y, next_d.x)
+				var miter_s := prev_n + next_n
+				var miter := miter_s.normalized() if miter_s.length_squared() > 0.001 else next_n
+				var miter_l := minf(half_w / maxf(absf(miter.dot(next_n)), 0.35), half_w * 1.65)
+				new_left.append(cur + miter * miter_l)
+				new_right.append(cur - miter * miter_l)
+			new_runs.append({"left": new_left, "right": new_right})
+
+		if not mesh_changed:
+			continue
+
+		if height_info.is_empty():
+			height_info = _build_terrain_height_lookup(scene_root)
+			base_y = float(height_info.get("avg_edge_y", 0.0))
+
+		var mat: Material = cp_mi.get_surface_override_material(0)
+		if mat == null:
+			mat = am.surface_get_material(0)
+		var redraped := _build_5col_cart_path_mesh_from_runs(new_runs, height_info, base_y)
+		if redraped != null:
+			if mat != null:
+				redraped.surface_set_material(0, mat)
+			cp_mi.mesh = redraped
+			var nl := cp_mi.name.to_lower()
+			var sfx := nl.substr(9) if nl.begins_with("cartpath_") else ""
+			var sb: StaticBody3D = static_by_suffix.get(sfx, null) as StaticBody3D
+			if sb != null:
+				_update_cart_path_collision(sb, redraped)
+			fixed_count += 1
+
+	if fixed_count > 0 and not rebuilt_polylines.is_empty():
+		scene_root.set_meta("cart_path_polylines", rebuilt_polylines)
+		print("[CourseDetail] Rerouted %d cart path mesh(es) clear of tee boxes." % fixed_count)
+	elif scene_root.has_meta("cart_path_polylines"):
+		# Also sanitize metadata polylines in case mesh was empty or synthetic
+		var cp_meta = scene_root.get_meta("cart_path_polylines")
+		if cp_meta is Array:
+			var updated_meta: Array = []
+			var meta_changed := false
+			for item in cp_meta:
+				if item is PackedVector2Array and (item as PackedVector2Array).size() >= 2:
+					var det = _detour_polyline_around_tees(item as PackedVector2Array, tee_zones, water_polys, green_polys, bunker_polys, fairway_polys)
+					if det != null:
+						updated_meta.append(det)
+						meta_changed = true
+					else:
+						updated_meta.append(item)
+				else:
+					updated_meta.append(item)
+			if meta_changed:
+				scene_root.set_meta("cart_path_polylines", updated_meta)
+
+	return fixed_count
 
 
 # ==============================================================================

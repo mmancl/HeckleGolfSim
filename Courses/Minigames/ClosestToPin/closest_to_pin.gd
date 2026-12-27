@@ -1494,6 +1494,16 @@ func _on_ball_rest(_shot_data: Dictionary) -> void:
 	raw_ball_data = _shot_data.duplicate()
 	_update_stats_display(true)
 
+	if has_node("/root/AchievementManager") and player != null and player.ball != null:
+		var mp_mgr = get_node_or_null("/root/MultiplayerManager")
+		var is_test_shot: bool = mp_mgr != null and mp_mgr.has_method("is_test_or_simulated_shot") and bool(mp_mgr.is_test_or_simulated_shot(raw_ball_data))
+		var b_node = player.ball
+		var hit_pin: bool = bool(b_node.get("hit_flagstick_this_shot")) if "hit_flagstick_this_shot" in b_node else false
+		var b_is_putt: bool = bool(b_node.get("is_putt")) if "is_putt" in b_node else false
+		var b_replaying: bool = bool(b_node.get("is_replaying_remote_shot")) if "is_replaying_remote_shot" in b_node else false
+		if not is_test_shot and not b_replaying and hit_pin and not b_is_putt:
+			get_node("/root/AchievementManager").check_flagstick_hit_achievement(get_active_player_name(), hit_pin, b_is_putt)
+
 	var final_pos = player.ball.global_position
 	var score_result = _calculate_score(final_pos)
 	var points = score_result["points"]

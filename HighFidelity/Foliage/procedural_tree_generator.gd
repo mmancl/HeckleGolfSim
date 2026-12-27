@@ -1027,8 +1027,10 @@ static func convert_scene_foliage_to_multimesh(scene_root: Node, persist_for_sav
 		mmi.set_meta("tier_ultra_count", count)
 
 		if cat == "Tree":
-			mmi.visibility_range_end = 500.0
-			mmi.visibility_range_end_margin = 35.0
+			# Phase 3 Change 3.3: Kill the hard 500m cull! Extend visibility seamlessly to 2.5km
+			# (Ultra mode layers LOD0-2 -> 2.5km-12km hemi-octahedral impostors via UltraImpostorForest).
+			mmi.visibility_range_end = 2500.0
+			mmi.visibility_range_end_margin = 120.0
 			mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		elif cat == "Bush":
@@ -1226,10 +1228,18 @@ static func upgrade_existing_multimesh_trees(mm_container: Node) -> int:
 static func upgrade_tree_chunk_mesh_in_place(mmi: MultiMeshInstance3D, chunk_idx: int = 0) -> bool:
 	if mmi == null or mmi.multimesh == null or mmi.multimesh.mesh == null:
 		return false
+	if mmi.has_meta("phase3_ultra_mesh") or bool(mmi.get_meta("tree_chunk_v4_upgraded", false)):
+		return false
 	var old_mesh := mmi.multimesh.mesh
 	# Enhanced photographic 3D tree meshes have resource_name ending in "_v4_photo"
 	if old_mesh.resource_name.ends_with("_v4_photo"):
+		mmi.set_meta("tree_chunk_v4_upgraded", true)
 		return false
+	if mmi.has_meta("orig_std_tree_mesh"):
+		var orig_std := mmi.get_meta("orig_std_tree_mesh") as Mesh
+		if orig_std != null and orig_std.resource_name.ends_with("_v4_photo"):
+			mmi.set_meta("tree_chunk_v4_upgraded", true)
+			return false
 
 	var mats: Array[Material] = []
 	if mmi.has_meta("orig_surface_mats"):
@@ -1289,6 +1299,7 @@ static func upgrade_tree_chunk_mesh_in_place(mmi: MultiMeshInstance3D, chunk_idx
 	for s in range(new_mesh.get_surface_count()):
 		refreshed_orig_mats.append(new_mesh.surface_get_material(s))
 	mmi.set_meta("orig_surface_mats", refreshed_orig_mats)
+	mmi.set_meta("tree_chunk_v4_upgraded", true)
 	mmi.multimesh.mesh = new_mesh
 	return true
 

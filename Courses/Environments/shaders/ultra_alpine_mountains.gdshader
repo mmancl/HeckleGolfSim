@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx, fog_disabled;
+render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
 uniform vec3 forest_col_a : source_color = vec3(0.10, 0.18, 0.095);
 uniform vec3 forest_col_b : source_color = vec3(0.16, 0.24, 0.115);

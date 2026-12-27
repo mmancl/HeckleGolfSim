@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://bpd8e6nn8otdu"
+path="res://.godot/imported/turf_depression_stamp.glsl-bcdf5e0a7082bce348d0cbc55e702914.res"
+
+[deps]
+
+source_file="res://HighFidelity/Foliage/shaders/turf_depression_stamp.glsl"
+dest_files=["res://.godot/imported/turf_depression_stamp.glsl-bcdf5e0a7082bce348d0cbc55e702914.res"]
+
+[params]
+

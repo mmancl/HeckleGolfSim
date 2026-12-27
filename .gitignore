@@ -91,6 +91,7 @@ test_*.png
 /tmp/
 scratch_aar/
 Courses/CachedGeometry/
+UltraAssets/
 
 # Developer bypass code
 dev_bypass_code.txt

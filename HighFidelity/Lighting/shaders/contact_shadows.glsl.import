@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://c7qcidrpgtvui"
+path="res://.godot/imported/contact_shadows.glsl-dbc0eb2e1f38c4a15ac0dff356202e2f.res"
+
+[deps]
+
+source_file="res://HighFidelity/Lighting/shaders/contact_shadows.glsl"
+dest_files=["res://.godot/imported/contact_shadows.glsl-dbc0eb2e1f38c4a15ac0dff356202e2f.res"]
+
+[params]
+

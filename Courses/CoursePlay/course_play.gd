@@ -1532,7 +1532,7 @@ func _setup_hud() -> void:
 	imm_menu_btn = Button.new()
 	imm_menu_btn.name = "ImmersionMenuButton"
 	imm_menu_btn.text = "Immersion Menu"
-	imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Putting Cam, Screen Offset)"
+	imm_menu_btn.tooltip_text = "Toggle Immersion Settings (Suspense, Announcer, Tee Shot View, Hole Flyover, Screen Offset)"
 	imm_menu_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(imm_menu_btn, Color(0.35, 0.45, 0.6, 0.85))
 	_UIIcons.apply_button_icon(imm_menu_btn, "sliders", 16, ThemeManager.COLOR_ACCENT_CYAN)
@@ -1611,110 +1611,6 @@ func _setup_hud() -> void:
 	)
 	imm_menu_container.add_child(announcer_btn)
 
-	# Putting Cam Toggle Row (with explicit Setup gear button)
-	var putting_cam_row := HBoxContainer.new()
-	putting_cam_row.name = "PuttingCamRow"
-	putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	putting_cam_row.add_theme_constant_override("separation", 6)
-
-	putting_cam_btn = Button.new()
-	putting_cam_btn.name = "PuttingCamButton"
-	putting_cam_btn.text = "Putting Cam: OFF"
-	_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
-	putting_cam_btn.custom_minimum_size = Vector2(0, 56)
-	putting_cam_btn.clip_text = true
-	putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
-	putting_cam_btn.pressed.connect(func():
-		if range_ui != null and range_ui.has_method("is_putting_camera_enabled"):
-			var enabled = range_ui.call("is_putting_camera_enabled")
-			var minimized = range_ui.call("is_putting_camera_minimized") if range_ui.has_method("is_putting_camera_minimized") else false
-			if not enabled:
-				range_ui.call("set_putting_camera_visible", true)
-			elif minimized:
-				if range_ui.has_method("restore_putting_camera"):
-					range_ui.call("restore_putting_camera")
-				else:
-					range_ui.call("set_putting_camera_visible", true)
-			else:
-				range_ui.call("set_putting_camera_visible", false)
-		_update_course_putting_cam_btn_state()
-	)
-	putting_cam_btn.gui_input.connect(func(ev: InputEvent):
-		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
-			if range_ui != null and range_ui.has_method("open_camera_setup"):
-				range_ui.call("open_camera_setup", true)
-				get_viewport().set_input_as_handled()
-	)
-	putting_cam_row.add_child(putting_cam_btn)
-
-	var putting_setup_btn := Button.new()
-	putting_setup_btn.name = "PuttingCamSetupButton"
-	putting_setup_btn.text = ""
-	putting_setup_btn.tooltip_text = "Putting Camera Setup"
-	putting_setup_btn.custom_minimum_size = Vector2(42, 56)
-	putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	apply_material_button_style(putting_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
-	_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
-	putting_setup_btn.pressed.connect(func():
-		if range_ui != null and range_ui.has_method("open_camera_setup"):
-			range_ui.call("open_camera_setup", true)
-	)
-	putting_cam_row.add_child(putting_setup_btn)
-
-	imm_menu_container.add_child(putting_cam_row)
-	_update_course_putting_cam_btn_state()
-
-	# Ball Impact Cam Toggle Row (with explicit Setup gear button)
-	var ball_cam_row := HBoxContainer.new()
-	ball_cam_row.name = "BallCamRow"
-	ball_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	ball_cam_row.add_theme_constant_override("separation", 6)
-
-	var ball_cam_btn := Button.new()
-	ball_cam_btn.name = "BallCamButton"
-	ball_cam_btn.text = "Ball Cam: OFF"
-	_UIIcons.apply_button_icon(ball_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	ball_cam_btn.tooltip_text = "Toggle Ball / Clubface Impact Camera (Click gear icon for Setup)"
-	ball_cam_btn.custom_minimum_size = Vector2(0, 56)
-	ball_cam_btn.clip_text = true
-	ball_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	apply_material_button_style(ball_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
-	ball_cam_btn.pressed.connect(func():
-		if range_ui != null and range_ui.has_method("is_ball_camera_enabled"):
-			var enabled: bool = bool(range_ui.call("is_ball_camera_enabled"))
-			var minimized: bool = range_ui.has_method("is_ball_camera_minimized") and bool(range_ui.call("is_ball_camera_minimized"))
-			if not enabled:
-				range_ui.call("set_ball_camera_visible", true)
-			elif minimized and range_ui.has_method("restore_ball_camera"):
-				range_ui.call("restore_ball_camera")
-			else:
-				range_ui.call("set_ball_camera_visible", false)
-	)
-	if range_ui != null and range_ui.has_signal("ball_cam_enabled_changed"):
-		range_ui.ball_cam_enabled_changed.connect(func(is_on: bool):
-			ball_cam_btn.text = "Ball Cam: ON" if is_on else "Ball Cam: OFF"
-			apply_material_button_style(ball_cam_btn, Color(0.2, 0.6, 0.3, 0.85) if is_on else Color(0.35, 0.35, 0.35, 0.85))
-		)
-	ball_cam_row.add_child(ball_cam_btn)
-
-	var ball_setup_btn := Button.new()
-	ball_setup_btn.name = "BallCamSetupButton"
-	ball_setup_btn.text = ""
-	ball_setup_btn.tooltip_text = "Ball Impact Camera Setup"
-	ball_setup_btn.custom_minimum_size = Vector2(42, 56)
-	ball_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	apply_material_button_style(ball_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
-	_UIIcons.apply_button_icon(ball_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
-	ball_setup_btn.pressed.connect(func():
-		if range_ui != null and range_ui.has_method("open_ball_camera_setup"):
-			range_ui.call("open_ball_camera_setup")
-	)
-	ball_cam_row.add_child(ball_setup_btn)
-
-	imm_menu_container.add_child(ball_cam_row)
-
 	# Tee-shot flight view toggle
 	var tee_shot_view_btn := Button.new()
 	tee_shot_view_btn.name = "TeeShotViewButton"
@@ -1739,6 +1635,29 @@ func _setup_hud() -> void:
 	)
 	imm_menu_container.add_child(tee_shot_view_btn)
 
+	# Hole Flyover Toggle Button
+	hole_flyover_btn = Button.new()
+	hole_flyover_btn.name = "HoleFlyoverToggleButton"
+	var is_flyover_on: bool = is_hole_flyover_enabled()
+	hole_flyover_btn.text = "Hole Flyover: ON" if is_flyover_on else "Hole Flyover: OFF"
+	_UIIcons.apply_button_icon(hole_flyover_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	hole_flyover_btn.tooltip_text = "Automatically play an aerial flyover down the hole path at the start of each hole"
+	hole_flyover_btn.custom_minimum_size = Vector2(180, 56)
+	apply_material_button_style(
+		hole_flyover_btn,
+		Color(0.2, 0.55, 0.78, 0.90) if is_flyover_on else Color(0.35, 0.35, 0.35, 0.85)
+	)
+	hole_flyover_btn.pressed.connect(func():
+		var new_val := not is_hole_flyover_enabled()
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "hole_flyover_enabled" in GlobalSettings.range_settings:
+			GlobalSettings.range_settings.hole_flyover_enabled.set_value(new_val)
+			GlobalSettings.save_settings()
+		_update_hole_flyover_btn_state()
+		if not new_val and is_hole_flyover_active():
+			cancel_hole_flyover(true)
+	)
+	imm_menu_container.add_child(hole_flyover_btn)
+
 	# Screen Offset Toggle & Dual Sliders (General & Putter)
 	var so_script = load("res://UI/ScreenOffset/screen_offset_control.gd")
 	var so_ctrl = so_script.new()
@@ -1761,7 +1680,7 @@ func _setup_hud() -> void:
 	train_menu_btn.name = "TrainingMenuButton"
 	train_menu_btn.text = "Training Menu"
 	_UIIcons.apply_button_icon(train_menu_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Shot Analysis, Track Averages, Rollout)"
+	train_menu_btn.tooltip_text = "Toggle Training Tools (Golfer Cam, Putting Cam, Ball Cam, Shot Analysis, Track Averages, Rollout, Auto Aim Putt)"
 	train_menu_btn.custom_minimum_size = Vector2(180, 56)
 	apply_material_button_style(train_menu_btn, Color(0.25, 0.5, 0.55, 0.85))
 
@@ -1838,6 +1757,110 @@ func _setup_hud() -> void:
 
 	train_menu_container.add_child(golfer_cam_row)
 	_update_course_golfer_cam_btn_state()
+
+	# Putting Cam Toggle Row (with explicit Setup gear button)
+	var putting_cam_row := HBoxContainer.new()
+	putting_cam_row.name = "PuttingCamRow"
+	putting_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	putting_cam_row.add_theme_constant_override("separation", 6)
+
+	putting_cam_btn = Button.new()
+	putting_cam_btn.name = "PuttingCamButton"
+	putting_cam_btn.text = "Putting Cam: OFF"
+	_UIIcons.apply_button_icon(putting_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	putting_cam_btn.tooltip_text = "Toggle Putting Camera (Click gear icon for Setup)"
+	putting_cam_btn.custom_minimum_size = Vector2(0, 56)
+	putting_cam_btn.clip_text = true
+	putting_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply_material_button_style(putting_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+	putting_cam_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("is_putting_camera_enabled"):
+			var enabled = range_ui.call("is_putting_camera_enabled")
+			var minimized = range_ui.call("is_putting_camera_minimized") if range_ui.has_method("is_putting_camera_minimized") else false
+			if not enabled:
+				range_ui.call("set_putting_camera_visible", true)
+			elif minimized:
+				if range_ui.has_method("restore_putting_camera"):
+					range_ui.call("restore_putting_camera")
+				else:
+					range_ui.call("set_putting_camera_visible", true)
+			else:
+				range_ui.call("set_putting_camera_visible", false)
+		_update_course_putting_cam_btn_state()
+	)
+	putting_cam_btn.gui_input.connect(func(ev: InputEvent):
+		if ev is InputEventMouseButton and ev.pressed and ev.button_index == MOUSE_BUTTON_RIGHT:
+			if range_ui != null and range_ui.has_method("open_camera_setup"):
+				range_ui.call("open_camera_setup", true)
+				get_viewport().set_input_as_handled()
+	)
+	putting_cam_row.add_child(putting_cam_btn)
+
+	var putting_setup_btn := Button.new()
+	putting_setup_btn.name = "PuttingCamSetupButton"
+	putting_setup_btn.text = ""
+	putting_setup_btn.tooltip_text = "Putting Camera Setup"
+	putting_setup_btn.custom_minimum_size = Vector2(42, 56)
+	putting_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	apply_material_button_style(putting_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
+	_UIIcons.apply_button_icon(putting_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	putting_setup_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("open_camera_setup"):
+			range_ui.call("open_camera_setup", true)
+	)
+	putting_cam_row.add_child(putting_setup_btn)
+
+	train_menu_container.add_child(putting_cam_row)
+	_update_course_putting_cam_btn_state()
+
+	# Ball Impact Cam Toggle Row (with explicit Setup gear button)
+	var ball_cam_row := HBoxContainer.new()
+	ball_cam_row.name = "BallCamRow"
+	ball_cam_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	ball_cam_row.add_theme_constant_override("separation", 6)
+
+	var ball_cam_btn := Button.new()
+	ball_cam_btn.name = "BallCamButton"
+	ball_cam_btn.text = "Ball Cam: OFF"
+	_UIIcons.apply_button_icon(ball_cam_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	ball_cam_btn.tooltip_text = "Toggle Ball / Clubface Impact Camera (Click gear icon for Setup)"
+	ball_cam_btn.custom_minimum_size = Vector2(0, 56)
+	ball_cam_btn.clip_text = true
+	ball_cam_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	apply_material_button_style(ball_cam_btn, Color(0.35, 0.35, 0.35, 0.85))
+	ball_cam_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("is_ball_camera_enabled"):
+			var enabled: bool = bool(range_ui.call("is_ball_camera_enabled"))
+			var minimized: bool = range_ui.has_method("is_ball_camera_minimized") and bool(range_ui.call("is_ball_camera_minimized"))
+			if not enabled:
+				range_ui.call("set_ball_camera_visible", true)
+			elif minimized and range_ui.has_method("restore_ball_camera"):
+				range_ui.call("restore_ball_camera")
+			else:
+				range_ui.call("set_ball_camera_visible", false)
+	)
+	if range_ui != null and range_ui.has_signal("ball_cam_enabled_changed"):
+		range_ui.ball_cam_enabled_changed.connect(func(is_on: bool):
+			ball_cam_btn.text = "Ball Cam: ON" if is_on else "Ball Cam: OFF"
+			apply_material_button_style(ball_cam_btn, Color(0.2, 0.6, 0.3, 0.85) if is_on else Color(0.35, 0.35, 0.35, 0.85))
+		)
+	ball_cam_row.add_child(ball_cam_btn)
+
+	var ball_setup_btn := Button.new()
+	ball_setup_btn.name = "BallCamSetupButton"
+	ball_setup_btn.text = ""
+	ball_setup_btn.tooltip_text = "Ball Impact Camera Setup"
+	ball_setup_btn.custom_minimum_size = Vector2(42, 56)
+	ball_setup_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	apply_material_button_style(ball_setup_btn, Color(0.12, 0.18, 0.26, 0.90))
+	_UIIcons.apply_button_icon(ball_setup_btn, "settings", 16, ThemeManager.COLOR_TEXT_SECONDARY)
+	ball_setup_btn.pressed.connect(func():
+		if range_ui != null and range_ui.has_method("open_ball_camera_setup"):
+			range_ui.call("open_ball_camera_setup")
+	)
+	ball_cam_row.add_child(ball_setup_btn)
+
+	train_menu_container.add_child(ball_cam_row)
 
 	# Shot Analysis Toggle Button
 	var shot_analysis_btn = Button.new()
@@ -1918,6 +1941,38 @@ func _setup_hud() -> void:
 	)
 	train_menu_container.add_child(rollout_btn)
 
+	# Auto Aim Putt Toggle Button
+	auto_aim_putt_btn = Button.new()
+	auto_aim_putt_btn.name = "AutoAimPuttButton"
+	var is_auto_aim_putt_on: bool = (
+		bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings
+		else false
+	)
+	auto_aim_putt_btn.text = "Auto Aim Putt: ON" if is_auto_aim_putt_on else "Auto Aim Putt: OFF"
+	_UIIcons.apply_button_icon(auto_aim_putt_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
+	auto_aim_putt_btn.tooltip_text = "Automatically aim putts for green break and display the aim line and predicted ball path"
+	auto_aim_putt_btn.custom_minimum_size = Vector2(180, 56)
+	apply_material_button_style(
+		auto_aim_putt_btn,
+		Color(0.18, 0.62, 0.34, 0.90) if is_auto_aim_putt_on else Color(0.35, 0.35, 0.35, 0.85)
+	)
+	auto_aim_putt_btn.pressed.connect(func():
+		var new_val := false
+		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings:
+			new_val = not bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
+			GlobalSettings.range_settings.auto_aim_putt_enabled.set_value(new_val)
+			GlobalSettings.save_settings()
+		auto_aim_putt_btn.text = "Auto Aim Putt: ON" if new_val else "Auto Aim Putt: OFF"
+		apply_material_button_style(
+			auto_aim_putt_btn,
+			Color(0.18, 0.62, 0.34, 0.90) if new_val else Color(0.35, 0.35, 0.35, 0.85)
+		)
+		if course_instance != null and course_instance.has_method("set_auto_aim_putt_enabled"):
+			course_instance.call("set_auto_aim_putt_enabled", new_val)
+	)
+	train_menu_container.add_child(auto_aim_putt_btn)
+
 	# --- Visuals Menu Submenu ---
 	visuals_menu_btn = Button.new()
 	visuals_menu_btn.name = "VisualsMenuButton"
@@ -1977,61 +2032,6 @@ func _setup_hud() -> void:
 			gs.range_settings.settings_changed.connect(_update_graphics_toggle_btn_state)
 		if gs.range_settings != null and not gs.range_settings.settings_changed.is_connected(_update_hole_flyover_btn_state):
 			gs.range_settings.settings_changed.connect(_update_hole_flyover_btn_state)
-
-	# Hole Flyover Toggle Button
-	hole_flyover_btn = Button.new()
-	hole_flyover_btn.name = "HoleFlyoverToggleButton"
-	var is_flyover_on: bool = is_hole_flyover_enabled()
-	hole_flyover_btn.text = "Hole Flyover: ON" if is_flyover_on else "Hole Flyover: OFF"
-	_UIIcons.apply_button_icon(hole_flyover_btn, "camera_eye", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	hole_flyover_btn.tooltip_text = "Automatically play an aerial flyover down the hole path at the start of each hole"
-	hole_flyover_btn.custom_minimum_size = Vector2(180, 56)
-	apply_material_button_style(
-		hole_flyover_btn,
-		Color(0.2, 0.55, 0.78, 0.90) if is_flyover_on else Color(0.35, 0.35, 0.35, 0.85)
-	)
-	hole_flyover_btn.pressed.connect(func():
-		var new_val := not is_hole_flyover_enabled()
-		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "hole_flyover_enabled" in GlobalSettings.range_settings:
-			GlobalSettings.range_settings.hole_flyover_enabled.set_value(new_val)
-			GlobalSettings.save_settings()
-		_update_hole_flyover_btn_state()
-		if not new_val and is_hole_flyover_active():
-			cancel_hole_flyover(true)
-	)
-	toggles_container.add_child(hole_flyover_btn)
-
-	# Auto Aim Putt Toggle Button
-	auto_aim_putt_btn = Button.new()
-	auto_aim_putt_btn.name = "AutoAimPuttButton"
-	var is_auto_aim_putt_on: bool = (
-		bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
-		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings
-		else false
-	)
-	auto_aim_putt_btn.text = "Auto Aim Putt: ON" if is_auto_aim_putt_on else "Auto Aim Putt: OFF"
-	_UIIcons.apply_button_icon(auto_aim_putt_btn, "target_reticle", 17, ThemeManager.COLOR_TEXT_PRIMARY)
-	auto_aim_putt_btn.tooltip_text = "Automatically aim putts for green break and display the aim line and predicted ball path"
-	auto_aim_putt_btn.custom_minimum_size = Vector2(180, 56)
-	apply_material_button_style(
-		auto_aim_putt_btn,
-		Color(0.18, 0.62, 0.34, 0.90) if is_auto_aim_putt_on else Color(0.35, 0.35, 0.35, 0.85)
-	)
-	auto_aim_putt_btn.pressed.connect(func():
-		var new_val := false
-		if has_node("/root/GlobalSettings") and GlobalSettings.range_settings != null and "auto_aim_putt_enabled" in GlobalSettings.range_settings:
-			new_val = not bool(GlobalSettings.range_settings.auto_aim_putt_enabled.value)
-			GlobalSettings.range_settings.auto_aim_putt_enabled.set_value(new_val)
-			GlobalSettings.save_settings()
-		auto_aim_putt_btn.text = "Auto Aim Putt: ON" if new_val else "Auto Aim Putt: OFF"
-		apply_material_button_style(
-			auto_aim_putt_btn,
-			Color(0.18, 0.62, 0.34, 0.90) if new_val else Color(0.35, 0.35, 0.35, 0.85)
-		)
-		if course_instance != null and course_instance.has_method("set_auto_aim_putt_enabled"):
-			course_instance.call("set_auto_aim_putt_enabled", new_val)
-	)
-	toggles_container.add_child(auto_aim_putt_btn)
 
 	# Stuck Ball Relief Button
 	var s_btn = Button.new()
@@ -4355,6 +4355,11 @@ func start_hole_flyover(tee_pos: Vector3, pin_pos: Vector3, hole_config: Diction
 	if main_cam == null and get_viewport() != null:
 		main_cam = get_viewport().get_camera_3d()
 
+	if course_instance != null and is_instance_valid(course_instance) and ResourceLoader.exists("res://HighFidelity/Core/high_fidelity_shader_prewarmer.gd"):
+		var prewarm_script = load("res://HighFidelity/Core/high_fidelity_shader_prewarmer.gd")
+		if prewarm_script != null:
+			prewarm_script.call("warm_up_scene_async", course_instance, false)
+
 	return bool(_hole_flyover_camera.call("start_flyover", tee_pos, pin_pos, hole_config, main_cam, course_instance))
 
 
@@ -5229,10 +5234,25 @@ func _on_active_player_changed(player: Dictionary) -> void:
 						FlagBuilder.align_cup_to_normal(flag_pin, hole_norm)
 					var active_cup_r = float(course_instance.cup_radius) if "cup_radius" in course_instance else 0.054
 					FlagBuilder.sync_hole_cutout_to_terrain(course_instance, course_instance.current_hole_location, active_cup_r)
+					var h_num_i := str(hole_id).to_int()
+					var h_lbl := str(h_num_i) if h_num_i > 0 else str(hole_idx + 1)
+					var fl_node := flag_pin.get_node_or_null("Flag")
+					if fl_node != null:
+						fl_node.set_meta("hole_number", h_lbl)
+					var gs_cp = course_instance.get_node_or_null("/root/GlobalSettings")
+					var is_ultra_cp: bool = gs_cp != null and gs_cp.has_method("get_graphics_quality") and str(gs_cp.get_graphics_quality()) == "Ultra"
+					if is_ultra_cp and ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_props.gd"):
+						var ucp_cp = load("res://HighFidelity/Terrain/ultra_course_props.gd")
+						if ucp_cp != null and ucp_cp.has_method("sync_pin_flag_emblem"):
+							ucp_cp.call("sync_pin_flag_emblem", flag_pin, h_lbl, true)
+					if course_instance.has_method("_sync_ultra_lighting_for_active_hole"):
+						course_instance.call("_sync_ultra_lighting_for_active_hole", maxi(1, h_lbl.to_int()))
 					if course_instance.has_method("update_gimme_circles"):
 						course_instance.update_gimme_circles()
 				elif course_instance.has_method("_spawn_flag_pin"):
 					course_instance.call("_spawn_flag_pin")
+					if course_instance.has_method("_sync_ultra_lighting_for_active_hole"):
+						course_instance.call("_sync_ultra_lighting_for_active_hole", maxi(1, str(hole_id).to_int() if str(hole_id).to_int() > 0 else hole_idx + 1))
 		else:
 			if "current_hole_id" in course_instance and str(course_instance.current_hole_id).is_empty():
 				course_instance.current_hole_id = hole_id
@@ -6350,6 +6370,34 @@ func _on_hole_completed(scores: Array) -> void:
 		var guard = get_node("/root/UIFocusGuard")
 		guard.push_lock(hud_scorecard)
 	_focus_selected_hole_button()
+	call_deferred("_prewarm_next_hole_while_scorecard_visible")
+
+
+func _prewarm_next_hole_while_scorecard_visible() -> void:
+	if course_instance == null or not is_instance_valid(course_instance):
+		return
+	if MultiplayerManager == null or MultiplayerManager.hole_ids.is_empty():
+		return
+	if MultiplayerManager.is_in_catch_up:
+		return
+	var next_idx: int = MultiplayerManager.current_hole_index + 1
+	if next_idx < 0 or next_idx >= MultiplayerManager.hole_ids.size():
+		return
+	var next_hole_id: String = str(MultiplayerManager.hole_ids[next_idx])
+	var parsed_num: int = next_hole_id.to_int()
+	var next_hole_num: int = parsed_num if parsed_num > 0 else (next_idx + 1)
+	if course_instance.has_method("_sync_ultra_lighting_for_active_hole"):
+		course_instance.call("_sync_ultra_lighting_for_active_hole", next_hole_num)
+	var gs = get_node_or_null("/root/GlobalSettings")
+	var is_ultra_pw: bool = gs != null and gs.has_method("get_graphics_quality") and str(gs.get_graphics_quality()) == "Ultra"
+	if is_ultra_pw and ResourceLoader.exists("res://HighFidelity/Terrain/ultra_course_props.gd"):
+		var ucp_pw = load("res://HighFidelity/Terrain/ultra_course_props.gd")
+		if ucp_pw != null and ucp_pw.has_method("_get_or_create_flag_emblem"):
+			ucp_pw.call("_get_or_create_flag_emblem", str(next_hole_num))
+	if ResourceLoader.exists("res://HighFidelity/Core/high_fidelity_shader_prewarmer.gd"):
+		var prewarm_script = load("res://HighFidelity/Core/high_fidelity_shader_prewarmer.gd")
+		if prewarm_script != null:
+			prewarm_script.call("warm_up_scene_async", course_instance, false)
 
 
 func _setup_career_mode_hooks() -> void:
@@ -7802,6 +7850,8 @@ func apply_circular_button_style(btn: Button, bg_color: Color):
 
 
 func update_map_button_text(is_aerial: bool) -> void:
+	if range_ui != null and range_ui.has_method("set_aerial_view_active"):
+		range_ui.call("set_aerial_view_active", is_aerial)
 	var target_btn = map_btn
 	if target_btn == null:
 		for child in get_children():

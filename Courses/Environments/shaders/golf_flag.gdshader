@@ -17,11 +17,13 @@ render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
 uniform vec4 flag_color : source_color = vec4(0.95, 0.12, 0.12, 1.0);
 uniform sampler2D flag_texture : source_color, filter_linear_mipmap;
 uniform bool use_texture = false;
+uniform sampler2D emblem_texture : source_color, filter_linear_mipmap;
+uniform bool use_emblem = false;
 
-uniform float roughness : hint_range(0.0, 1.0) = 0.55;
-uniform float specular : hint_range(0.0, 1.0) = 0.25;
+uniform float roughness : hint_range(0.0, 1.0) = 0.62;
+uniform float specular : hint_range(0.0, 1.0) = 0.22;
 uniform vec3 backlight_color : source_color = vec3(0.95, 0.35, 0.20);
-uniform float backlight_strength : hint_range(0.0, 2.0) = 0.45;
+uniform float backlight_strength : hint_range(0.0, 2.0) = 0.24;
 
 // Dynamic wind simulation parameters
 uniform float wind_speed_mph : hint_range(0.0, 50.0) = 8.0;
@@ -85,51 +87,77 @@ void fragment() {
 		NORMAL = -NORMAL;
 	}
 
-	vec3 col = flag_color.rgb;
+	// Micro woven ripstop nylon normal perturbation across flag cloth
+	float weave_gx = cos(UV.x * 780.0) * sin(UV.y * 560.0) * 0.055;
+	float weave_gy = sin(UV.x * 780.0) * cos(UV.y * 560.0) * 0.055;
+	NORMAL = normalize(NORMAL + vec3(weave_gx, weave_gy, 0.0));
+
+	vec3 col = min(flag_color.rgb, vec3(0.90));
+	float surf_rough = roughness;
 	if (use_texture) {
 		col *= texture(flag_texture, UV).rgb;
 	} else {
-		// Procedural tournament golf flag detailing
-		// 1. Reinforced white canvas header along flagpole (u < 0.055)
-		if (UV.x < 0.055) {
-			col = vec3(0.92, 0.91, 0.88);
-			// Subtle canvas weave texture
-			float canvas_grain = sin(UV.x * 800.0) * sin(UV.y * 600.0) * 0.035;
+		// Procedural tournament golf flag detailing:
+		// 1. Reinforced heavy canvas header tube wrapped at flagpole (u < 0.062)
+		if (UV.x < 0.062) {
+			col = vec3(0.84, 0.81, 0.74);
+			float canvas_grain = sin(UV.x * 700.0) * sin(UV.y * 540.0) * 0.032;
 			col += canvas_grain;
-			// Seam stitch line separating header from main flag
-			if (UV.x > 0.047) {
-				col *= 0.68;
+			surf_rough = 0.86;
+			// Stitched canvas header seam
+			if (UV.x > 0.052) {
+				float stitch = step(0.45, fract(UV.y * 28.0));
+				col *= mix(0.55, 0.78, stitch);
 			}
 		} else {
-			// Subtle fabric weave grain
-			float weave = sin(UV.x * 600.0) * sin(UV.y * 600.0) * 0.025;
+			// Subtle ripstop diamond weave + reinforced double-stitched hem border
+			float weave = (sin(UV.x * 640.0) * sin(UV.y * 640.0) + cos((UV.x + UV.y) * 420.0) * 0.5) * 0.020;
 			col += weave;
-			// Outer hem borders (top, bottom, and fly edge)
-			if (UV.y < 0.02 || UV.y > 0.98 || UV.x > 0.982) {
+			float border_d = min(min(UV.y, 1.0 - UV.y), 1.0 - UV.x);
+			if (border_d < 0.028) {
 				col *= 0.82;
+				float hem_stitch = step(0.45, fract((UV.x + UV.y) * 32.0));
+				if (border_d > 0.016 && border_d < 0.023) {
+					col = mix(col, vec3(0.94, 0.92, 0.86), hem_stitch * 0.38);
+				}
 			}
 		}
 
-		// 2. Brass grommets / swivel eyelets on canvas header
-		vec2 grommet1 = vec2(0.028, 0.12);
-		vec2 grommet2 = vec2(0.028, 0.88);
+		// 2. Machined brass grommets + leather corner reinforcement tabs
+		vec2 grommet1 = vec2(0.030, 0.12);
+		vec2 grommet2 = vec2(0.030, 0.88);
 		vec2 aspect_scale = vec2(1.44, 1.0);
 		float d1 = length((UV - grommet1) * aspect_scale);
 		float d2 = length((UV - grommet2) * aspect_scale);
 		float g_dist = min(d1, d2);
-		if (g_dist < 0.022) {
+		if (g_dist < 0.024) {
 			if (g_dist < 0.010) {
-				// Hollow grommet hole
-				col = vec3(0.12, 0.12, 0.12);
+				col = vec3(0.10, 0.10, 0.11);
 			} else {
-				// Brass grommet ring
-				col = vec3(0.78, 0.65, 0.24);
+				col = mix(vec3(0.84, 0.70, 0.28), vec3(0.62, 0.48, 0.16), smoothstep(0.010, 0.024, g_dist));
+				surf_rough = 0.28;
 			}
 		}
 	}
 
+	float emb_alpha = 0.0;
+	if (use_emblem && UV.x > 0.08) {
+		// Mirror horizontally on back face so numbers read forward from BOTH sides of flag!
+		vec2 emb_uv = UV;
+		if (!FRONT_FACING) {
+			float center_u = 286.0 / 512.0;
+			emb_uv.x = 2.0 * center_u - emb_uv.x;
+		}
+		if (emb_uv.x > 0.08 && emb_uv.x < 0.98) {
+			vec4 emb = texture(emblem_texture, emb_uv);
+			col = mix(col, emb.rgb, emb.a);
+			surf_rough = mix(surf_rough, 0.78, emb.a);
+			emb_alpha = emb.a;
+		}
+	}
+
 	ALBEDO = col;
-	ROUGHNESS = roughness;
+	ROUGHNESS = surf_rough;
 	SPECULAR = specular;
-	BACKLIGHT = col * backlight_strength;
+	BACKLIGHT = col * mix(backlight_strength, 0.04, emb_alpha);
 }

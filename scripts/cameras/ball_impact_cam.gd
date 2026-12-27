@@ -57,6 +57,8 @@ var _setup_dialog: PanelContainer = null
 var _popout_window: Window = null
 var _is_popped_out: bool = false
 var _is_minimized: bool = false
+var _is_active: bool = false
+var _display_suppressed: bool = false
 
 # Replay state
 var _is_replaying: bool = false
@@ -313,12 +315,24 @@ func set_minimized(minimized: bool) -> void:
 			_setup_dialog = null
 		visible = false
 	else:
-		visible = not _is_popped_out
+		visible = _is_active and not _is_popped_out and not _display_suppressed
+
+
+func set_display_suppressed(suppressed: bool) -> void:
+	_display_suppressed = suppressed
+	if suppressed:
+		if _setup_dialog != null and is_instance_valid(_setup_dialog):
+			_setup_dialog.queue_free()
+			_setup_dialog = null
+		visible = false
+	else:
+		visible = _is_active and not _is_minimized and not _is_popped_out
 
 
 func set_camera_active(active: bool) -> void:
+	_is_active = active
 	_is_minimized = false
-	visible = active and not _is_popped_out
+	visible = active and not _is_popped_out and not _display_suppressed
 	set_process(active)
 	if has_node("/root/CameraFeedManager"):
 		var cfm = get_node("/root/CameraFeedManager")
@@ -366,7 +380,7 @@ func _dock_from_popout(show_panel: bool) -> void:
 	if _popout_window != null and is_instance_valid(_popout_window):
 		_popout_window.queue_free()
 	_popout_window = null
-	visible = show_panel
+	visible = show_panel and _is_active and not _is_minimized and not _display_suppressed
 	_update_roi_view_size.call_deferred()
 	popped_out_changed.emit(false)
 

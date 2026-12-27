@@ -217,6 +217,23 @@ func _run_tests() -> void:
 	assert(ball_view_called[0] == true, "reset_to_standard_ball_view should be called on deactivation")
 	print("  PASS: FreeCamera deactivation resets camera to standard ball view.")
 
+	# --- TEST 7: Controller Look Sensitivity, Deadzone & Response Curve ---
+	print("\n--- TEST 7: Controller Look Sensitivity, Deadzone & Response Curve ---")
+	assert(is_equal_approx(free_cam.compute_joy_look_rate(0.0), 0.0), "Center stick should produce 0 look rate")
+	assert(is_equal_approx(free_cam.compute_joy_look_rate(0.15), 0.0), "Stick at deadzone edge should produce 0 look rate")
+	assert(is_equal_approx(free_cam.compute_joy_look_rate(-0.14), 0.0), "Stick inside negative deadzone should produce 0 look rate")
+
+	var small_rate = absf(free_cam.compute_joy_look_rate(0.25))
+	var half_rate = absf(free_cam.compute_joy_look_rate(0.5))
+	var full_rate = absf(free_cam.compute_joy_look_rate(1.0))
+	assert(small_rate > 0.0 and small_rate < 0.1, "Small stick deflection should allow fine control (< 0.1 rad/s)")
+	assert(half_rate > small_rate and half_rate < full_rate * 0.35, "Half stick deflection should follow non-linear precision curve")
+	assert(is_equal_approx(full_rate, free_cam.joy_look_speed), "Full stick deflection should equal joy_look_speed (no turn_speed double multiplication)")
+	assert(full_rate <= 1.5, "Max controller look rate should be comfortable (<= 1.5 rad/s)")
+	assert(free_cam.compute_joy_look_rate(1.0) < 0.0, "Positive stick X/Y should produce negative yaw/pitch delta")
+	assert(free_cam.compute_joy_look_rate(-1.0) > 0.0, "Negative stick X/Y should produce positive yaw/pitch delta")
+	print("  PASS: Controller look sensitivity, deadzone, and response curve verified.")
+
 	# Cleanup
 	free_cam.queue_free()
 	dummy_cam.queue_free()

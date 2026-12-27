@@ -15,7 +15,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 [application]
 
 config/name="Heckle Golf Simulator"
-config/version="0.208.0"
+config/version="0.224.3"
 run/main_scene="uid://dgyd437dgyv0y"
 config/features=PackedStringArray("4.7", "C#", "Mobile")
 boot_splash/image="res://assets/images/heckle_splash.png"
@@ -101,8 +101,62 @@ emulate_mouse_from_touch=true
 textures/vram_compression/import_etc2_astc=true
 lights_and_shadows/directional_shadow/size.mobile=1024
 lights_and_shadows/directional_shadow/soft_shadow_filter_quality=3
+textures/default_filters/anisotropic_filtering_level=4
 anti_aliasing/quality/msaa_2d=2
+anti_aliasing/quality/use_debanding=true
 lights_and_shadows/positional_shadow/atlas_size.mobile=1024
+textures/default_filters/anisotropic_filtering_level.mobile=2
 anti_aliasing/quality/msaa_2d.mobile=1
-renderer/rendering_method.macos="mobile"
+renderer/rendering_method.macos="forward_plus"
 scaling_3d/scale.mobile=0.8
+
+[shader_globals]
+
+ultra_cloud_shadow_strength={
+"type": "float",
+"value": 0.0
+}
+ultra_cloud_shadow_offset={
+"type": "vec2",
+"value": Vector2(0, 0)
+}
+ultra_cloud_coverage={
+"type": "float",
+"value": 0.45
+}
+ultra_cloud_scale={
+"type": "float",
+"value": 3600.0
+}
+ultra_cloud_altitude={
+"type": "float",
+"value": 1220.0
+}
+ultra_cloud_sun_dir={
+"type": "vec3",
+"value": Vector3(-0.45, -0.75, -0.45)
+}
+ultra_weather_wetness={
+"type": "float",
+"value": 0.0
+}
+ultra_dew_amount={
+"type": "float",
+"value": 0.0
+}
+ultra_planar_clip_active={
+"type": "bool",
+"value": false
+}
+ultra_water_clip_y={
+"type": "float",
+"value": 0.0
+}
+ultra_refl_cam_pos={
+"type": "vec3",
+"value": Vector3(0, -10000, 0)
+}
+ultra_dusk_factor={
+"type": "float",
+"value": 0.0
+}

@@ -246,6 +246,14 @@ var achievements_db: Dictionary = {
 		"category": "Special",
 		"rarity": "Rare"
 	},
+	"hit_flagstick": {
+		"id": "hit_flagstick",
+		"title": "Pin Seeker",
+		"description": "Hit the flagstick on a non-putting shot",
+		"badge_path": "res://assets/images/achievements/badge_hit_flagstick.svg",
+		"category": "Special",
+		"rarity": "Rare"
+	},
 	"all_heckles": {
 		"id": "all_heckles",
 		"title": "Glutton for Punishment",
@@ -445,7 +453,7 @@ func get_all_achievements() -> Array[Dictionary]:
 		"win_1_round", "win_5_rounds", "win_10_rounds", "win_50_rounds",
 		"long_drive", "putt_20_ft", "long_putt", "putt_40_ft", "putt_50_ft",
 		"chip_in_50", "chip_in_75", "chip_in_100",
-		"sand_save", "all_heckles", "all_achievements"
+		"sand_save", "hit_flagstick", "all_heckles", "all_achievements"
 	]
 	for id in order:
 		if achievements_db.has(id):
@@ -584,6 +592,11 @@ func check_hole_achievements(player_name: String, hole_par: int, strokes: int, l
 	# Sand save: Par or better after hitting out of a bunker
 	if diff <= 0 and "bunker" in lies_in_hole:
 		unlock_achievement(player_name, "sand_save")
+
+func check_flagstick_hit_achievement(player_name: String, hit_flagstick: bool, is_putt: bool = false) -> bool:
+	if player_name.is_empty() or not hit_flagstick or is_putt:
+		return false
+	return unlock_achievement(player_name, "hit_flagstick")
 
 func check_shot_achievements(player_name: String, club_name: String, total_yards: float, prev_longest_drive: float = -1.0) -> void:
 	if player_name.is_empty():

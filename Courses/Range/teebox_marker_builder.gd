@@ -13,6 +13,8 @@
 class_name TeeboxMarkerBuilder
 extends RefCounted
 
+const UltraPackManagerGD = preload("res://Utils/DLC/ultra_pack_manager.gd")
+
 # Standard vibrant tee color definitions (used on Medium & High graphics)
 const TEE_COLOR_MAP_VIBRANT: Dictionary = {
 	"black": Color(0.12, 0.12, 0.14),
@@ -508,8 +510,27 @@ static func create_divot_bucket(is_low: Variant = null) -> Node3D:
 	var ao_quad := _create_contact_ao_quad(Vector2(0.56, 0.44), -0.166)
 	ao_quad.visible = not use_low
 	root.add_child(ao_quad)
-	
+
+	# On Ultra graphics, overlay the high-craft cedar-slatted sand & seed caddy + stainless bucket GLB cleanly
+	if UltraPackManagerGD.is_pack_mounted():
+		var ultra_caddy := UltraPackManagerGD.load_glb_scene("res://UltraAssets/props/divot_box.glb")
+		if ultra_caddy != null:
+			ultra_caddy.name = "UltraDivotBox"
+			ultra_caddy.position = Vector3(0.0, -0.17, 0.0)
+			root.add_child(ultra_caddy)
+	_sync_divot_caddy_ultra_mode(root, use_ultra)
+
 	return root
+
+
+static func _sync_divot_caddy_ultra_mode(caddy_root: Node, use_ultra: bool) -> void:
+	var ultra_caddy := caddy_root.get_node_or_null("UltraDivotBox") as Node3D
+	var show_ultra := use_ultra and (ultra_caddy != null)
+	if ultra_caddy != null:
+		ultra_caddy.visible = show_ultra
+	for ch in caddy_root.get_children():
+		if ch is Node3D and ch.name not in ["UltraDivotBox", "MarkerContactAO", "Collider"]:
+			(ch as Node3D).visible = not show_ultra
 
 
 ## Builds a teebox cluster (left and right circular tee markers with tee color(s), plus green divot caddy on the right)
@@ -738,6 +759,7 @@ static func apply_graphics_quality_to_markers(scene_root: Node, is_low: bool, qu
 						mat.clearcoat = 0.25
 						mat.clearcoat_roughness = 0.35
 			elif item.has_meta("is_divot_box") or item.has_meta("is_divot_caddy") or item.has_meta("is_divot_bucket"):
+				_sync_divot_caddy_ultra_mode(item, use_ultra)
 				if item.has_meta("box_materials"):
 					var mats: Dictionary = item.get_meta("box_materials")
 					if mats.has("post") and mats["post"] is StandardMaterial3D:

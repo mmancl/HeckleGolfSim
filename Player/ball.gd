@@ -5,6 +5,9 @@ const RainPhysics = preload("res://Utils/rain_physics.gd")
 const BallTypePhysics = preload("res://Utils/ball_type_physics.gd")
 
 signal rest
+signal shot_struck(pos: Vector3, dir: Vector3, club: String, speed_mps: float, attack_angle_deg: float, club_path_deg: float, lie_type: String, is_sand: bool, is_putt: bool)
+signal ground_impact(pos: Vector3, normal: Vector3, impact_vel: Vector3, spin_rpm: float, surface_type: int, lie_type: String, is_sand: bool)
+signal water_impact(pos: Vector3, impact_vel: Vector3)
 
 const BALL_RADIUS := 0.021335
 const TEE_LIFT_HEIGHT := 0.0381 # 1.5 inches in meters
@@ -163,6 +166,7 @@ var is_putt := false
 var _hit_leaves_this_shot := false
 var _hit_trunk_this_shot := false
 var hit_tree_this_shot := false
+var hit_flagstick_this_shot := false
 var _skipping_flight := false
 
 # Wind altitude scaling
@@ -1468,6 +1472,8 @@ func _physics_process(delta: float) -> void:
 		elif _is_flagstick_in_cup():
 			var pole_min_r = 0.0065 + _ball_radius
 			if r < pole_min_r and pole_min_r < cylinder_max_r:
+				if not is_putt:
+					hit_flagstick_this_shot = true
 				var push_n = (offset_2d / r) if r > 0.0001 else Vector2(1.0, 0.0)
 				global_position.x = falling_target_hole.x + push_n.x * pole_min_r
 				global_position.z = falling_target_hole.z + push_n.y * pole_min_r
@@ -1730,6 +1736,7 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 		if is_water_hit:
 			is_in_water = true
 			water_collider = collider
+			var hit_vel := prev_velocity
 			velocity = Vector3.ZERO
 			omega = Vector3.ZERO
 			
@@ -1737,6 +1744,8 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 				_sfx_player.pitch_scale = randf_range(0.96, 1.04)
 				_sfx_player.stream = _sfx_water_splash
 				_sfx_player.play()
+			if not _skipping_flight:
+				water_impact.emit(collision.get_position(), hit_vel)
 				
 			_enter_rest_state()
 			return
@@ -1857,6 +1866,8 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 				if state == PhysicsEnums.BallState.FLIGHT:
 					_print_impact_debug()
 					rollout_impact_spin_rpm = omega.length() / 0.10472
+					if not _skipping_flight:
+						ground_impact.emit(collision.get_position(), normal, prev_velocity, rollout_impact_spin_rpm, surface_type, lie_type, is_in_sand or surface_type == PhysicsEnums.SurfaceType.BUNKER)
 
 				if _sfx_player != null and not _skipping_flight:
 					_sfx_player.pitch_scale = randf_range(0.95, 1.05)
@@ -2025,6 +2036,8 @@ func _handle_collision(collision: KinematicCollision3D, was_on_ground: bool, pre
 				if bounced_remainder.length_squared() > 0.000001:
 					move_and_collide(bounced_remainder, false, COLLISION_SAFE_MARGIN)
 			elif is_flagstick:
+				if not is_putt:
+					hit_flagstick_this_shot = true
 				if _cup_player != null and not _skipping_flight:
 					_cup_player.pitch_scale = randf_range(1.18, 1.30)
 					_cup_player.play()
@@ -2434,6 +2447,7 @@ func reset() -> void:
 	falling_target_hole = Vector3.ZERO
 	falling_time = 0.0
 	holed_out_this_shot = false
+	hit_flagstick_this_shot = false
 	_cup_sound_played = false
 	if _ball_mesh != null:
 		var init_y := get_visual_y_offset()
@@ -2730,6 +2744,7 @@ func hit_from_data(data: Dictionary) -> void:
 	_hit_leaves_this_shot = false
 	_hit_trunk_this_shot = false
 	hit_tree_this_shot = false
+	hit_flagstick_this_shot = false
 	_is_in_tree_canopy = false
 	_tree_check_timer = 0.0
 	_canopy_time = 0.0
@@ -3026,6 +3041,10 @@ func hit_from_data(data: Dictionary) -> void:
 	omega = launch_omega
 	shot_dir = launch_direction
 	target_dir = Vector3.RIGHT.rotated(Vector3.UP, deg_to_rad(aim_yaw_offset_deg)).normalized()
+	if not _skipping_flight:
+		var aoa_deg: float = float(data.get("AttackAngle", data.get("AoA", -999.0)))
+		var club_path_deg: float = float(data.get("ClubPath", data.get("Path", 0.0)))
+		shot_struck.emit(shot_start_pos_global, launch_direction, current_selected_club, speed_mps, aoa_deg, club_path_deg, lie_type, shot_was_in_sand, is_putt)
 
 
 func _parse_spin_data(data: Dictionary) -> Dictionary:

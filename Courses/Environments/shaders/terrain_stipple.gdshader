@@ -37,6 +37,9 @@ uniform vec3 sun_direction = vec3(-0.45, -0.65, -0.60);
 uniform float slope_shading_strength : hint_range(0.0, 2.5) = 1.35;
 uniform vec3 active_hole_pos = vec3(0.0, -9999.0, 0.0);
 uniform float active_hole_radius = 0.054;
+uniform float desert_biome_weight : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 color_desert_base : source_color = vec3(0.66, 0.55, 0.41);
+uniform vec3 color_desert_dark : source_color = vec3(0.55, 0.44, 0.32);
 
 varying vec3 v_world_normal;
 varying vec3 v_world_pos;
@@ -79,7 +82,7 @@ void fragment() {
 	float fairway_w = raw_fairway * clamp(1.0 - raw_green - raw_bunker - raw_mulch, 0.0, 1.0);
 	float green_w   = raw_green;
 	float bunker_w  = raw_bunker;
-	float mulch_w   = raw_mulch;
+	float mulch_w   = raw_mulch * (1.0 - desert_biome_weight * 0.94);
 	float rough_w   = clamp(1.0 - green_w - fairway_w - bunker_w - mulch_w, 0.0, 1.0);
 
 	float total_w = rough_w + green_w + fairway_w + bunker_w + mulch_w;
@@ -117,6 +120,11 @@ void fragment() {
 	float r_pat = smoothstep(0.25, 0.75, (r_wave1 + r_wave2) * 0.5);
 	float r_noise = static_grain * 0.65;
 	vec3 col_rough = mix(color_rough_dark, color_rough_base, r_pat) * (1.0 + r_noise);
+	float desert_rough_w = desert_biome_weight * smoothstep(0.22, 0.60, rough_w);
+	if (desert_rough_w > 0.005) {
+		vec3 col_desert = mix(color_desert_dark, color_desert_base, r_pat) * (1.0 + r_noise * 0.8);
+		col_rough = mix(col_rough, col_desert, desert_rough_w);
+	}
 
 	// Bunker: Warm golden sand with rake ripples and fine sand grains
 	float b_wave = sin((w_pos.x * 0.707 - w_pos.y * 0.707) * 7.5) * 0.5 + 0.5;

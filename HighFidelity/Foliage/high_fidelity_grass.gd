@@ -26,6 +26,7 @@ var _terrain_size_xz: Vector2 = Vector2(1000.0, 1000.0)
 var _splat_tex: Texture2D = null
 var _is_driving_range: bool = false
 var _is_putting_minigame: bool = false
+var _is_desert_course: bool = false
 ## Deep-rough blade field LOD (18 m / 0.45 m = 6,400 instances with smooth radial edge fade)
 var deep_radius: float = 18.0
 var deep_cell: float = 0.45
@@ -63,8 +64,13 @@ func setup(scene_root: Node) -> void:
 
 	_is_driving_range = _check_is_driving_range()
 	_is_putting_minigame = _check_is_putting_minigame()
+	_is_desert_course = false
+	if ResourceLoader.exists("res://HighFidelity/Foliage/biome_classifier.gd"):
+		var bc = load("res://HighFidelity/Foliage/biome_classifier.gd")
+		if bc != null and bc.has_method("detect_course_biome"):
+			_is_desert_course = (str(bc.detect_course_biome(_scene_root)) == bc.DESERT_CANYON)
 	_discover_terrain()
-	if not _is_driving_range and not _is_putting_minigame:
+	if not _is_driving_range and not _is_putting_minigame and not _is_desert_course:
 		_build_deep_rough_multimesh()
 		_build_deep_corridor_multimesh()
 	if is_inside_tree():
@@ -314,6 +320,7 @@ func _build_address_turf_multimesh() -> void:
 	mm.use_custom_data = true
 	mm.mesh = cluster_mesh
 	mm.instance_count = ADDRESS_CLUSTER_COUNT
+	_zero_init_multimesh(mm)
 
 	_address_mmi = MultiMeshInstance3D.new()
 	_address_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -352,6 +359,7 @@ func _build_rough_fescue_multimesh() -> void:
 	mm.use_custom_data = true
 	mm.mesh = clump_mesh
 	mm.instance_count = ROUGH_CLUMP_COUNT
+	_zero_init_multimesh(mm)
 
 	_rough_mmi = MultiMeshInstance3D.new()
 	_rough_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -544,6 +552,7 @@ func _refresh_anchor(force: bool) -> void:
 
 	if _address_mmi != null and _address_mmi.multimesh != null:
 		var mm := _address_mmi.multimesh
+		mm.visible_instance_count = 0 if _is_driving_range else ADDRESS_CLUSTER_COUNT
 		for i in range(ADDRESS_CLUSTER_COUNT):
 			if _is_driving_range:
 				# No 3D grass blade clusters on driving range; turf is rendered cleanly by the range turf shader
@@ -553,6 +562,13 @@ func _refresh_anchor(force: bool) -> void:
 			var theta := rng.randf_range(0.0, TAU)
 			var wx := grid_center.x + cos(theta) * r
 			var wz := grid_center.z + sin(theta) * r
+			if _is_desert_course and _splat_img != null and _terrain_size_xz.x > 1.0 and _terrain_size_xz.y > 1.0:
+				var dpx := clampi(int((wx - _terrain_min_xz.x) / _terrain_size_xz.x * float(_splat_img.get_width() - 1)), 0, _splat_img.get_width() - 1)
+				var dpz := clampi(int((wz - _terrain_min_xz.y) / _terrain_size_xz.y * float(_splat_img.get_height() - 1)), 0, _splat_img.get_height() - 1)
+				var dsc := _splat_img.get_pixel(dpx, dpz)
+				if dsc.g < 0.35 and dsc.r < 0.35:
+					mm.set_instance_transform(i, hidden)
+					continue
 			if _is_in_bunker_or_hazard(wx, wz, nearby_bunkers, nearby_paths, nearby_water):
 				mm.set_instance_transform(i, hidden)
 				continue
@@ -566,15 +582,23 @@ func _refresh_anchor(force: bool) -> void:
 
 	if _rough_mmi != null and _rough_mmi.multimesh != null:
 		var mm := _rough_mmi.multimesh
+		mm.visible_instance_count = 0 if (_is_driving_range or _is_desert_course) else ROUGH_CLUMP_COUNT
 		for i in range(ROUGH_CLUMP_COUNT):
-			if _is_driving_range:
-				# No long grass or rough clumps on driving range
+			if _is_driving_range or _is_desert_course:
+				# No tall green rough clumps on driving range or desert sand
 				mm.set_instance_transform(i, hidden)
 				continue
 			var r := 2.2 + sqrt(rng.randf()) * 48.0
 			var theta := rng.randf_range(0.0, TAU)
 			var wx := grid_center.x + cos(theta) * r
 			var wz := grid_center.z + sin(theta) * r
+			if _is_desert_course and _splat_img != null and _terrain_size_xz.x > 1.0 and _terrain_size_xz.y > 1.0:
+				var dpx := clampi(int((wx - _terrain_min_xz.x) / _terrain_size_xz.x * float(_splat_img.get_width() - 1)), 0, _splat_img.get_width() - 1)
+				var dpz := clampi(int((wz - _terrain_min_xz.y) / _terrain_size_xz.y * float(_splat_img.get_height() - 1)), 0, _splat_img.get_height() - 1)
+				var dsc := _splat_img.get_pixel(dpx, dpz)
+				if dsc.g < 0.35 and dsc.r < 0.35:
+					mm.set_instance_transform(i, hidden)
+					continue
 			if _is_in_bunker_or_hazard(wx, wz, nearby_bunkers, nearby_paths, nearby_water):
 				mm.set_instance_transform(i, hidden)
 				continue
@@ -627,6 +651,7 @@ func _build_deep_rough_multimesh() -> void:
 	mm.use_custom_data = true
 	mm.mesh = clump_mesh
 	mm.instance_count = side * side
+	_zero_init_multimesh(mm)
 
 	_deep_mmi = MultiMeshInstance3D.new()
 	_deep_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -674,6 +699,7 @@ func _build_deep_corridor_multimesh() -> void:
 	mm.use_custom_data = true
 	mm.mesh = clump_mesh
 	mm.instance_count = CORRIDOR_MAX_INSTANCES
+	_zero_init_multimesh(mm)
 
 	_deep_corridor_mmi = MultiMeshInstance3D.new()
 	_deep_corridor_mmi.physics_interpolation_mode = Node.PHYSICS_INTERPOLATION_MODE_OFF
@@ -687,6 +713,20 @@ func _build_deep_corridor_multimesh() -> void:
 	_deep_corridor_mmi.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
 	_deep_corridor_mmi.visible = true
 	add_child(_deep_corridor_mmi)
+
+
+static func _zero_init_multimesh(mm: MultiMesh) -> void:
+	if mm == null:
+		return
+	var stride := 12
+	if mm.use_colors:
+		stride += 4
+	if mm.use_custom_data:
+		stride += 4
+	var buf := PackedFloat32Array()
+	buf.resize(mm.instance_count * stride)
+	mm.buffer = buf
+	mm.visible_instance_count = 0
 
 
 static func _cell_hash(a: int, b: int, salt: float) -> float:
@@ -944,6 +984,7 @@ func _update_deep_rough_blades(anchor: Vector3 = Vector3.ZERO, prefiltered_bunke
 			))
 			idx += 1
 
+	mm.visible_instance_count = idx
 	while idx < total_slots:
 		mm.set_instance_transform(idx, hidden)
 		idx += 1
@@ -993,6 +1034,7 @@ func _refresh_hole_corridor_if_needed(anchor: Vector3) -> void:
 		return
 	var ep := _get_hole_corridor_endpoints(anchor)
 	if not bool(ep["has_hole"]):
+		_deep_corridor_mmi.multimesh.visible_instance_count = 0
 		return
 	var start_pos: Vector3 = ep["start"]
 	var hole_pos: Vector3 = ep["hole"]
@@ -1096,6 +1138,7 @@ func _refresh_hole_corridor_if_needed(anchor: Vector3) -> void:
 			))
 			idx += 1
 
+	mm.visible_instance_count = idx
 	while idx < total_slots:
 		mm.set_instance_transform(idx, hidden)
 		idx += 1

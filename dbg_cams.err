@@ -1,0 +1,42 @@
+WARNING: Case mismatch opening requested file 'user://Courses/The_Coeur_d'Alene_Resort_Golf_Course/course.scn', stored as 'user://courses/The_Coeur_d'Alene_Resort_Golf_Course/course.scn' in the filesystem. This file will not open when exported to other case-sensitive platforms.
+   at: open_internal (drivers/windows/file_access_windows.cpp:192)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:5)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:5)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:5)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:5)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:5)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:6)
+WARNING: Vector3 cannot be normalized, the elements must be finite. Making (0, 0, 0) as a fallback.
+   at: normalize (./core/math/vector3.h:551)
+   GDScript backtrace (most recent call first):
+       [0] _r (res://dbg_cams.gd:6)
+WARNING: Case mismatch opening requested file 'user://Courses/The_Coeur_d'Alene_Resort_Golf_Course/elevation.dat', stored as 'user://courses/The_Coeur_d'Alene_Resort_Golf_Course/elevation.dat' in the filesystem. This file will not open when exported to other case-sensitive platforms.
+   at: open_internal (drivers/windows/file_access_windows.cpp:192)
+   GDScript backtrace (most recent call first):
+       [0] _load_elevation_map (res://Courses/Range/range.gd:348)
+       [1] _ready (res://Courses/Range/range.gd:548)
+       [2] _r (res://dbg_cams.gd:7)
+WARNING: Case mismatch opening requested file 'user://Courses/The_Coeur_d'Alene_Resort_Golf_Course/terrain_height_grid.bin', stored as 'user://courses/The_Coeur_d'Alene_Resort_Golf_Course/terrain_height_grid.bin' in the filesystem. This file will not open when exported to other case-sensitive platforms.
+   at: open_internal (drivers/windows/file_access_windows.cpp:192)
+   GDScript backtrace (most recent call first):
+       [0] _build_terrain_height_lookup (res://HighFidelity/Terrain/course_detail_enhancer.gd:201)
+       [1] conform_course_elements_to_terrain (res://HighFidelity/Terrain/course_detail_enhancer.gd:920)
+       [2] apply_graphics_quality (res://Utils/mobile_performance.gd:339)
+       [3] _ready (res://Courses/Range/range.gd:640)
+       [4] _r (res://dbg_cams.gd:7)

@@ -53,6 +53,7 @@ func _run() -> void:
 	await _test_ultra_lighting_lut_and_sky_on_course()
 	await _test_ultra_non_course_sky_isolation()
 	await _test_weather_controller_integration()
+	await _test_ultra_hdri_mood_sky_tuning()
 
 	if _failures.is_empty():
 		print("\nALL ULTRA PHASE 1 TESTS PASSED!")
@@ -69,21 +70,34 @@ func _test_is_ultra_course_scene() -> void:
 	_check(not MobilePerformance.is_ultra_course_scene(null), "null must return false")
 
 	var course := Node3D.new()
-	course.name = "Airways"
+	course.name = "SampleCourse"
 	_check(MobilePerformance.is_ultra_course_scene(course), "Course node must return true")
 	course.free()
 
 	var range_node := Node3D.new()
 	range_node.name = "Range"
-	_check(not MobilePerformance.is_ultra_course_scene(range_node), "Driving Range must return false")
+	_check(MobilePerformance.is_ultra_course_scene(range_node), "Phase 6: Driving Range must return true")
 	range_node.free()
 
 	var putting := Node3D.new()
 	putting.name = "PuttingPractice"
-	_check(not MobilePerformance.is_ultra_course_scene(putting), "PuttingPractice must return false")
+	_check(MobilePerformance.is_ultra_course_scene(putting), "Phase 6: PuttingPractice must return true")
 	putting.free()
 
 	for excluded_name in [
+		"MainMenu",
+		"SettingsMenu",
+		"CourseSelector",
+		"CareerHub",
+		"MiniGamesMenu",
+		"TrainingMenu"
+	]:
+		var u := Control.new()
+		u.name = excluded_name
+		_check(not MobilePerformance.is_ultra_course_scene(u), "Excluded UI scene '%s' must return false" % excluded_name)
+		u.free()
+
+	for unlocked_name in [
 		"ChippingPractice",
 		"ClosestToPin",
 		"closest_to_pin",
@@ -96,8 +110,8 @@ func _test_is_ultra_course_scene() -> void:
 		"Training"
 	]:
 		var n := Node3D.new()
-		n.name = excluded_name
-		_check(not MobilePerformance.is_ultra_course_scene(n), "Excluded scene '%s' must return false" % excluded_name)
+		n.name = unlocked_name
+		_check(MobilePerformance.is_ultra_course_scene(n), "Phase 6 unlocked practice scene '%s' must return true" % unlocked_name)
 		n.free()
 
 	print("  PASS: is_ultra_course_scene gating verified.")
@@ -163,13 +177,28 @@ func _test_ultra_lighting_lut_and_sky_on_course() -> void:
 	HighFidelityLighting.apply_ultra(scene)
 
 	# AgX & dynamic range
-	_check(sun.light_energy >= 2.349, "Ultra sun light_energy must be >= 2.35 (got %.3f)" % sun.light_energy)
-	_check(is_equal_approx(env.tonemap_exposure, 1.12), "Ultra tonemap_exposure must be 1.12")
-	_check(is_equal_approx(env.tonemap_white, 7.2), "Ultra tonemap_white must be 7.2")
-	_check(is_equal_approx(env.ambient_light_energy, 0.44), "Ultra ambient_light_energy must be 0.44")
-	_check(is_equal_approx(env.ambient_light_sky_contribution, 0.78), "Ultra ambient_light_sky_contribution must be 0.78")
+	_check(sun.light_energy >= 2.049, "Ultra sun light_energy must be >= 2.05 (got %.3f)" % sun.light_energy)
+	_check(is_equal_approx(env.tonemap_exposure, 0.98), "Ultra tonemap_exposure must be 0.98")
+	_check(is_equal_approx(env.tonemap_white, 6.2), "Ultra tonemap_white must be 6.2")
+	_check(is_equal_approx(env.ambient_light_energy, 0.34), "Ultra ambient_light_energy must be 0.34")
+	_check(is_equal_approx(env.ambient_light_sky_contribution, 0.84), "Ultra ambient_light_sky_contribution must be 0.84")
+	var expect_msaa := HighFidelityLighting.is_msaa_mode(HighFidelityLighting.get_configured_fsr_mode())
 	if "use_taa" in root:
-		_check(root.use_taa == true, "Course Ultra mode must enable TAA to eliminate foliage static")
+		_check(root.use_taa == false, "Course Ultra mode must keep use_taa = false")
+	if "scaling_3d_mode" in root:
+		var expected_mode := Viewport.SCALING_3D_MODE_BILINEAR if expect_msaa else Viewport.SCALING_3D_MODE_FSR2
+		_check(root.scaling_3d_mode == expected_mode, "Course Ultra mode scaling_3d_mode must match configured fsr_mode")
+	if "msaa_3d" in root:
+		var expected_msaa := Viewport.MSAA_4X if expect_msaa else Viewport.MSAA_DISABLED
+		_check(root.msaa_3d == expected_msaa, "Course Ultra mode msaa_3d must match configured fsr_mode")
+	# Explicitly verify both Off (4x MSAA) and FSR 2.2 presets
+	HighFidelityLighting.apply_fsr2_to_viewport(root, "Off (4x MSAA)")
+	if "msaa_3d" in root and "scaling_3d_mode" in root:
+		_check(root.msaa_3d == Viewport.MSAA_4X and root.scaling_3d_mode == Viewport.SCALING_3D_MODE_BILINEAR, "Off (4x MSAA) must set MSAA_4X and bilinear 1.0x")
+	HighFidelityLighting.apply_fsr2_to_viewport(root, "Quality")
+	if "msaa_3d" in root and "scaling_3d_mode" in root:
+		_check(root.msaa_3d == Viewport.MSAA_DISABLED and root.scaling_3d_mode == Viewport.SCALING_3D_MODE_FSR2, "Quality preset must disable MSAA and enable FSR 2.2")
+	HighFidelityLighting.apply_fsr2_to_viewport(root)
 	_check(env.sky.sky_material != orig_sky_mat, "Course Ultra mode must apply photographic HDRI sky material")
 	var sky_sm := env.sky.sky_material as ShaderMaterial
 	if sky_sm != null:
@@ -180,31 +209,31 @@ func _test_ultra_lighting_lut_and_sky_on_course() -> void:
 
 	# Optical bloom
 	_check(env.glow_enabled, "Ultra glow_enabled must be true")
-	_check(is_equal_approx(env.glow_intensity, 0.16), "Ultra glow_intensity must be 0.16")
-	_check(is_equal_approx(env.glow_bloom, 0.03), "Ultra glow_bloom must be 0.03")
-	_check(is_equal_approx(env.glow_hdr_threshold, 1.35), "Ultra glow_hdr_threshold must be 1.35")
+	_check(is_equal_approx(env.glow_intensity, 0.06), "Ultra glow_intensity must be 0.06")
+	_check(is_equal_approx(env.glow_bloom, 0.0), "Ultra glow_bloom must be 0.0 to prevent sun-facing whiteout fog")
+	_check(is_equal_approx(env.glow_hdr_threshold, 3.0), "Ultra glow_hdr_threshold must be 3.0")
 
-	# 1D Filmic LUT
+	# 33x33x33 Broadcast Golf AgX 3D LUT
 	_check(env.adjustment_enabled, "Ultra adjustment_enabled must be true")
-	_check(is_equal_approx(env.adjustment_saturation, 1.02), "Ultra adjustment_saturation must be 1.02")
-	var lut := env.adjustment_color_correction as ImageTexture
-	_check(lut != null, "Ultra adjustment_color_correction must be an ImageTexture")
+	_check(is_equal_approx(env.adjustment_saturation, 1.06), "Ultra adjustment_saturation must be 1.06")
+	var lut := env.adjustment_color_correction as ImageTexture3D
+	_check(lut != null, "Ultra adjustment_color_correction must be an ImageTexture3D")
 	if lut != null:
-		_check(lut.get_width() == 256 and lut.get_height() == 1, "1D LUT must be 256x1")
-		var img := lut.get_image()
-		var p_black := img.get_pixel(0, 0)
-		var p_shadow := img.get_pixel(32, 0)
-		var p_mid := img.get_pixel(128, 0)
-		var p_white := img.get_pixel(255, 0)
+		_check(lut.get_width() == 33 and lut.get_height() == 33 and lut.get_depth() == 33, "3D LUT must be 33x33x33")
+		var slices: Array[Image] = lut.get_data()
+		var p_black: Color = slices[0].get_pixel(0, 0) if slices.size() == 33 else HighFidelityLighting.evaluate_broadcast_lut_color(Color(0.0, 0.0, 0.0, 1.0))
+		var p_shadow: Color = slices[4].get_pixel(4, 4) if slices.size() == 33 else HighFidelityLighting.evaluate_broadcast_lut_color(Color(4.0 / 32.0, 4.0 / 32.0, 4.0 / 32.0, 1.0))
+		var p_mid: Color = slices[16].get_pixel(16, 16) if slices.size() == 33 else HighFidelityLighting.evaluate_broadcast_lut_color(Color(0.5, 0.5, 0.5, 1.0))
+		var p_white: Color = slices[32].get_pixel(32, 32) if slices.size() == 33 else HighFidelityLighting.evaluate_broadcast_lut_color(Color(1.0, 1.0, 1.0, 1.0))
 		_check(p_black.r <= 0.01 and p_black.g <= 0.01 and p_black.b <= 0.01, "LUT black point must stay anchored near 0")
 		_check(p_shadow.b > p_shadow.r, "LUT shadow pixel must have subtle cool tint (b > r)")
-		_check(p_shadow.g < (32.0 / 255.0), "LUT shadow toe must deepen shadows slightly")
+		_check(p_shadow.g < (4.0 / 32.0), "LUT shadow toe must deepen shadows slightly")
 		_check(p_mid.g > 0.45 and p_mid.g < 0.55, "LUT midtone must stay balanced")
 		_check(p_white.r >= 0.99 and p_white.g >= 0.99 and p_white.b >= 0.99, "LUT white point must reach ~1.0 cleanly")
 
-	# Aerial depth haze
-	_check(is_equal_approx(env.fog_aerial_perspective, 0.52), "Ultra fog_aerial_perspective must be 0.52")
-	_check(is_equal_approx(env.fog_sun_scatter, 0.28), "Ultra fog_sun_scatter must be 0.28")
+	# Aerial depth haze (restrained so sun-facing holes never wash out into white fog!)
+	_check(is_equal_approx(env.fog_aerial_perspective, 0.14), "Ultra fog_aerial_perspective must be 0.14")
+	_check(env.fog_sun_scatter <= 0.05, "Ultra fog_sun_scatter must stay <= 0.05 to avoid sun-facing whiteout glare")
 
 	# Course-only Skydome & TimeOfDay overrides
 	_check(is_equal_approx(float(tod.get("latitude")), 48.5), "Course TimeOfDay latitude must be 48.5 on Ultra")
@@ -214,7 +243,10 @@ func _test_ultra_lighting_lut_and_sky_on_course() -> void:
 	# Switch Ultra -> High: verify NO Ultra leakage
 	HighFidelityLighting.apply(scene)
 	if "use_taa" in root:
-		_check(root.use_taa == false, "High mode must restore use_taa = false")
+		_check(root.use_taa == false, "High mode must keep use_taa = false")
+	if "scaling_3d_mode" in root:
+		var high_expected_mode := Viewport.SCALING_3D_MODE_BILINEAR if expect_msaa else Viewport.SCALING_3D_MODE_FSR2
+		_check(root.scaling_3d_mode == high_expected_mode, "High mode scaling_3d_mode must match configured fsr_mode")
 	_check(env.sky.sky_material == orig_sky_mat, "High mode must restore original Sky3D sky_material")
 	_check(env.adjustment_color_correction == null, "High mode must clear Ultra 1D LUT")
 	_check(env.adjustment_enabled == false, "High mode must restore adjustment_enabled = false")
@@ -247,8 +279,8 @@ func _test_ultra_lighting_lut_and_sky_on_course() -> void:
 
 
 func _test_ultra_non_course_sky_isolation() -> void:
-	print("\n--- TEST 3: Non-course scenes skip Skydome/TimeOfDay Ultra overrides ---")
-	var rig := _create_sky_rig("ChippingPractice")
+	print("\n--- TEST 3: Non-course UI menu scenes skip Skydome/TimeOfDay Ultra overrides ---")
+	var rig := _create_sky_rig("MainMenu")
 	var scene: Node3D = rig["scene"]
 	var env: Environment = rig["env"]
 	var tod: Node = rig["tod"]
@@ -267,7 +299,7 @@ func _test_ultra_non_course_sky_isolation() -> void:
 	_check(env.sky.sky_material == orig_sky_mat, "Non-course scene must keep original Sky3D sky_material")
 	if "use_taa" in root:
 		_check(root.use_taa == false, "Non-course scene must keep use_taa = false")
-	_check(is_equal_approx(env.tonemap_exposure, 1.12), "Non-course scene still receives safe Ultra Environment calibration")
+	_check(is_equal_approx(env.tonemap_exposure, 0.98), "Non-course scene still receives safe Ultra Environment calibration")
 
 	HighFidelityLighting.remove(scene)
 	scene.queue_free()
@@ -294,15 +326,15 @@ func _test_weather_controller_integration() -> void:
 
 	var orig_sky_mat := env.sky.sky_material
 	HighFidelityLighting.apply_ultra(scene)
-	_check(sun.light_energy >= 2.349, "Sun light_energy must stay >= 2.35 after refresh_cached_day_lighting()")
-	_check(is_equal_approx(env.tonemap_exposure, 1.12), "tonemap_exposure must stay 1.12 after refresh_cached_day_lighting()")
-	_check(is_equal_approx(env.ambient_light_energy, 0.44), "ambient_light_energy must stay 0.44 after refresh_cached_day_lighting()")
+	_check(sun.light_energy >= 2.049, "Sun light_energy must stay >= 2.05 after refresh_cached_day_lighting()")
+	_check(is_equal_approx(env.tonemap_exposure, 0.98), "tonemap_exposure must stay 0.98 after refresh_cached_day_lighting()")
+	_check(is_equal_approx(env.ambient_light_energy, 0.34), "ambient_light_energy must stay 0.34 after refresh_cached_day_lighting()")
 	_check(env.adjustment_color_correction != null, "1D LUT must remain assigned after refresh_cached_day_lighting()")
 	_check(env.sky.sky_material != orig_sky_mat, "Daytime course Ultra must keep HDRI sky active")
 
-	# Rain and night must fall back cleanly to Sky3D sky_material
+	# Rain switches to calibrated light_rain HDRI sky (Phase 4.3 8-HDRI bank); night falls back to Sky3D sky_material
 	HighFidelityLighting.sync_ultra_sky_for_weather(scene, 1.0, true)
-	_check(env.sky.sky_material == orig_sky_mat, "Rain mode must restore Sky3D sky_material")
+	_check(env.sky.sky_material != orig_sky_mat and HighFidelityLighting._active_hdri_mood == "light_rain", "Rain mode must activate calibrated light_rain HDRI sky")
 	HighFidelityLighting.sync_ultra_sky_for_weather(scene, 0.2, false)
 	_check(env.sky.sky_material == orig_sky_mat, "Night/twilight mode must restore Sky3D sky_material")
 	HighFidelityLighting.sync_ultra_sky_for_weather(scene, 1.0, false)
@@ -312,3 +344,28 @@ func _test_weather_controller_integration() -> void:
 	scene.queue_free()
 	await process_frame
 	print("  PASS: WeatherLightingController refresh interaction verified.")
+
+
+func _test_ultra_hdri_mood_sky_tuning() -> void:
+	print("\n--- TEST 5: Ultra HDRI mood sky blue richness calibration ---")
+	var midday := HighFidelityLighting._get_ultra_hdri_mood_sky_tuning("clear_midday")
+	_check(float(midday["clear_sky_richness"]) >= 1.0, "clear_midday must apply full Rayleigh sky richness")
+	_check(float(midday["haze_blue_fill"]) >= 0.75, "clear_midday must replace white horizon washout with sky blue")
+	_check(float(midday["sky_brightness_scale"]) < 1.0, "clear_midday must keep visible sky exposure below highlight clip")
+
+	var cumulus := HighFidelityLighting._get_ultra_hdri_mood_sky_tuning("broken_cumulus")
+	_check(float(cumulus["clear_sky_richness"]) > 0.7, "broken_cumulus must apply rich sky blue grading")
+	_check(float(cumulus["haze_blue_fill"]) < float(midday["haze_blue_fill"]), "broken_cumulus must preserve white HDRI cloud tops")
+
+	for neutral_mood in ["soft_overcast", "light_rain", "sunset_dusk"]:
+		var m := HighFidelityLighting._get_ultra_hdri_mood_sky_tuning(neutral_mood)
+		_check(is_zero_approx(float(m["clear_sky_richness"])), "%s must keep clear_sky_richness = 0.0" % neutral_mood)
+		_check(is_equal_approx(float(m["sky_brightness_scale"]), 1.0), "%s must keep sky_brightness_scale = 1.0" % neutral_mood)
+
+	var mat := HighFidelityLighting._get_ultra_hdri_sky_material(Vector3(-0.45, -0.75, -0.45).normalized(), "clear_midday")
+	_check(mat != null, "clear_midday ShaderMaterial must be created")
+	if mat != null:
+		_check(float(mat.get_shader_parameter("clear_sky_richness")) >= 1.0, "Material clear_sky_richness must match clear_midday tuning")
+		_check(float(mat.get_shader_parameter("haze_blue_fill")) >= 0.75, "Material haze_blue_fill must match clear_midday tuning")
+		_check(float(mat.get_shader_parameter("sky_brightness_scale")) < 1.0, "Material sky_brightness_scale must match clear_midday tuning")
+	print("  PASS: Ultra HDRI mood sky richness calibration verified.")

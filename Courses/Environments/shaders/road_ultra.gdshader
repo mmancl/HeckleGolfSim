@@ -26,6 +26,17 @@ uniform float dash_length = 3.0;
 uniform float dash_gap = 6.0;
 uniform bool double_yellow = false;
 
+// Phase 4: Synchronized cloud shadows & rain wetness/puddles (replaces fake cloud_n hack!)
+global uniform float ultra_cloud_shadow_strength;
+global uniform vec2 ultra_cloud_shadow_offset;
+global uniform float ultra_cloud_coverage;
+global uniform float ultra_cloud_scale;
+global uniform float ultra_cloud_altitude;
+global uniform vec3 ultra_cloud_sun_dir;
+global uniform float ultra_weather_wetness;
+
+uniform sampler2D ultra_cloud_shadow_tex : hint_default_white, filter_linear_mipmap, repeat_enable;
+
 varying vec3 v_world_pos;
 varying float v_cam_dist;
 
@@ -45,7 +56,6 @@ float gnoise(vec2 p) {
 }
 
 void vertex() {
-	VERTEX.y += 0.05;
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 	v_cam_dist = distance(v_world_pos, INV_VIEW_MATRIX[3].xyz);
 }
@@ -147,16 +157,38 @@ void fragment() {
 		nmap = normalize(vec3(c_grit * 0.10, seam_m * 0.38, 1.0));
 	}
 
-	// Synchronized drifting cloud shadow
-	vec2 cloud_uv = wp * 0.0065 + vec2(TIME * 0.012, TIME * 0.007);
-	float cloud_n = gnoise(cloud_uv) * 0.65 + gnoise(cloud_uv * 2.3 + vec2(4.1, 8.3)) * 0.35;
-	albedo_out *= mix(1.0, 0.87, smoothstep(0.08, 0.58, cloud_n));
+	// Phase 4 synchronized world-space cloud shadow projection (replaced fake gnoise cloud_n!)
+	float cloud_sh = 1.0;
+	if (ultra_cloud_shadow_strength > 0.005) {
+		vec3 c_to_sun = normalize(-ultra_cloud_sun_dir);
+		vec2 c_hit_xz = wp + c_to_sun.xz * ((ultra_cloud_altitude - v_world_pos.y) / max(c_to_sun.y, 0.12));
+		vec2 c_uv = c_hit_xz / max(ultra_cloud_scale, 200.0) + ultra_cloud_shadow_offset;
+		float c_s = textureLod(ultra_cloud_shadow_tex, c_uv, 1.5).b;
+		float c_thr = mix(0.82, 0.18, clamp(ultra_cloud_coverage, 0.0, 1.0));
+		cloud_sh = 1.0 - smoothstep(c_thr, c_thr + 0.24, c_s) * ultra_cloud_shadow_strength;
+	}
+	float wet_f = clamp(ultra_weather_wetness, 0.0, 1.0);
+	if (wet_f > 0.02) {
+		float p_n = gnoise(wp * 0.26) * 0.5 + 0.5;
+		float puddle_m = smoothstep(0.46, 0.72, p_n) * smoothstep(0.20, 0.85, wet_f);
+		albedo_out *= mix(1.0, 0.52, wet_f) * mix(1.0, 0.76, puddle_m);
+		roughness_out = mix(roughness_out, mix(0.24, 0.04, puddle_m), wet_f * 0.88);
+		specular_out = mix(specular_out, mix(0.42, 0.62, puddle_m), wet_f * 0.85);
+		if (puddle_m > 0.06) {
+			vec2 rcell = fract(wp * 1.8) - 0.5;
+			float rphase = fract(TIME * 1.3 + dot(floor(wp * 1.8), vec2(0.41, 0.63)));
+			float rdist = length(rcell);
+			float rring = exp(-abs(rdist - rphase * 0.45) * 26.0) * sin((rdist - rphase * 0.45) * 48.0) * (1.0 - rphase);
+			nmap = mix(nmap, normalize(vec3(rcell.x * rring * 0.35, rcell.y * rring * 0.35, 1.0)), puddle_m * 0.82);
+		}
+	}
+	albedo_out *= mix(1.0, cloud_sh, 0.65);
 
 	ALBEDO = clamp(albedo_out, 0.0, 1.0);
 	NORMAL_MAP = nmap * 0.5 + 0.5;
 	NORMAL_MAP_DEPTH = 0.40;
-	ROUGHNESS = roughness_out;
-	SPECULAR = specular_out;
+	ROUGHNESS = clamp(roughness_out, 0.04, 0.96);
+	SPECULAR = clamp(specular_out * mix(0.45, 1.0, cloud_sh), 0.04, 0.68);
 	AO = ao_out;
 	AO_LIGHT_AFFECT = 0.35;
 }
